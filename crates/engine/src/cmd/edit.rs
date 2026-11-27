@@ -622,6 +622,9 @@ impl Interactive for PasteM {
         }
     }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        // Cmd+V and the menu run this interactive paste, not `run_paste`: take a newer copy from
+        // another app (AutoCAD LT) first, so it is what is dragged and pasted, not our older one.
+        clipboard::prepare_system_paste(s);
         if s.clipboard.is_empty() {
             s.echo("Clipboard is empty.");
             return Ok(Step::Done);
