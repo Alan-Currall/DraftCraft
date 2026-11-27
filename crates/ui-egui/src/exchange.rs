@@ -228,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_and_pdf_commands_pick_a_file_of_their_kind() {
+    fn attach_and_pdf_commands_open_their_attach_dialog() {
         let asked = Rc::new(RefCell::new(Vec::new()));
         let a = asked.clone();
         let services = Services {
@@ -239,19 +239,15 @@ mod tests {
             ..Services::default()
         };
         let mut app = CadApp::new(Session::new(), services);
-        app.start("pdfattach");
-        app.cmdline("PDFIMPORT");
-        app.start("imageattach");
-        app.start("attach");
-        let asked = asked.borrow();
-        assert_eq!(asked.len(), 4, "{asked:?}");
-        assert_eq!((asked[0].as_str(), asked[1].as_str()), ("PDF files: pdf", "PDF files: pdf"));
-        assert!(asked[2].starts_with("Images (") && !asked[2].contains("pdf"), "{}", asked[2]);
-        assert!(asked[3].contains("pdf") && asked[3].contains("png"), "{}", asked[3]);
-        // A cancelled pick changes nothing, and a JSON call never asks.
+        for (cmd, dialog) in [("pdfattach", "attach.pdf"), ("pdfimport", "attach.pdf"), ("imageattach", "attach.image"), ("attach", "attach.image")] {
+            app.ui.dialog = None;
+            app.start(cmd);
+            assert_eq!(app.ui.dialog.as_deref(), Some(dialog), "{cmd}");
+        }
+        // The dialog's Browse… asks for the file; opening it does not, and nothing is added.
+        assert!(asked.borrow().is_empty());
         assert!(app.session.doc().is_ok_and(|d| d.model.is_empty()));
         assert!(app.run("pdfattach", json!({ "path": "missing.pdf" })).is_err());
-        assert_eq!(asked.len(), 4);
     }
 
     #[test]
