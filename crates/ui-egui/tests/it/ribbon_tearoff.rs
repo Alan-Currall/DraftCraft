@@ -134,7 +134,7 @@ fn dragging_a_tearoff_title_to_an_edge_docks_it() {
         let preview = draftcraft_ui_egui::docking::ribbon_drop_preview(&h.ctx);
         assert_eq!(preview.as_deref(), (edge != "middle").then_some(edge), "{edge}: the drop highlight while dragging");
         h.event(press(to, false));
-        h.run();
+        h.run_steps(10);
         let layout = &h.state().ui.docking.layout;
         let floating = layout.floating.iter().any(|w| w.panels().any(|p| *p == draw));
         assert!(layout.contains(&draw), "{edge}: still open");

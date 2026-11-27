@@ -1,16 +1,18 @@
-//! Torn-off ribbon panels in their own OS windows, as the desktop app shows them (macOS,
-//! Windows, X11): the floating panel is a separate egui viewport, its title bar drag moves that
-//! window, and the main window never sees the press or the release. A small stand-in for the
-//! OS windows runs each viewport's frames with its own pointer events, so a drag here goes
-//! through the same code path a user's drag takes: press on the window's real title bar, move in steps,
-//! release.
+//! Torn-off ribbon panels in the desktop setup (egui viewports not embedded, as in the macOS,
+//! Windows and X11 app, where other floating palettes open OS windows of their own): a torn-off
+//! ribbon panel stays a window inside the main window, so the main window gets the whole title
+//! bar drag. On macOS an OS window dragged by its title bar is moved by the window system's own
+//! loop, in which the app gets no pointer events and draws nothing, so it could neither show the
+//! drop band nor dock the panel; that is what a user saw. Every drag here is real pointer input:
+//! press on the torn-off window's title bar, move in steps, release.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+use craft_ui::docking::{DockArea, Hit};
 use draftcraft_ui_egui::{CadApp, Services, docking::Panel};
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, ViewportCommand, ViewportId, ViewportInfo, pos2, vec2};
 use egui_kittest::Harness;
-use serde_json::json;
+use egui_kittest::kittest::Queryable;
 
 /// Where the main window's content sits on the desktop.
 const ORIGIN: Pos2 = Pos2::new(0.0, 40.0);
@@ -56,13 +58,21 @@ impl Os {
     }
 }
 
-struct Native {
+struct Desktop {
     h: Harness<'static, CadApp>,
     os: Rc<RefCell<Os>>,
     time: f64,
 }
 
-impl Native {
+fn area_id() -> egui::Id {
+    egui::Id::unique("draftcraft-docking")
+}
+
+fn press(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+}
+
+impl Desktop {
     fn new() -> Self {
         let mut s = draftcraft_engine::Session::new();
         s.open_drawing(draftcraft_engine::doc::Drawing::new_metric(), "970-base", None);
@@ -92,7 +102,7 @@ impl Native {
             full.textures_delta.clear();
             shared.borrow_mut().apply(&full);
         });
-        let mut h = Harness::builder().with_size(SCREEN).with_accessibility_check(false).build_ui_state(
+        let mut h = Harness::builder().with_size(SCREEN).build_ui_state(
             |ui, app: &mut CadApp| {
                 app.logic(ui.ctx());
                 app.ui(ui);
@@ -100,9 +110,9 @@ impl Native {
             app,
         );
         h.ctx.set_embed_viewports(false);
-        let mut n = Native { h, os, time: 0.0 };
-        n.frames(4);
-        n
+        let mut d = Desktop { h, os, time: 0.0 };
+        d.frames(4);
+        d
     }
 
     fn frame(&mut self) {
@@ -122,117 +132,139 @@ impl Native {
         }
     }
 
-    /// The desktop rect of the OS window showing `panel`.
-    fn window_of(&self, panel: &Panel) -> Option<Rect> {
-        let layout = &self.h.state().ui.docking.layout;
-        let w = layout.floating.iter().find(|w| w.panels().any(|p| p == panel))?;
-        let vp = craft_ui::docking::DockArea::<Panel>::window_viewport(egui::Id::unique("draftcraft-docking"), w.id);
-        self.os.borrow().windows.get(&vp).map(|w| w.rect)
-    }
-
-    fn send(&mut self, panel: &Panel, desktop: Pos2, button: Option<bool>) {
-        let layout = &self.h.state().ui.docking.layout;
-        let w = layout.floating.iter().find(|w| w.panels().any(|p| p == panel)).expect("floating");
-        let vp = craft_ui::docking::DockArea::<Panel>::window_viewport(egui::Id::unique("draftcraft-docking"), w.id);
-        let mut os = self.os.borrow_mut();
-        let win = os.windows.get_mut(&vp).expect("an OS window");
-        let local = desktop - win.rect.min.to_vec2();
-        win.events.push(Event::PointerMoved(local));
-        if let Some(pressed) = button {
-            win.events.push(Event::PointerButton { pos: local, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        }
-    }
-
-    /// Press on the window's title bar at `grab` (from its top-left), drag to the desktop point
-    /// `to` in steps, and let go there.
-    fn drag_title(&mut self, panel: &Panel, grab: egui::Vec2, to: Pos2) -> Vec<Option<String>> {
-        let start = self.window_of(panel).expect("an OS window").min + grab;
-        self.send(panel, start, Some(true));
+    /// Drag with the pointer from `from` to `to` in 12 steps and let go; the drop previews seen
+    /// on the way.
+    fn drag(&mut self, from: Pos2, to: Pos2) -> Vec<Option<String>> {
+        self.h.event(Event::PointerMoved(from));
+        self.h.event(press(from, true));
         self.frame();
         let mut previews = Vec::new();
         for k in 1..=12 {
-            let at = start + (to - start) * (k as f32 / 12.0);
-            self.send(panel, at, None);
-            self.frame();
+            self.h.event(Event::PointerMoved(from + (to - from) * (k as f32 / 12.0)));
             self.frame();
             previews.push(draftcraft_ui_egui::docking::ribbon_drop_preview(&self.h.ctx));
         }
-        self.send(panel, to, Some(false));
+        self.h.event(press(to, false));
         self.frames(6);
         previews
     }
-}
 
-fn torn_off_draw() -> (Native, Panel) {
-    let draw = Panel::Ribbon { tab: "Home", panel: "Draw" };
-    let mut n = Native::new();
-    draftcraft_ui_egui::docking::command(&mut n.h.state_mut(), false, &json!({"operation":"open","panel":"ribbon:Home:Draw"})).unwrap();
-    draftcraft_ui_egui::docking::command(&mut n.h.state_mut(), false, &json!({"operation":"float","panel":"ribbon:Home:Draw","rect":[520.0, 300.0, 300.0, 180.0]}))
-        .unwrap();
-    n.frames(6);
-    assert!(n.window_of(&draw).is_some(), "the torn-off panel is in its own OS window");
-    (n, draw)
-}
+    /// Tear `title`'s panel off the Home tab by dragging its title strip down onto the drawing,
+    /// as a user does.
+    fn tear_off(&mut self, title: &str) -> Panel {
+        let strip = self.h.get_by_label(&format!("{title} panel")).rect().center();
+        let strip = pos2(strip.x as f32, strip.y as f32);
+        self.drag(strip, strip + vec2(60.0, 260.0));
+        let panel = Panel::Ribbon { tab: "Home", panel: if title == "Draw" { "Draw" } else { "Modify" } };
+        assert!(self.floating(&panel), "{title} torn off: {:?}", self.h.state().ui.docking.layout.floating);
+        panel
+    }
 
-fn docked(n: &Native, draw: &Panel) -> bool {
-    let layout = &n.h.state().ui.docking.layout;
-    layout.contains(draw) && !layout.floating.iter().any(|w| w.panels().any(|p| p == draw))
+    fn floating(&self, panel: &Panel) -> bool {
+        self.h.state().ui.docking.layout.floating.iter().any(|w| w.panels().any(|p| p == panel))
+    }
+
+    fn docked(&self, panel: &Panel) -> bool {
+        self.h.state().ui.docking.layout.contains(panel) && !self.floating(panel)
+    }
+
+    /// The middle of the torn-off window's title bar, as drawn this frame.
+    fn title_bar(&self, panel: &Panel) -> Pos2 {
+        let hits = DockArea::<Panel>::hit_rects(&self.h.ctx, area_id());
+        hits.iter().find(|(h, _)| matches!(h, Hit::Title(p) if p == panel)).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("a title bar for {panel:?}: {hits:?}"))
+    }
+
+    /// The torn-off windows that opened as OS windows.
+    fn os_windows(&self) -> usize {
+        self.os.borrow().windows.len()
+    }
 }
 
 #[test]
-fn native_tearoff_dragged_to_the_left_edge_docks_there() {
-    let (mut n, draw) = torn_off_draw();
-    // As in the video: the cursor ends 2 px from the window's left edge.
-    let previews = n.drag_title(&draw, vec2(150.0, 8.0), ORIGIN + vec2(2.0, 400.0));
-    assert_eq!(previews.last().cloned().flatten().as_deref(), Some("left"), "a drop highlight shows at the left edge: {previews:?}");
-    assert!(docked(&n, &draw), "docked at the left: {:?}", n.h.state().ui.docking.layout.floating);
-    // Docked, it drags out again by its tab or drag bar, and floats.
-    n.frames(3);
-    let hits = craft_ui::docking::DockArea::<Panel>::hit_rects(&n.h.ctx, egui::Id::unique("draftcraft-docking"));
+fn a_torn_off_ribbon_panel_stays_inside_the_main_window() {
+    let mut d = Desktop::new();
+    d.tear_off("Draw");
+    d.frames(3);
+    assert_eq!(d.os_windows(), 0, "no OS window, so the window system never takes the drag");
+    // A palette floated beside it (Layers) still gets its own OS window.
+    draftcraft_ui_egui::docking::command(&mut d.h.state_mut(), false, &serde_json::json!({"operation":"open","panel":"layers"})).unwrap();
+    draftcraft_ui_egui::docking::command(&mut d.h.state_mut(), false, &serde_json::json!({"operation":"float","panel":"layers","rect":[600.0, 200.0, 280.0, 300.0]})).unwrap();
+    d.frames(4);
+    assert_eq!(d.os_windows(), 1, "Layers floats in an OS window as before");
+}
+
+fn edge_test(to: Pos2, edge: &str) {
+    let mut d = Desktop::new();
+    let draw = d.tear_off("Draw");
+    let bar = d.title_bar(&draw);
+    let previews = d.drag(bar, to);
+    assert_eq!(previews.last().cloned().flatten().as_deref(), Some(edge), "the {edge} band shows while dragging: {previews:?}");
+    assert!(d.docked(&draw), "docked at the {edge}: {:?}", d.h.state().ui.docking.layout.floating);
+}
+
+#[test]
+fn dragged_to_the_left_edge_it_shows_the_band_and_docks() {
+    edge_test(pos2(2.0, 420.0), "left");
+}
+
+#[test]
+fn dragged_to_the_right_edge_it_shows_the_band_and_docks() {
+    edge_test(pos2(SCREEN.x - 3.0, 420.0), "right");
+}
+
+#[test]
+fn dragged_over_the_command_line_it_docks_at_the_bottom() {
+    // Let go over the command line and status bar, 25 px above the window's bottom.
+    edge_test(pos2(640.0, SCREEN.y - 25.0), "bottom");
+}
+
+#[test]
+fn let_go_in_the_middle_it_keeps_floating() {
+    let mut d = Desktop::new();
+    let draw = d.tear_off("Draw");
+    let bar = d.title_bar(&draw);
+    let previews = d.drag(bar, pos2(760.0, 420.0));
+    assert!(previews.iter().all(Option::is_none), "{previews:?}");
+    assert!(d.floating(&draw), "still floating, not returned to the ribbon");
+}
+
+#[test]
+fn a_second_tear_off_dragged_onto_the_first_joins_it() {
+    let mut d = Desktop::new();
+    let draw = d.tear_off("Draw");
+    // Move Draw clear of the ribbon, then tear off Modify and drag it onto Draw.
+    let bar = d.title_bar(&draw);
+    d.drag(bar, pos2(400.0, 420.0));
+    let modify = d.tear_off("Modify");
+    let bar = d.title_bar(&modify);
+    let onto = d.title_bar(&draw) + vec2(0.0, 40.0);
+    let previews = d.drag(bar, onto);
+    assert_eq!(previews.last().cloned().flatten().as_deref(), Some("join"), "{previews:?}");
+    let layout = &d.h.state().ui.docking.layout;
+    let windows: Vec<_> = layout.floating.iter().filter(|w| w.panels().any(|p| *p == draw || *p == modify)).collect();
+    assert_eq!(windows.len(), 1, "one window holds both: {:?}", layout.floating);
+    assert!(windows[0].contains(&draw) && windows[0].contains(&modify));
+    // The joined pair drags to an edge and docks together.
+    let bar = d.title_bar(&draw);
+    d.drag(bar, pos2(2.0, 420.0));
+    assert!(d.docked(&draw) && d.docked(&modify), "{:?}", d.h.state().ui.docking.layout.floating);
+}
+
+#[test]
+fn a_docked_tear_off_drags_out_again() {
+    let mut d = Desktop::new();
+    let draw = d.tear_off("Draw");
+    let bar = d.title_bar(&draw);
+    d.drag(bar, pos2(2.0, 420.0));
+    assert!(d.docked(&draw));
+    d.frames(3);
+    let hits = DockArea::<Panel>::hit_rects(&d.h.ctx, area_id());
     let grip = hits
         .iter()
-        .find(|(h, _)| matches!(h, craft_ui::docking::Hit::DragBar(p) | craft_ui::docking::Hit::Tab(p) if *p == draw))
+        .find(|(h, _)| matches!(h, Hit::DragBar(p) | Hit::Tab(p) if *p == draw))
         .map(|(_, r)| r.center())
         .unwrap_or_else(|| panic!("a grip on the docked panel: {hits:?}"));
-    let to = pos2(700.0, 450.0);
-    let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    n.h.event(Event::PointerMoved(grip));
-    n.h.event(press(grip, true));
-    n.frame();
-    for k in 1..=10 {
-        n.h.event(Event::PointerMoved(grip + (to - grip) * (k as f32 / 10.0)));
-        n.frame();
-    }
-    n.h.event(press(to, false));
-    n.frames(6);
-    let layout = &n.h.state().ui.docking.layout;
-    assert!(layout.floating.iter().any(|w| w.panels().any(|p| *p == draw)), "dragged out, it floats again");
-}
-
-#[test]
-fn native_tearoff_dragged_to_the_right_edge_docks_there() {
-    let (mut n, draw) = torn_off_draw();
-    let previews = n.drag_title(&draw, vec2(150.0, 8.0), ORIGIN + vec2(SCREEN.x - 3.0, 400.0));
-    assert_eq!(previews.last().cloned().flatten().as_deref(), Some("right"), "{previews:?}");
-    assert!(docked(&n, &draw), "docked at the right");
-}
-
-#[test]
-fn native_tearoff_dragged_over_the_command_line_docks_at_the_bottom() {
-    let (mut n, draw) = torn_off_draw();
-    // Grabbed by the right end of the title bar, near the ×, as in the video, and let go over
-    // the command line and status bar 25 px above the window's bottom.
-    let grab = vec2(300.0 - 40.0, 8.0);
-    let previews = n.drag_title(&draw, grab, ORIGIN + vec2(640.0, SCREEN.y - 25.0));
-    assert_eq!(previews.last().cloned().flatten().as_deref(), Some("bottom"), "{previews:?}");
-    assert!(n.h.state().ui.docking.layout.contains(&draw), "never closed back into the ribbon by the drop");
-    assert!(docked(&n, &draw), "docked at the bottom");
-}
-
-#[test]
-fn native_tearoff_let_go_in_the_middle_keeps_floating() {
-    let (mut n, draw) = torn_off_draw();
-    let previews = n.drag_title(&draw, vec2(300.0 - 40.0, 8.0), ORIGIN + vec2(700.0, 450.0));
-    assert!(previews.iter().all(Option::is_none), "{previews:?}");
-    assert!(n.h.state().ui.docking.layout.floating.iter().any(|w| w.panels().any(|p| *p == draw)), "still floating, not returned to the ribbon");
+    d.drag(grip, pos2(760.0, 420.0));
+    assert!(d.floating(&draw), "dragged out, it floats again");
+    assert_eq!(d.os_windows(), 0, "inside the main window");
 }
