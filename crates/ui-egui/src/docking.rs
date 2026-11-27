@@ -422,6 +422,12 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     // reach bottom docking explicitly from their drag start.
     style.drop_edges = Sides::NONE;
     style.title_bar_docks = false;
+    // A torn-off ribbon panel's window being dragged: where it would dock, shown now.
+    let dock_area = ui.max_rect();
+    let ribbon_drag = track_ribbon_drag(ui.ctx(), &workspace.layout, dock_area);
+    if let Some(drag) = &ribbon_drag {
+        paint_ribbon_drop_preview(ui.ctx(), dock_area, drag.edge);
+    }
     let mut area = DockArea::new(egui::Id::unique("draftcraft-docking")).input_blocked(native_input_blocked(app, ui.ctx()));
     if let Some(panel) = app.raise_panel.take() {
         area = area.raise_panel(panel);
@@ -452,7 +458,14 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     if stale {
         return;
     }
-    let dock_area = ui.max_rect();
+    // The drop that ends a ribbon window drag must not close it: on macOS the window system
+    // moves the window under the pointer, so egui sees the press and the release at the same
+    // spot of the window and counts a click on the title bar's × when the grab was by it.
+    let dragged = ribbon_drag.as_ref().map(|d| d.window).or_else(|| ui.ctx().data(|d| d.get_temp::<RibbonDrag>(ribbon_drag_id())).map(|d| d.window));
+    if let Some(window) = dragged.and_then(|id| app.ui.docking.layout.floating.iter().find(|w| w.id == id)) {
+        output.actions.retain(|a| !matches!(a, Action::CloseWindow { panel } if window.contains(panel)));
+    }
+    let ended = finish_ribbon_drag(ui.ctx(), ribbon_drag);
     for mut action in output.actions {
         // Preserve palette behaviour: block bottom-edge splits for non-ribbon panels by converting to a float.
         if let Action::Move { panel, anchor: _, ref placement } = action {
@@ -476,59 +489,176 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
             app.set_status(format!("Panel move was not applied: {error}"));
         }
     }
-    // A torn-off ribbon panel let go by the left, right or bottom edge of the docking area docks
-    // there (the floating title bar alone would only move it). The window places at the press are
-    // kept until the pointer is up again; the windows that moved in between are the dragged ones.
-    let snapshot_id = egui::Id::unique("draftcraft-docking-press-rects");
-    let (pressed, down) = ui.ctx().input(|i| (i.pointer.any_pressed(), i.pointer.any_down()));
-    if pressed {
-        let rects: Vec<(u64, [f32; 4])> = app.ui.docking.layout.floating.iter().map(|w| (w.id, w.rect)).collect();
-        ui.ctx().data_mut(|d| d.insert_temp(snapshot_id, rects));
-    } else if !down && let Some(before) = ui.ctx().data_mut(|d| d.remove_temp::<Vec<(u64, [f32; 4])>>(snapshot_id)) {
-        let moved: Vec<u64> = app
-            .ui
-            .docking
-            .layout
-            .floating
-            .iter()
-            .filter(|w| before.iter().any(|(id, r)| *id == w.id && *r != w.rect))
-            .map(|w| w.id)
-            .collect();
-        for id in moved {
-            snap_ribbon_window(app, id, dock_area);
+    // Let go by an edge: dock there.
+    if let Some(RibbonDrag { window, edge: Some(edge), .. }) = ended {
+        snap_ribbon_window(app, window, edge);
+    }
+}
+
+/// How near (points) to the main window's left, right or bottom edge the pointer dragging a
+/// torn-off ribbon panel's window must be for the panel to dock there.
+pub const RIBBON_SNAP: f32 = 56.0;
+
+/// An edge of the main window a torn-off ribbon panel docks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RibbonEdge {
+    Left,
+    Right,
+    Bottom,
+}
+
+impl RibbonEdge {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
         }
     }
 }
 
-/// How near (points) to the docking area's left, right or bottom edge a torn-off ribbon panel's
-/// window must be let go to dock there.
-pub const RIBBON_SNAP: f32 = 32.0;
+/// Where a torn-off ribbon panel dragged with the pointer at `pointer` (main window points)
+/// docks: within [`RIBBON_SNAP`] of the docking area's left or right edge, or of its bottom
+/// edge or anywhere below it (the command line and the status bar). Above the docking area
+/// (the ribbon) and elsewhere, nowhere: it floats.
+pub fn ribbon_drop_edge(pointer: egui::Pos2, area: egui::Rect) -> Option<RibbonEdge> {
+    if !pointer.is_finite() || pointer.y < area.top() {
+        return None;
+    }
+    if pointer.x <= area.left() + RIBBON_SNAP {
+        Some(RibbonEdge::Left)
+    } else if pointer.x >= area.right() - RIBBON_SNAP {
+        Some(RibbonEdge::Right)
+    } else if pointer.y >= area.bottom() - RIBBON_SNAP {
+        Some(RibbonEdge::Bottom)
+    } else {
+        None
+    }
+}
 
-/// The moves that dock the torn-off ribbon panels of floating window `id` at the edge of `area`
-/// it was let go by: left or right joins that dock column (making one when there is none), the
-/// bottom makes a row under the drawing. Nothing when the window holds other panels or is
-/// nowhere near an edge.
-pub fn ribbon_snap_actions(layout: &Layout<Panel>, id: u64, area: egui::Rect) -> Vec<Action<Panel>> {
+/// A torn-off ribbon panel's window being dragged, as last seen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RibbonDrag {
+    window: u64,
+    edge: Option<RibbonEdge>,
+}
+
+fn ribbon_drag_id() -> egui::Id {
+    egui::Id::unique("draftcraft-ribbon-window-drag")
+}
+
+/// Where the in-window floating windows were while nothing was dragged.
+fn ribbon_rest_id() -> egui::Id {
+    egui::Id::unique("draftcraft-ribbon-window-rest")
+}
+
+/// The edge the current ribbon window drag would dock at, for tests and the preview.
+pub fn ribbon_drop_preview(ctx: &egui::Context) -> Option<String> {
+    ctx.data(|d| d.get_temp::<RibbonDrag>(ribbon_drag_id())).and_then(|d| d.edge).map(|e| e.name().to_string())
+}
+
+/// Find a torn-off ribbon panel's window that the user is dragging, and where the pointer is.
+/// The dock area moves such a window itself (a title bar drag only moves it), and on the
+/// desktop the window is an OS window of its own whose press and release the main window never
+/// sees. So it is told by where the window is against where the layout last put it: an OS
+/// window's place is written to the layout only once its bar drag is over, and an in-window
+/// window moves while the dock area's drag runs.
+fn track_ribbon_drag(ctx: &egui::Context, layout: &Layout<Panel>, area: egui::Rect) -> Option<RibbonDrag> {
+    let area_id = egui::Id::unique("draftcraft-docking");
+    let ribbon_only = |w: &craft_ui::docking::Floating<Panel>| w.panels().count() > 0 && w.panels().all(|p| matches!(p, Panel::Ribbon { .. }));
+    let main_origin = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min)).filter(|p| p.is_finite()).unwrap_or(egui::Pos2::ZERO);
+    let dragging = craft_ui::docking::is_dragging::<Panel>(ctx, area_id);
+    let mut rest: Vec<(u64, [f32; 4])> = ctx.data(|d| d.get_temp(ribbon_rest_id())).unwrap_or_default();
+    let mut found = None;
+    for w in layout.floating.iter().filter(|w| ribbon_only(w)) {
+        let viewport = DockArea::<Panel>::window_viewport(area_id, w.id);
+        let os_rect = ctx.input(|i| i.raw.viewports.get(&viewport).and_then(|v| v.inner_rect)).filter(|r| r.is_finite());
+        let pointer = match (os_rect, w.native) {
+            // Its own OS window: moved away from the place the layout keeps for it.
+            (Some(r), Some(n)) => {
+                if r.min.distance(egui::pos2(n[0], n[1])) <= 2.0 {
+                    continue;
+                }
+                let local = ctx.input_for(viewport, |i| i.pointer.latest_pos()).filter(|p| p.is_finite()).unwrap_or(egui::pos2(r.width() / 2.0, 9.0));
+                r.min + local.to_vec2() - main_origin.to_vec2()
+            }
+            (Some(_), None) => continue,
+            // In the main window: moved by the dock area's drag since it was last at rest.
+            (None, _) => {
+                let before = rest.iter().find(|(id, _)| *id == w.id).map(|(_, r)| *r);
+                if !dragging || before.is_none_or(|r| r == w.rect) {
+                    continue;
+                }
+                match ctx.input(|i| i.pointer.latest_pos()) {
+                    Some(p) => p,
+                    None => continue,
+                }
+            }
+        };
+        found = Some(RibbonDrag { window: w.id, edge: ribbon_drop_edge(pointer, area) });
+        break;
+    }
+    if !dragging {
+        rest = layout.floating.iter().map(|w| (w.id, w.rect)).collect();
+        ctx.data_mut(|d| d.insert_temp(ribbon_rest_id(), rest));
+    }
+    if found.is_some() {
+        // The main window redraws while another window moves over it.
+        ctx.request_repaint();
+    }
+    found
+}
+
+/// Remember this frame's ribbon window drag, and return the one that ended: seen last frame,
+/// not now.
+fn finish_ribbon_drag(ctx: &egui::Context, now: Option<RibbonDrag>) -> Option<RibbonDrag> {
+    let before = ctx.data(|d| d.get_temp::<RibbonDrag>(ribbon_drag_id()));
+    ctx.data_mut(|d| match now {
+        Some(drag) => {
+            d.insert_temp(ribbon_drag_id(), drag);
+        }
+        None => {
+            d.remove::<RibbonDrag>(ribbon_drag_id());
+        }
+    });
+    before.filter(|b| now.is_none_or(|n| n.window != b.window))
+}
+
+/// Highlight the band of the main window the dragged panel docks into on release.
+fn paint_ribbon_drop_preview(ctx: &egui::Context, area: egui::Rect, edge: Option<RibbonEdge>) {
+    let Some(edge) = edge else { return };
+    let t = crate::theme::Tokens::get();
+    let band = match edge {
+        RibbonEdge::Left => egui::Rect::from_min_max(area.min, egui::pos2(area.left() + 240.0, area.bottom())),
+        RibbonEdge::Right => egui::Rect::from_min_max(egui::pos2(area.right() - 240.0, area.top()), area.max),
+        RibbonEdge::Bottom => egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 140.0), area.max),
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("draftcraft-ribbon-drop-preview")));
+    painter.rect_filled(band, 4.0, t.accent.gamma_multiply(0.28));
+    painter.rect_stroke(band.shrink(1.0), 4.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+}
+
+/// The moves that dock the torn-off ribbon panels of floating window `id` at `edge`: left or
+/// right joins that dock column (making one when there is none), the bottom makes a row under
+/// the drawing. Nothing when the window holds other panels.
+pub fn ribbon_snap_actions(layout: &Layout<Panel>, id: u64, edge: RibbonEdge) -> Vec<Action<Panel>> {
     let Some(w) = layout.floating.iter().find(|w| w.id == id) else { return Vec::new() };
     let panels: Vec<Panel> = w.panels().cloned().collect();
     if panels.is_empty() || !panels.iter().all(|p| matches!(p, Panel::Ribbon { .. })) {
         return Vec::new();
     }
-    let [x, y, width, height] = w.rect;
-    let (left, right, bottom) = (x <= area.left() + RIBBON_SNAP, x + width >= area.right() - RIBBON_SNAP, y + height >= area.bottom() - RIBBON_SNAP);
     let first = panels[0].clone();
     let mut out = Vec::new();
-    if left || right {
-        let side = if left { Side::Start } else { Side::End };
-        let columns = dock_groups(layout, side);
-        match columns.first().and_then(|column| column.last()).and_then(|group| group.first()) {
-            Some(anchor) => out.push(Action::Move { panel: first.clone(), anchor: anchor.clone(), placement: Placement::Group { below: true, height: None } }),
-            None => out.push(Action::MovePanel { panel: first.clone(), to: Target::NewDock { side } }),
+    match edge {
+        RibbonEdge::Left | RibbonEdge::Right => {
+            let side = if edge == RibbonEdge::Left { Side::Start } else { Side::End };
+            let columns = dock_groups(layout, side);
+            match columns.first().and_then(|column| column.last()).and_then(|group| group.first()) {
+                Some(anchor) => out.push(Action::Move { panel: first.clone(), anchor: anchor.clone(), placement: Placement::Group { below: true, height: None } }),
+                None => out.push(Action::MovePanel { panel: first.clone(), to: Target::NewDock { side } }),
+            }
         }
-    } else if bottom {
-        out.push(Action::Move { panel: first.clone(), anchor: Panel::Canvas, placement: Placement::Split(Zone::Bottom) });
-    } else {
-        return Vec::new();
+        RibbonEdge::Bottom => out.push(Action::Move { panel: first.clone(), anchor: Panel::Canvas, placement: Placement::Split(Zone::Bottom) }),
     }
     // The window's other panels follow as tabs.
     for p in panels.into_iter().skip(1) {
@@ -537,8 +667,8 @@ pub fn ribbon_snap_actions(layout: &Layout<Panel>, id: u64, area: egui::Rect) ->
     out
 }
 
-fn snap_ribbon_window(app: &mut crate::CadApp, id: u64, area: egui::Rect) {
-    for action in ribbon_snap_actions(&app.ui.docking.layout, id, area) {
+fn snap_ribbon_window(app: &mut crate::CadApp, id: u64, edge: RibbonEdge) {
+    for action in ribbon_snap_actions(&app.ui.docking.layout, id, edge) {
         if let Err(error) = serde_json::to_value(action)
             .map_err(|error| error.to_string())
             .and_then(|action| command(app, false, &json!({"action": action})))
