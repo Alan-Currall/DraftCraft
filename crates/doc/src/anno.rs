@@ -358,7 +358,15 @@ pub fn anno_scaled(e: &Entity, f: f64) -> Entity {
             }) = ctx
             {
                 if let Some(p) = defpt {
-                    dm.defpt = *p;
+                    // ANGDIM context stores one extra point (DXF 11): the arc location. On a
+                    // 2-line angular dimension that is p16, not defpt (defpt is a line end).
+                    // Writing it onto defpt flips a line and the dimension arc becomes the
+                    // reflex complement (a near-full circle).
+                    if matches!(dm.kind, crate::DimKind::Angular) {
+                        dm.p16 = *p;
+                    } else {
+                        dm.defpt = *p;
+                    }
                 }
                 if let Some(p) = p13 {
                     dm.p13 = *p;
@@ -375,7 +383,11 @@ pub fn anno_scaled(e: &Entity, f: f64) -> Entity {
                 for (k, v) in overrides {
                     dm.overrides.insert(k.clone(), v.clone());
                 }
-                dm.block = block.clone().filter(|b| !b.is_empty());
+                // Keep the entity's *D block when the context did not resolve one: dropping it
+                // forces a regenerate that can draw the wrong sweep.
+                if let Some(b) = block.clone().filter(|b| !b.is_empty()) {
+                    dm.block = Some(b);
+                }
             } else {
                 dm.block = None;
             }

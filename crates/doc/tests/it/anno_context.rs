@@ -226,3 +226,114 @@ fn removed_authored_scale_falls_back_to_remaining_scale() {
     e.common.anno_scales.push(AnnoScale::new("1:200", 1.0, 200.0));
     assert_eq!(anno_draw(&e, 1.0, true), AnnoDraw::Scaled(200.0));
 }
+
+#[test]
+fn angular_two_line_context_point_is_the_arc_location_and_keeps_entity_block() {
+    // ANGDIM group 11 is the arc point (p16). An unresolved context *D must not drop the
+    // entity's block or overwrite the second line's start (defpt).
+    let arc_pt = Vec3::new(3.0, 0.5, 0.0);
+    let defpt = Vec3::new(2.0, 0.7, 0.0);
+    let dm = Dimension {
+        kind: DimKind::Angular,
+        defpt,
+        p13: Vec3::new(-2.0, 0.0, 0.0),
+        p14: Vec3::new(-1.0, 0.0, 0.0),
+        p15: Vec3::new(1.8, 0.7, 0.0),
+        p16: Vec3::new(3.0, 1.0, 0.0),
+        text_mid: Vec3::new(3.2, 0.6, 0.0),
+        insertion_point: Vec3::ZERO,
+        user_text_pos: false,
+        text: String::new(),
+        style: "Standard".into(),
+        measurement: 21.0_f64.to_radians(),
+        text_rotation: 0.0,
+        block: Some("*D7".into()),
+        overrides: Map::new(),
+        assoc: Vec::new(),
+        marks: DimMarks::default(),
+    };
+    let e = Entity {
+        handle: Handle(1),
+        common: Common {
+            anno_scales: vec![AnnoScale::new("1:20", 1.0, 20.0)],
+            anno_authored: Some(20.0),
+            anno_contexts: vec![AnnoContext {
+                scale: "1:20".into(),
+                factor: Some(20.0),
+                is_default: true,
+                data: AnnoContextData::Dimension {
+                    defpt: Some(arc_pt),
+                    p13: None,
+                    p14: None,
+                    p15: None,
+                    text_mid: Vec3::new(3.2, 0.6, 0.0),
+                    user_text_pos: false,
+                    text_rotation: 0.0,
+                    block: None,
+                    overrides: Map::new(),
+                },
+            }],
+            ..Common::default()
+        },
+        kind: EntityKind::Dimension(dm),
+    };
+    let s = anno_scaled(&e, 20.0);
+    let EntityKind::Dimension(d) = &s.kind else { panic!("expected Dimension") };
+    assert_eq!(d.block.as_deref(), Some("*D7"));
+    assert_eq!(d.p16, arc_pt);
+    assert_eq!(d.defpt, defpt);
+}
+
+#[test]
+fn angular_three_point_context_point_stays_on_defpt() {
+    let arc_pt = Vec3::new(-3.0, -3.0, 0.0);
+    let dm = Dimension {
+        kind: DimKind::Angular3P,
+        defpt: Vec3::new(-2.0, -2.0, 0.0),
+        p13: Vec3::new(10.0, 0.0, 0.0),
+        p14: Vec3::new(0.0, 2.0, 0.0),
+        p15: Vec3::ZERO,
+        p16: Vec3::ZERO,
+        text_mid: Vec3::new(-2.0, -2.0, 0.0),
+        insertion_point: Vec3::ZERO,
+        user_text_pos: false,
+        text: String::new(),
+        style: "Standard".into(),
+        measurement: 270.0_f64.to_radians(),
+        text_rotation: 0.0,
+        block: Some("*D3".into()),
+        overrides: Map::new(),
+        assoc: Vec::new(),
+        marks: DimMarks::default(),
+    };
+    let e = Entity {
+        handle: Handle(2),
+        common: Common {
+            anno_scales: vec![AnnoScale::new("1:20", 1.0, 20.0)],
+            anno_authored: Some(20.0),
+            anno_contexts: vec![AnnoContext {
+                scale: "1:20".into(),
+                factor: Some(20.0),
+                is_default: true,
+                data: AnnoContextData::Dimension {
+                    defpt: Some(arc_pt),
+                    p13: None,
+                    p14: None,
+                    p15: None,
+                    text_mid: Vec3::new(-2.0, -2.0, 0.0),
+                    user_text_pos: false,
+                    text_rotation: 0.0,
+                    block: None,
+                    overrides: Map::new(),
+                },
+            }],
+            ..Common::default()
+        },
+        kind: EntityKind::Dimension(dm),
+    };
+    let s = anno_scaled(&e, 20.0);
+    let EntityKind::Dimension(d) = &s.kind else { panic!("expected Dimension") };
+    assert_eq!(d.block.as_deref(), Some("*D3"));
+    assert_eq!(d.defpt, arc_pt);
+    assert_eq!(d.p16, Vec3::ZERO);
+}
