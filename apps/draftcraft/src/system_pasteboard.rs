@@ -85,7 +85,7 @@ mod mac {
 
     use draftcraft_engine::cmd::clipboard::{SystemPaste, system_drawing, system_text};
     use objc2_app_kit::NSPasteboard;
-    use objc2_foundation::{NSArray, NSData, NSString};
+    use objc2_foundation::{NSData, NSString};
 
     struct Cache {
         change: isize,
@@ -99,11 +99,7 @@ mod mac {
     }
 
     fn read_general() -> Option<SystemPaste> {
-        inspect(&unsafe { NSPasteboard::generalPasteboard() })
-    }
-
-    fn extract_system_paste(items: &[(String, Vec<u8>)]) -> Option<SystemPaste> {
-        super::choose_system_paste(items)
+        inspect(&NSPasteboard::generalPasteboard())
     }
 
     fn inspect(pb: &NSPasteboard) -> Option<SystemPaste> {
@@ -114,47 +110,44 @@ mod mac {
         {
             return c.value.clone();
         }
-        let types = unsafe { pb.types()? };
+        let types = pb.types()?;
         let mut items: Vec<(String, Vec<u8>)> = Vec::new();
-        for i in 0..types.len() {
-            let typ: *mut objc2_foundation::NSPasteboardType = unsafe { types.objectAtIndex(i) };
-            let name = unsafe { NSString::from_id(typ.cast()).to_string() };
-            let data: Option<*mut NSData> = unsafe { pb.dataForType(&*(typ.cast())) };
-            let bytes = data.map(|d| unsafe { NSData::from_id(d).to_vec() }).unwrap_or_default();
+        for typ in types.iter() {
+            let name = typ.to_string();
+            let bytes = pb.dataForType(&typ).map(|d| d.to_vec()).unwrap_or_default();
             items.push((name, bytes));
         }
-        let value = extract_system_paste(&items);
+        let value = super::choose_system_paste(&items);
         if let Ok(mut guard) = CACHE.lock() {
             *guard = Some(Cache { change, value: value.clone() });
         }
         value
     }
 
-    /// Publish the current DraftCraft clipboard to the macOS pasteboard (DWG + UTF‑8 text).
+    /// Publish the current DraftCraft clipboard to the macOS pasteboard (DWG + UTF-8 text).
     pub fn mirror_if_new(session: &draftcraft_engine::Session) {
         let Some(src) = &session.clipboard_source else { return };
         let serial = src.serial;
-        if let Ok(mut last) = LAST_PUBLISHED.lock() {
-            if last.is_some_and(|s| s == serial) {
-                return;
-            }
-            // Try DWG bytes first; always publish UTF‑8 text too.
-            let pb = unsafe { NSPasteboard::generalPasteboard() };
-            unsafe { pb.clearContents() };
-            if let Some(d) = system_drawing(session) {
-                if let Ok(bytes) = draftcraft_io::write(&d, "clipboard.dwg") {
-                    let t = unsafe { NSString::from_str("com.autodesk.autocad.drawing") };
-                    let data = unsafe { NSData::from_vec(bytes) };
-                    let _: bool = unsafe { pb.setData_forType(Some(&data), Some(&t)) }.into();
-                }
-            }
-            if let Some(text) = system_text(session) {
-                let t = unsafe { NSString::from_str("public.utf8-plain-text") };
-                let s = unsafe { NSString::from_str(&text) };
-                let data = unsafe { NSData::from_vec(s.as_bytes().to_vec()) };
-                let _: bool = unsafe { pb.setData_forType(Some(&data), Some(&t)) }.into();
-            }
-            *last = Some(serial);
+        let Ok(mut last) = LAST_PUBLISHED.lock() else { return };
+        if last.is_some_and(|s| s == serial) {
+            return;
+        }
+        *last = Some(serial);
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        if let Some(d) = system_drawing(session)
+            && let Ok(bytes) = draftcraft_io::write(&d, "clipboard.dwg")
+        {
+            let data = NSData::with_bytes(&bytes);
+            let _ = pb.setData_forType(Some(&data), &NSString::from_str("com.autodesk.autocad.drawing"));
+        }
+        if let Some(text) = system_text(session) {
+            let data = NSData::with_bytes(text.as_bytes());
+            let _ = pb.setData_forType(Some(&data), &NSString::from_str("public.utf8-plain-text"));
+        }
+        // Our own write bumps the change count; forget the cached read so the next paste re-reads.
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = None;
         }
     }
 }

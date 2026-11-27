@@ -93,7 +93,7 @@ impl eframe::App for App {
         // Mirror a new in-app clipboard copy to the system pasteboard (macOS: DWG + UTF‑8).
         #[cfg(target_os = "macos")]
         {
-            super::system_pasteboard::mirror_if_new(&self.cad.session);
+            crate::system_pasteboard::mirror_if_new(&self.cad.session);
         }
         // Host frame work runs here, once per frame, and so also on a hidden logic-only tick (which
         // never reaches `App::ui`): native menus stay current, the spacemouse still navigates and a
