@@ -988,6 +988,8 @@ impl CadApp {
                 chrome::start_page(self, ui);
             }
         });
+        // Answers an Attach dialog left for its command's prompts after a "Specify on screen" pick.
+        attachdialog::feed_pending(self, ui.ctx());
         self.opening.show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, ui.ctx());

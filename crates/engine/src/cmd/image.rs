@@ -305,7 +305,8 @@ pub(crate) fn run_imageattach(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(ID, "`path` is too long"));
     }
     let place = placement(p)?;
-    let raster = pixels(s, p, &path)?;
+    // Read the file where it was picked; the path saved with it follows `pathType`.
+    let raster = pixels(s, p, raw_path)?;
     let (w, h) = (f64::from(raster.width()), f64::from(raster.height()));
     // One pixel in drawing units, along the image's bottom edge (`u`) and its left edge (`v`).
     let pixel = place.width / w;

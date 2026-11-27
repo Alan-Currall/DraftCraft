@@ -175,7 +175,8 @@ pub(crate) fn run_pdfattach(s: &mut Session, p: &Value) -> Result<Value> {
     let path = to_saved_path(s, &raw_path, str_param(p, "pathType"));
     let index = page_param(ATTACH, p)?;
     let (at, rotation, scale) = placement(s, ATTACH, p)?;
-    let bytes = file_bytes(s, ATTACH, p, &path)?;
+    // Read the file where it was picked; the path saved with it follows `pathType`.
+    let bytes = file_bytes(s, ATTACH, p, &raw_path)?;
     let pages = (hooks.pages)(&bytes).map_err(|e| bad(ATTACH, format!("{path}: {e}")))?;
     let &(w, h) = pages.get(index).ok_or_else(|| bad(ATTACH, format!("{path} has {} page(s)", pages.len())))?;
     let point = scale / POINTS_PER_INCH;

@@ -105,26 +105,17 @@ pub fn image_dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         let specify_any = v.6 || v.7 || v.8;
         if specify_any {
             *open = false;
-            app.start("imageattach");
-            app.cmdline(&v.0);
-            app.cmdline(match path_type {
-                "full" => "Full",
-                "relative" => "Relative",
-                _ => "None",
-            });
+            let mut steps = vec![("Enter image file path", Feed::Text(v.0.trim().to_string())), ("Path type", Feed::Keyword(path_keyword(path_type)))];
             if !v.6 {
-                app.cmdline(&format!("{},{}", v.1[0], v.1[1]));
+                steps.push(("Specify insertion point", Feed::Point(v.1)));
             }
             if !v.7 {
-                if v.4 > 0.0 {
-                    app.cmdline(&format!("{}", v.4));
-                } else {
-                    app.cmdline(&format!("{}", v.2));
-                }
+                steps.push(("Specify width", Feed::Text(v.2.to_string())));
             }
             if !v.8 {
-                app.cmdline(&format!("{}", v.3));
+                steps.push(("Specify rotation", Feed::Text(v.3.to_string())));
             }
+            start_with_steps(app, ctx, "imageattach", steps);
         } else {
             let mut params = json!({ "path": v.0, "pathType": path_type, "rotation": v.3, "at": v.1 });
             if v.4 > 0.0 {
@@ -288,23 +279,21 @@ pub fn pdf_dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         let specify_any = v.6 || v.7 || v.8;
         if specify_any {
             *open = false;
-            app.start("pdfattach");
-            app.cmdline(&v.0);
-            app.cmdline(match path_type {
-                "full" => "Full",
-                "relative" => "Relative",
-                _ => "None",
-            });
-            app.cmdline(&v.1.to_string());
+            let mut steps = vec![
+                ("Enter PDF file path", Feed::Text(v.0.trim().to_string())),
+                ("Path type", Feed::Keyword(path_keyword(path_type))),
+                ("Enter page number", Feed::Text(v.1.to_string())),
+            ];
             if !v.6 {
-                app.cmdline(&format!("{},{}", v.2[0], v.2[1]));
+                steps.push(("Specify insertion point", Feed::Point(v.2)));
             }
             if !v.7 {
-                app.cmdline(&format!("{}", v.3));
+                steps.push(("Specify scale", Feed::Text(v.3.to_string())));
             }
             if !v.8 {
-                app.cmdline(&format!("{}", v.4));
+                steps.push(("Specify rotation", Feed::Text(v.4.to_string())));
             }
+            start_with_steps(app, ctx, "pdfattach", steps);
         } else {
             let mut params = json!({ "path": v.0, "pathType": path_type, "page": v.1, "scale": v.3, "rotation": v.4, "at": v.2 });
             let _ = app.run("pdfattach", params);
@@ -318,3 +307,70 @@ pub fn pdf_dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     }
 }
 
+
+/// One answer an Attach dialog gives its command's prompt for the user.
+#[derive(Clone, Debug)]
+enum Feed {
+    /// Typed text (a path or a number), passed whole: spaces and non-ASCII names stay one answer.
+    Text(String),
+    Keyword(&'static str),
+    Point([f64; 2]),
+}
+
+fn path_keyword(path_type: &str) -> &'static str {
+    match path_type {
+        "full" => "Full",
+        "relative" => "Relative",
+        _ => "None",
+    }
+}
+
+/// The command, and the answers still to give it by the prompt (message start) each answers.
+type Steps = (String, Vec<(String, Feed)>);
+
+fn steps_id() -> egui::Id {
+    egui::Id::new("attach_dialog_steps")
+}
+
+/// Start `cmd`'s prompts (the engine command itself: its typed name opens the dialog again) and
+/// answer the ones the dialog already knows. "Specify on screen" ones are left to the user, and
+/// the answers after them follow once the user has given theirs.
+fn start_with_steps(app: &mut CadApp, ctx: &egui::Context, cmd: &str, steps: Vec<(&'static str, Feed)>) {
+    if let Err(e) = app.session.start(cmd) {
+        app.session.echo(e.to_string());
+        return;
+    }
+    let steps: Steps = (cmd.to_string(), steps.into_iter().map(|(p, f)| (p.to_string(), f)).collect());
+    ctx.data_mut(|d| d.insert_temp(steps_id(), steps));
+    feed_pending(app, ctx);
+}
+
+/// Give the Attach dialog answers whose prompt is up now (every frame). Stops when the command
+/// ends or an answer is refused.
+pub fn feed_pending(app: &mut CadApp, ctx: &egui::Context) {
+    loop {
+        let Some((cmd, mut steps)) = ctx.data(|d| d.get_temp::<Steps>(steps_id())) else { return };
+        let running = app.session.running.as_ref().is_some_and(|r| r.id == cmd);
+        let message = app.session.current_prompt().map(|p| p.message.clone());
+        let (Some(message), true, false) = (message, running, steps.is_empty()) else {
+            ctx.data_mut(|d| d.remove::<Steps>(steps_id()));
+            return;
+        };
+        if !message.starts_with(steps[0].0.as_str()) {
+            // Waiting for the user's answer on screen.
+            return;
+        }
+        let (_, feed) = steps.remove(0);
+        ctx.data_mut(|d| d.insert_temp(steps_id(), (cmd, steps)));
+        let input = match feed {
+            Feed::Text(t) => draftcraft_engine::Input::Text(t),
+            Feed::Keyword(k) => draftcraft_engine::Input::Keyword(k.into()),
+            Feed::Point([x, y]) => draftcraft_engine::Input::Point(draftcraft_engine::geom::Vec2::new(x, y)),
+        };
+        if let Err(e) = app.session.input(input) {
+            app.session.echo(e.to_string());
+            ctx.data_mut(|d| d.remove::<Steps>(steps_id()));
+            return;
+        }
+    }
+}
