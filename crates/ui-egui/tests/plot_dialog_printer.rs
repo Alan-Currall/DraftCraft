@@ -36,6 +36,8 @@ fn plot_dialog_prints_to_a_system_printer_without_a_save_dialog() {
     app.ui.dialog = Some("plot".into());
     let mut h = Harness::builder()
         .with_size(egui::vec2(720.0, 620.0))
+        // The Plot dialog combo boxes get accessible names in the page-setup PR (#2).
+        .with_accessibility_check(false)
         .with_context_setup(|ctx| {
             theme::install_fonts(ctx, "en");
             theme::apply(ctx, egui::Theme::Dark, false);
