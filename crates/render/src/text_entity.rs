@@ -11,10 +11,8 @@ pub fn style_font(ts: &draftcraft_doc::TextStyle) -> draftcraft_fonts::TextFont 
     draftcraft_fonts::TextFont::resolve_style(&ts.font, &ts.big_font, ts.vertical)
 }
 
-/// Shape a TEXT / ATTRIB / ATTDEF with its style's font and generation flags.
-pub fn place_text_entity(d: &Drawing, t: &draftcraft_doc::Text, value: &str) -> (draftcraft_fonts::Shaped, Bounds2) {
+fn text_params(d: &Drawing, t: &draftcraft_doc::Text) -> (draftcraft_fonts::TextFont, draftcraft_fonts::TextParams) {
     let ts = text_style(d, &t.style);
-    let font = style_font(&ts);
     let (h, v) = align(t.halign, t.valign);
     let p = draftcraft_fonts::TextParams {
         insert: t.insert.xy(),
@@ -28,7 +26,19 @@ pub fn place_text_entity(d: &Drawing, t: &draftcraft_doc::Text, value: &str) -> 
         backwards: ts.backwards,
         upside_down: ts.upside_down,
     };
+    (style_font(&ts), p)
+}
+
+/// Shape a TEXT / ATTRIB / ATTDEF with its style's font and generation flags.
+pub fn place_text_entity(d: &Drawing, t: &draftcraft_doc::Text, value: &str) -> (draftcraft_fonts::Shaped, Bounds2) {
+    let (font, p) = text_params(d, t);
     draftcraft_fonts::place(&font, value, &p)
+}
+
+/// The typographic box of a TEXT / ATTRIB / ATTDEF, turned with the text.
+pub fn place_text_quad(d: &Drawing, t: &draftcraft_doc::Text, value: &str) -> [draftcraft_geom::Vec2; 4] {
+    let (font, p) = text_params(d, t);
+    draftcraft_fonts::place_with_quad(&font, value, &p).1
 }
 
 /// Lay out an MTEXT with its style's font.
