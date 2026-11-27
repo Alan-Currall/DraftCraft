@@ -79,6 +79,66 @@ const SESSION_VARS: &[&str] = &[
     "ISAVEBAK",
 ];
 
+/// Names `get` answers even when they are absent from the header (CETRANSPARENCY is
+/// omitted from the header while it is ByLayer) or are session/read-only status values.
+const ALWAYS_NAMED: &[&str] = &[
+    "ACADVER",
+    "ANGBASE",
+    "ANGDIR",
+    "ANNOALLVISIBLE",
+    "ATTMODE",
+    "AUNITS",
+    "AUPREC",
+    "BLOCKEDITOR",
+    "CANNOSCALE",
+    "CANNOSCALEVALUE",
+    "CECOLOR",
+    "CELTSCALE",
+    "CELTYPE",
+    "CELWEIGHT",
+    "CETRANSPARENCY",
+    "CLAYER",
+    "CMDACTIVE",
+    "CMDNAMES",
+    "CMLEADERSTYLE",
+    "CONSTRAINTINFER",
+    "CTAB",
+    "CTABLESTYLE",
+    "DBMOD",
+    "DIMSCALE",
+    "DIMSTYLE",
+    "DWGNAME",
+    "DWGPREFIX",
+    "DWGTITLED",
+    "ELEVATION",
+    "EXTMAX",
+    "EXTMIN",
+    "FILLETRAD",
+    "FILLMODE",
+    "INSBASE",
+    "INSUNITS",
+    "LTSCALE",
+    "LUNITS",
+    "LUPREC",
+    "LWDISPLAY",
+    "MEASUREMENT",
+    "MIRRTEXT",
+    "PDMODE",
+    "PDSIZE",
+    "PLATFORM",
+    "PSLTSCALE",
+    "SNAPANG",
+    "SNAPBASE",
+    "TEXTSIZE",
+    "TEXTSTYLE",
+    "THICKNESS",
+    "TILEMODE",
+    "VIEWCTR",
+    "VIEWSIZE",
+    "VIEWTWIST",
+];
+
+
 pub fn get(s: &Session, name: &str) -> Option<Value> {
     let n = name.trim().to_ascii_uppercase();
     let st = &s.settings;
@@ -578,4 +638,17 @@ pub fn list(s: &Session) -> Value {
     }
     table::list(s, &mut m);
     Value::Object(m)
+}
+
+/// Names GETVAR, SETVAR and a typed bare variable know, including those absent from the
+/// header until they are set. Used by the command-line AutoComplete list.
+pub fn known_names() -> Vec<String> {
+    let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for n in SESSION_VARS.iter().copied().chain(ALWAYS_NAMED.iter().copied()).chain(table::names()) {
+        out.insert(n.to_string());
+    }
+    for (n, _) in draftcraft_doc::DIMVARS {
+        out.insert((*n).to_string());
+    }
+    out.into_iter().collect()
 }

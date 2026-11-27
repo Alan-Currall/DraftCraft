@@ -37,3 +37,47 @@ fn new_objects_get_the_current_transparency() {
         assert_eq!(back.entity(h).unwrap().common.transparency, Transparency::Percent(30), "{name}");
     }
 }
+
+#[test]
+fn typed_cetransparency_stores_the_value_and_stamps_new_objects() {
+    let mut s = Session::new();
+    assert!(draftcraft_engine::sysvars::known_names().iter().any(|n| n == "CETRANSPARENCY"));
+    s.cmdline("CETRANSPARENCY").unwrap();
+    assert!(s.prompt_text().contains("Enter new value for CETRANSPARENCY"), "{}", s.prompt_text());
+    assert!(s.prompt_text().to_ascii_uppercase().contains("BYLAYER"), "{}", s.prompt_text());
+    s.cmdline("50").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!(draftcraft_engine::sysvars::get(&s, "CETRANSPARENCY"), Some(json!(50)));
+
+    s.cmdline("line").unwrap();
+    s.cmdline("0,0").unwrap();
+    s.cmdline("10,0").unwrap();
+    s.cmdline("").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!(last_transparency(&s), Transparency::Percent(50));
+
+    s.execute("circle", &json!({ "center": [0, 0], "radius": 3 })).unwrap();
+    assert_eq!(last_transparency(&s), Transparency::Percent(50));
+    s.execute("arc", &json!({ "center": [0, 0], "radius": 2, "start": 0, "end": 90 })).unwrap();
+    assert_eq!(last_transparency(&s), Transparency::Percent(50));
+    s.execute("pline", &json!({ "vertices": [[0, 0], [5, 0], [5, 5]] })).unwrap();
+    assert_eq!(last_transparency(&s), Transparency::Percent(50));
+
+    s.cmdline("cetransparency").unwrap();
+    s.cmdline("byblock").unwrap();
+    assert_eq!(draftcraft_engine::sysvars::get(&s, "CETRANSPARENCY"), Some(json!("BYBLOCK")));
+    s.execute("line", &json!({ "points": [[1, 1], [2, 2]] })).unwrap();
+    assert_eq!(last_transparency(&s), Transparency::ByBlock);
+}
+
+#[test]
+fn a_bare_number_is_not_an_unknown_command_without_explanation() {
+    let mut s = Session::new();
+    let err = s.cmdline("50").unwrap_err().to_string();
+    assert!(err.contains("unknown command `50`"), "{err}");
+    assert!(err.contains("A number is not a command"), "{err}");
+    assert!(err.contains("system variable"), "{err}");
+    // A typo'd name stays a short unknown-command message.
+    let err = s.cmdline("CENTRANSPARENCY").unwrap_err().to_string();
+    assert_eq!(err, "unknown command `CENTRANSPARENCY`");
+}
