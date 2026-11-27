@@ -207,6 +207,39 @@ impl Common {
                 || self.anno_scales.iter().find(|s| s.name.eq_ignore_ascii_case(&c.scale)).is_some_and(|s| s.has_factor(factor))
         })
     }
+    /// The context AutoCAD uses when the view's scale is not in the object's list: the one
+    /// flagged default (`ACDB` group 290), else the authored scale, else the first context.
+    pub fn default_anno_context(&self) -> Option<&AnnoContext> {
+        self.anno_contexts
+            .iter()
+            .find(|c| c.is_default)
+            .or_else(|| self.anno_authored.filter(|a| a.is_finite() && *a > 0.0).and_then(|a| self.anno_context_for(a)))
+            .or_else(|| self.anno_contexts.first())
+    }
+    /// Scale factor of [`Self::default_anno_context`], or the authored factor, or the first
+    /// listed scale: used with `ANNOALLVISIBLE` 1 when the view's scale is unsupported.
+    pub fn fallback_anno_factor(&self) -> Option<f64> {
+        let from_ctx = |c: &AnnoContext| {
+            c.factor
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .or_else(|| self.anno_scales.iter().find(|s| s.name.eq_ignore_ascii_case(&c.scale)).map(|s| s.factor()))
+        };
+        self.default_anno_context()
+            .and_then(from_ctx)
+            .or_else(|| self.anno_authored.filter(|a| a.is_finite() && *a > 0.0))
+            .or_else(|| self.anno_scales.first().map(|s| s.factor()))
+    }
+    /// The scale name to show for this object: the view's current scale when the object
+    /// supports it, otherwise the default context's name, otherwise the first listed scale.
+    pub fn displayed_anno_scale(&self, current: &str) -> Option<&str> {
+        if self.supports_scale(current) {
+            return self.anno_scales.iter().find(|s| s.name.eq_ignore_ascii_case(current)).map(|s| s.name.as_str());
+        }
+        if let Some(c) = self.default_anno_context() {
+            return Some(c.scale.as_str());
+        }
+        self.anno_scales.first().map(|s| s.name.as_str())
+    }
     /// Transform stored per-scale contexts along with the entity's geometry.
     pub fn transform_anno_contexts(&mut self, m: &Mat3) {
         let t3 = |p: &mut Vec3| {
@@ -255,7 +288,8 @@ impl Common {
 }
 
 /// How `e` draws in a view whose annotation scale is `view` (drawing units per paper unit). An
-/// object that doesn't support the view's scale shows at its first scale when `all_visible`.
+/// object that doesn't support the view's scale shows at its default context (group 290), else
+/// its authored or first scale, when `all_visible`.
 pub fn anno_draw(e: &Entity, view: f64, all_visible: bool) -> AnnoDraw {
     if !is_annotative(e) {
         return AnnoDraw::Plain;
@@ -263,16 +297,17 @@ pub fn anno_draw(e: &Entity, view: f64, all_visible: bool) -> AnnoDraw {
     if e.common.supports_factor(view) {
         return AnnoDraw::Scaled(if view.is_finite() && view > 0.0 { view } else { 1.0 });
     }
-    match e.common.anno_scales.first() {
-        Some(s) if all_visible => AnnoDraw::Scaled(s.factor()),
-        _ => AnnoDraw::Hidden,
+    if all_visible && let Some(f) = e.common.fallback_anno_factor() {
+        return AnnoDraw::Scaled(f);
     }
+    AnnoDraw::Hidden
 }
 
 /// `e` as it draws at annotation scale `f`: its paper sizes (text height and width, dimension
 /// overall scale, multileader arrow, landing and content, hatch pattern scale, block scale and
-/// attributes) multiplied by `f`. A dimension is drawn from its definition at that scale, not
-/// from a stored geometry block. Other kinds come back unchanged.
+/// attributes) multiplied by `f`. A dimension uses the matching (or, via [`anno_draw`], fallback)
+/// context's definition points, overrides, and stored `*D` block when present; without a context
+/// it is regenerated from its definition at that scale. Other kinds come back unchanged.
 pub fn anno_scaled(e: &Entity, f: f64) -> Entity {
     let view = if f.is_finite() && f > 0.0 { f } else { 1.0 };
     let authored = e.common.anno_authored.filter(|a| a.is_finite() && *a > 0.0).unwrap_or(1.0);
@@ -310,18 +345,7 @@ pub fn anno_scaled(e: &Entity, f: f64) -> Entity {
             // (not `view / authored`), and stored per-scale context provides that scale's own
             // definition points, text placement, overrides, and cached `*D` block when present.
             if let Some(AnnoContext {
-                data:
-                    AnnoContextData::Dimension {
-                        defpt,
-                        p13,
-                        p14,
-                        p15,
-                        text_mid,
-                        user_text_pos,
-                        text_rotation,
-                        block,
-                        overrides,
-                    },
+                data: AnnoContextData::Dimension { defpt, p13, p14, p15, text_mid, user_text_pos, text_rotation, block, overrides },
                 ..
             }) = ctx
             {
