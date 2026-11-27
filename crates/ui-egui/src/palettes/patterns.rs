@@ -124,6 +124,10 @@ pub fn menu(ui: &mut egui::Ui, current: &str) -> Option<String> {
 /// HATCHEDIT's pattern prompt): a click enters the pattern's name at the prompt.
 pub fn prompt_picker(app: &mut CadApp, ctx: &egui::Context) {
     let Some(Picker::HatchPattern(current)) = app.session.current_prompt().and_then(|p| p.picker) else { return };
+    // While HATCH picks boundaries the Hatch Creation window shows this grid with the settings.
+    if crate::hatchbar::shown(app) {
+        return;
+    }
     let filter_id = egui::Id::unique("hatch_pattern_filter");
     let mut filter: String = ctx.data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
     let mut chosen = None;

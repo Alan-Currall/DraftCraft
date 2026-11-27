@@ -1,5 +1,5 @@
-//! Hatch Creation bar: a compact strip over the drawing while HATCH or GRADIENT picks
-//! boundaries (like AutoCAD LT's Hatch Creation tab).
+//! Hatch Creation window: shown beside the drawing while HATCH or GRADIENT picks boundaries
+//! (like AutoCAD LT's Hatch Creation tab), with the pattern picker and all creation settings.
 //! It updates the drawing's HP* variables (pattern/scale/angle, associative, separate,
 //! island detection, origin mode) and current colour for new objects (CECOLOR),
 //! so the interactive hatch preview reflects choices and the created hatch uses them.
@@ -103,7 +103,12 @@ pub fn values(app: &CadApp) -> Values {
         island: h.i64("HPISLANDDETECTION", 0),
         origin: h.i64("HPORIGINMODE", 0),
         annotative: h.i64("HPANNOTATIVE", 0) != 0,
-        trans: h.i64("CETRANSPARENCY", -1),
+        // CETRANSPARENCY reads back as "BYLAYER", "BYBLOCK" or a percentage.
+        trans: match draftcraft_engine::sysvars::get(&app.session, "CETRANSPARENCY") {
+            Some(Value::Number(n)) => n.as_i64().unwrap_or(-1),
+            Some(Value::String(t)) if t.eq_ignore_ascii_case("BYBLOCK") => -2,
+            _ => -1,
+        },
         bg_index: h.i64("HPBACKGROUNDCOLOR", -1),
     }
 }
@@ -166,10 +171,10 @@ pub fn apply(app: &mut CadApp, a: Action) {
 }
 
 /// A numeric text field committing on Enter or focus loss; returns the parsed value when changed.
-fn num_field(ui: &mut egui::Ui, id: &str, value: f64, width: f32) -> Option<f64> {
+fn num_field(ui: &mut egui::Ui, id: &str, value: f64, width: f32, label: egui::Id) -> Option<f64> {
     let key = egui::Id::unique(("hatchbar_field", id));
     let mut text: String = ui.data_mut(|d| d.get_temp(key)).unwrap_or_else(|| fmt(value));
-    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(width).id(key.with("edit")));
+    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(width).id(key.with("edit"))).labelled_by(label);
     let mut out = None;
     if r.has_focus() || r.lost_focus() {
         ui.data_mut(|d| d.insert_temp(key, text.clone()));
@@ -208,7 +213,10 @@ fn color32(app: &CadApp, v: &str) -> Color32 {
     Color32::from_rgb(rgb.0, rgb.1, rgb.2)
 }
 
-/// Draw the overlay anchored to the top-center of `area`. A no-op when it shouldn't show now.
+/// Draw the Hatch Creation window while HATCH or GRADIENT picks boundaries: the pattern picker
+/// together with every creation setting (boundaries, pattern, colour, scale, angle, origin,
+/// islands, associativity, annotative, transparency, background), so they can be set before the
+/// hatch is placed. A no-op when it shouldn't show now. `area` is the drawing area it opens beside.
 pub fn show(app: &mut CadApp, ctx: &egui::Context, area: egui::Rect) {
     if !shown(app) {
         return;
@@ -218,182 +226,191 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context, area: egui::Rect) {
     let selecting = boundary_prompt(app) == Some(true);
     let grad = app.session.running.as_ref().is_some_and(|r| r.id == "gradient");
     let mut actions = Vec::new();
-    egui::Area::new(egui::Id::unique("hatch_bar"))
-        .order(egui::Order::Foreground)
-        .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(egui::pos2(area.center().x, area.min.y + 8.0))
+    let width = 6.0 * 62.0;
+    egui::Window::new(crate::tl!("Hatch Creation"))
+        .id(egui::Id::unique("hatch_creation"))
+        .collapsible(true)
+        .resizable(false)
+        .default_width(width)
+        .default_pos(egui::pos2(area.max.x - width - 340.0, area.min.y + 120.0))
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(t.panel)
-                .stroke(Stroke::new(1.0, t.border))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .shadow(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(60) })
-                .show(ui, |ui| {
+            ui.set_width(width);
+            // Boundaries
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(crate::tl!("Boundaries")).color(t.text_dim));
+                if ui.selectable_label(!selecting, crate::tl!("Pick Points")).on_hover_text(crate::tl!("Pick an internal point of each area")).clicked() {
+                    actions.push(Action::Mode(false));
+                }
+                if ui.selectable_label(selecting, crate::tl!("Select")).on_hover_text(crate::tl!("Select boundary objects")).clicked() {
+                    actions.push(Action::Mode(true));
+                }
+            });
+            ui.separator();
+            if !grad {
+                // Pattern: the swatch grid with its search, always shown.
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(crate::tl!("Pattern")).color(t.text_dim));
+                    ui.strong(&v.pattern);
+                });
+                let fid = egui::Id::unique("hatch_bar_filter");
+                let mut filter: String = ui.data_mut(|d| d.get_temp(fid)).unwrap_or_default();
+                ui.add(egui::TextEdit::singleline(&mut filter).hint_text(crate::tl!("Search for pattern")).desired_width(f32::INFINITY))
+                    .on_hover_text(crate::tl!("Search for pattern"));
+                ui.data_mut(|d| d.insert_temp(fid, filter.clone()));
+                let chosen = egui::ScrollArea::vertical()
+                    .id_salt("hatch_creation_patterns")
+                    .max_height(180.0)
+                    .show(ui, |ui| crate::palettes::patterns::grid(ui, &v.pattern, &filter))
+                    .inner;
+                if let Some(n) = chosen {
+                    actions.push(Action::Set("HPNAME", json!(n)));
+                }
+                ui.separator();
+            }
+            egui::Grid::new("hatch_creation_settings").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                if !grad {
+                    // Colour (maps to CECOLOR)
+                    ui.label(egui::RichText::new(crate::tl!("Colour")).color(t.text_dim));
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        // Boundary mode
-                        if ui
-                            .selectable_label(!selecting, crate::tl!("Pick Points"))
-                            .on_hover_text(crate::tl!("Pick an internal point of each area"))
-                            .clicked()
-                        {
-                            actions.push(Action::Mode(false));
-                        }
-                        if ui
-                            .selectable_label(selecting, crate::tl!("Select"))
-                            .on_hover_text(crate::tl!("Select boundary objects"))
-                            .clicked()
-                        {
-                            actions.push(Action::Mode(true));
-                        }
-                        ui.separator();
-                        if !grad {
-                            // Pattern
-                            let resp = ui.button(format!("▦ {} ▾", v.pattern)).on_hover_text(crate::tl!("Hatch pattern"));
-                            egui::Popup::from_toggle_button_response(&resp)
-                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                                .show(|ui| {
-                                    let fid = egui::Id::unique("hatch_bar_filter");
-                                    let mut filter: String = ui.data_mut(|d| d.get_temp(fid)).unwrap_or_default();
-                                    ui.add(egui::TextEdit::singleline(&mut filter).hint_text(crate::tl!("Search for pattern")).desired_width(6.0 * 62.0));
-                                    ui.data_mut(|d| d.insert_temp(fid, filter.clone()));
-                                    ui.set_width(6.0 * 62.0);
-                                    let chosen =
-                                        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| crate::palettes::patterns::grid(ui, &v.pattern, &filter)).inner;
-                                    if let Some(n) = chosen {
-                                        actions.push(Action::Set("HPNAME", json!(n)));
+                        swatch(ui, color32(app, &v.color));
+                        ui.menu_button(format!("{} ▾", crate::i18n::t(&color_label(&v.color))), |ui| {
+                            for (k, n) in COLORS {
+                                ui.horizontal(|ui| {
+                                    swatch(ui, color32(app, k));
+                                    if ui.selectable_label(v.color.eq_ignore_ascii_case(k), crate::i18n::t(n)).clicked() {
+                                        actions.push(Action::Set("HPCOLOR", json!(k)));
                                         ui.close();
                                     }
                                 });
-                            // Colour (maps to CECOLOR)
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                swatch(ui, color32(app, &v.color));
-                                ui.menu_button(format!("{} ▾", crate::i18n::t(&color_label(&v.color))), |ui| {
-                                    for (k, n) in COLORS {
-                                        ui.horizontal(|ui| {
-                                            swatch(ui, color32(app, k));
-                                            if ui.selectable_label(v.color.eq_ignore_ascii_case(k), crate::i18n::t(n)).clicked() {
-                                                actions.push(Action::Set("HPCOLOR", json!(k)));
-                                                ui.close();
-                                            }
-                                        });
-                                    }
-                                })
-                                .response
-                                .on_hover_text(crate::tl!("Hatch colour"));
-                            });
-                            // Angle / Scale
-                            ui.label(egui::RichText::new(crate::tl!("Angle")).color(t.text_dim));
-                            if let Some(a) = num_field(ui, "angle", v.angle_deg, 44.0) {
-                                actions.push(Action::Set("HPANG", json!(a)));
                             }
-                            ui.label(egui::RichText::new(crate::tl!("Scale")).color(t.text_dim));
-                            if let Some(s) = num_field(ui, "scale", v.scale, 52.0).filter(|s| *s > 0.0) {
-                                actions.push(Action::Set("HPSCALE", json!(s)));
-                            }
-                            ui.separator();
-                        }
-                        // Advanced options popup
-                        let resp = ui.button("⚙").on_hover_text(crate::tl!("Hatch options"));
-                        egui::Popup::from_toggle_button_response(&resp)
-                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                            .show(|ui| {
-                                ui.set_min_width(200.0);
-                                let mut assoc = v.associative;
-                                if ui.checkbox(&mut assoc, crate::tl!("Associative")).changed() {
-                                    actions.push(Action::Set("HPASSOC", json!(i64::from(assoc))));
-                                }
-                                let mut sep = v.separate;
-                                if ui.checkbox(&mut sep, crate::tl!("Create separate hatches")).changed() {
-                                    actions.push(Action::Set("HPSEPARATE", json!(i64::from(sep))));
-                                }
-                                ui.separator();
-                                ui.label(egui::RichText::new(crate::tl!("Island detection")).color(t.text_dim));
-                                for (i, n) in ISLANDS.iter().enumerate() {
-                                    if ui.radio(v.island == i as i64, crate::i18n::t(n)).clicked() {
-                                        actions.push(Action::Set("HPISLANDDETECTION", json!(i)));
-                                    }
-                                }
-                                ui.separator();
-                                ui.label(egui::RichText::new(crate::tl!("Origin")).color(t.text_dim));
-                                for (i, n) in ORIGINS.iter().enumerate() {
-                                    if ui.radio(v.origin == i as i64, crate::i18n::t(n)).clicked() {
-                                        actions.push(Action::Set("HPORIGINMODE", json!(i)));
-                                    }
-                                }
-                                ui.separator();
-                        // Annotative toggle
-                        let mut ann = v.annotative;
-                        if ui.checkbox(&mut ann, crate::tl!("Annotative")).changed() {
-                            actions.push(Action::Set("HPANNOTATIVE", json!(i64::from(ann))));
-                        }
-                        ui.separator();
-                        // Transparency
-                        ui.label(egui::RichText::new(crate::tl!("Transparency")).color(t.text_dim));
-                        let mut bylayer = v.trans == -1;
-                        let mut byblock = v.trans == -2;
-                        if ui.radio(bylayer, crate::tl!("ByLayer")).clicked() {
-                            actions.push(Action::Set("CETRANSPARENCY", json!(-1)));
-                        }
-                        if ui.radio(byblock, crate::tl!("ByBlock")).clicked() {
-                            actions.push(Action::Set("CETRANSPARENCY", json!(-2)));
-                        }
-                        let mut pct = if v.trans >= 0 { v.trans as f64 } else { 0.0 };
-                        ui.add_enabled_ui(!bylayer && !byblock, |ui| {
-                            let r = ui.add(egui::Slider::new(&mut pct, 0.0..=90.0).text("%"));
-                            if r.changed() {
-                                actions.push(Action::Set("CETRANSPARENCY", json!(pct.round() as i64)));
-                            }
-                        });
-                        ui.separator();
-                        // Background colour for hatch
-                        ui.label(egui::RichText::new(crate::tl!("Background")).color(t.text_dim));
-                        let bg_label = if v.bg_index < 0 { crate::tl!("None").to_string() } else { crate::i18n::t(&color_label(&v.bg_index.to_string())).to_string() };
-                        let resp_bg = ui.button(format!("{bg} ▾", bg = bg_label));
-                        egui::Popup::from_toggle_button_response(&resp_bg)
-                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                            .show(|ui| {
-                                if ui.selectable_label(v.bg_index < 0, crate::tl!("None")).clicked() {
-                                    actions.push(Action::Set("HPBACKGROUNDCOLOR", json!(-1)));
-                                    ui.close();
-                                }
-                                for (k, n) in COLORS {
-                                    if k == "." { continue; }
-                                    if let Ok(aci) = k.parse::<i64>() {
-                                        ui.horizontal(|ui| {
-                                            swatch(ui, color32(app, k));
-                                            if ui.selectable_label(v.bg_index == aci, crate::i18n::t(n)).clicked() {
-                                                actions.push(Action::Set("HPBACKGROUNDCOLOR", json!(aci)));
-                                                ui.close();
-                                            }
-                                        });
-                                    }
-                                }
-                            });
-                        ui.separator();
-                                if ui.button(crate::tl!("Hatch and Gradient dialog…")).clicked() {
-                                    actions.push(Action::Dialog);
-                                    ui.close();
-                                }
-                            });
-                        ui.separator();
-                        let done =
-                            ui.add(egui::Button::new(egui::RichText::new("✓").strong().color(Color32::WHITE)).fill(t.accent)).on_hover_text(crate::tl!(
-                                "Close Hatch Creation (Enter)"
-                            ));
-                        if done.clicked() {
-                            actions.push(Action::Done);
-                        }
-                        if ui.button("✕").on_hover_text(crate::tl!("Cancel (Esc)")).clicked() {
-                            actions.push(Action::Cancel);
-                        }
+                        })
+                        .response
+                        .on_hover_text(crate::tl!("Hatch colour"));
                     });
+                    ui.end_row();
+                    let l = ui.label(egui::RichText::new(crate::tl!("Scale")).color(t.text_dim));
+                    if let Some(s) = num_field(ui, "scale", v.scale, 80.0, l.id).filter(|s| *s > 0.0) {
+                        actions.push(Action::Set("HPSCALE", json!(s)));
+                    }
+                    ui.end_row();
+                    let l = ui.label(egui::RichText::new(crate::tl!("Angle")).color(t.text_dim));
+                    if let Some(a) = num_field(ui, "angle", v.angle_deg, 80.0, l.id) {
+                        actions.push(Action::Set("HPANG", json!(a)));
+                    }
+                    ui.end_row();
+                }
+                // Origin
+                let l = ui.label(egui::RichText::new(crate::tl!("Origin")).color(t.text_dim));
+                let origin = usize::try_from(v.origin).ok().and_then(|i| ORIGINS.get(i)).copied().unwrap_or(ORIGINS[0]);
+                egui::ComboBox::from_id_salt("hatch_creation_origin").selected_text(crate::i18n::t(origin)).show_ui(ui, |ui| {
+                    for (i, n) in ORIGINS.iter().enumerate() {
+                        if ui.selectable_label(v.origin == i as i64, crate::i18n::t(n)).clicked() {
+                            actions.push(Action::Set("HPORIGINMODE", json!(i)));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+                ui.end_row();
+                // Island detection
+                let l = ui.label(egui::RichText::new(crate::tl!("Island detection")).color(t.text_dim));
+                let island = usize::try_from(v.island).ok().and_then(|i| ISLANDS.get(i)).copied().unwrap_or(ISLANDS[0]);
+                egui::ComboBox::from_id_salt("hatch_creation_islands").selected_text(crate::i18n::t(island)).show_ui(ui, |ui| {
+                    for (i, n) in ISLANDS.iter().enumerate() {
+                        if ui.selectable_label(v.island == i as i64, crate::i18n::t(n)).clicked() {
+                            actions.push(Action::Set("HPISLANDDETECTION", json!(i)));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+                ui.end_row();
+                // Transparency
+                ui.label(egui::RichText::new(crate::tl!("Transparency")).color(t.text_dim));
+                ui.horizontal(|ui| {
+                    let bylayer = v.trans == -1;
+                    let byblock = v.trans == -2;
+                    if ui.radio(bylayer, crate::tl!("ByLayer")).clicked() {
+                        actions.push(Action::Set("CETRANSPARENCY", json!("ByLayer")));
+                    }
+                    if ui.radio(byblock, crate::tl!("ByBlock")).clicked() {
+                        actions.push(Action::Set("CETRANSPARENCY", json!("ByBlock")));
+                    }
+                    if ui.radio(!bylayer && !byblock, crate::tl!("Value")).clicked() && (bylayer || byblock) {
+                        actions.push(Action::Set("CETRANSPARENCY", json!(0)));
+                    }
                 });
+                ui.end_row();
+                ui.label("");
+                let mut pct = if v.trans >= 0 { v.trans as f64 } else { 0.0 };
+                ui.add_enabled_ui(v.trans >= 0, |ui| {
+                    if ui.add(egui::Slider::new(&mut pct, 0.0..=90.0).text("%")).changed() {
+                        actions.push(Action::Set("CETRANSPARENCY", json!(pct.round() as i64)));
+                    }
+                });
+                ui.end_row();
+                // Background colour
+                ui.label(egui::RichText::new(crate::tl!("Background")).color(t.text_dim));
+                let bg_label = if v.bg_index < 0 { crate::tl!("None").to_string() } else { crate::i18n::t(&color_label(&v.bg_index.to_string())).to_string() };
+                ui.menu_button(format!("{bg_label} ▾"), |ui| {
+                    if ui.selectable_label(v.bg_index < 0, crate::tl!("None")).clicked() {
+                        actions.push(Action::Set("HPBACKGROUNDCOLOR", json!(-1)));
+                        ui.close();
+                    }
+                    for (k, n) in COLORS {
+                        if let Ok(aci) = k.parse::<i64>() {
+                            ui.horizontal(|ui| {
+                                swatch(ui, color32(app, k));
+                                if ui.selectable_label(v.bg_index == aci, crate::i18n::t(n)).clicked() {
+                                    actions.push(Action::Set("HPBACKGROUNDCOLOR", json!(aci)));
+                                    ui.close();
+                                }
+                            });
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(crate::tl!("Background colour"));
+                ui.end_row();
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                let mut assoc = v.associative;
+                if ui.checkbox(&mut assoc, crate::tl!("Associative")).changed() {
+                    actions.push(Action::Set("HPASSOC", json!(i64::from(assoc))));
+                }
+                let mut ann = v.annotative;
+                if ui.checkbox(&mut ann, crate::tl!("Annotative")).changed() {
+                    actions.push(Action::Set("HPANNOTATIVE", json!(i64::from(ann))));
+                }
+                let mut sep = v.separate;
+                if ui.checkbox(&mut sep, crate::tl!("Create separate hatches")).changed() {
+                    actions.push(Action::Set("HPSEPARATE", json!(i64::from(sep))));
+                }
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.link(crate::tl!("Hatch and Gradient dialog…")).clicked() {
+                    actions.push(Action::Dialog);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(crate::tl!("Cancel")).on_hover_text(crate::tl!("Cancel (Esc)")).clicked() {
+                        actions.push(Action::Cancel);
+                    }
+                    let done = ui
+                        .add(egui::Button::new(egui::RichText::new(crate::tl!("Close")).strong().color(Color32::WHITE)).fill(t.accent))
+                        .on_hover_text(crate::tl!("Close Hatch Creation (Enter)"));
+                    if done.clicked() {
+                        actions.push(Action::Done);
+                    }
+                });
+            });
         });
     for a in actions {
         apply(app, a);
     }
 }
 
+
+#[cfg(test)]
+mod tests;

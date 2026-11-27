@@ -577,7 +577,12 @@ impl HatchM {
         self.selecting = selecting;
         s.last_used.hatch_select = selecting;
     }
+    /// Take up HP* changes made while the command runs (the Hatch Creation window sets them).
+    fn refresh(&mut self, s: &Session) {
+        self.settings = HatchSettings::from(s, &Value::Null, self.gradient);
+    }
     fn finish(&mut self, s: &mut Session) -> Result<Step> {
+        self.refresh(s);
         add_hatches(s, &self.settings, std::mem::take(&mut self.loops))?;
         Ok(Step::Done)
     }
@@ -711,6 +716,7 @@ impl Interactive for HatchM {
         ]))
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        self.refresh(s);
         if let Some(a) = self.asking.take() {
             let taken = match &i {
                 Input::Point(p) if a == HatchAsk::Origin => {
@@ -783,11 +789,11 @@ impl Interactive for HatchM {
             _ => Ok(Step::Continue),
         }
     }
-    fn preview(&self, _s: &Session, _c: Vec2) -> Vec<EntityKind> {
+    fn preview(&self, s: &Session, _c: Vec2) -> Vec<EntityKind> {
         if self.loops.is_empty() {
             return Vec::new();
         }
-        vec![self.settings.hatch(self.loops.iter().flatten().cloned().collect())]
+        vec![HatchSettings::from(s, &Value::Null, self.gradient).hatch(self.loops.iter().flatten().cloned().collect())]
     }
 }
 

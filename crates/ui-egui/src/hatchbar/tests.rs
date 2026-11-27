@@ -53,12 +53,12 @@ fn transparency_annotative_and_background_flow_into_created_hatch() {
     let mut app = app_with_rect();
     app.start("hatch");
     // Transparency 40%, annotative on, background Blue (5)
-    cadcraft_ui_egui::hatchbar::apply(app.state_mut(), cadcraft_ui_egui::hatchbar::Action::Set("CETRANSPARENCY", json!(40)));
-    cadcraft_ui_egui::hatchbar::apply(app.state_mut(), cadcraft_ui_egui::hatchbar::Action::Set("HPANNOTATIVE", json!(1)));
-    cadcraft_ui_egui::hatchbar::apply(app.state_mut(), cadcraft_ui_egui::hatchbar::Action::Set("HPBACKGROUNDCOLOR", json!(5)));
+    crate::hatchbar::apply(&mut app, crate::hatchbar::Action::Set("CETRANSPARENCY", json!(40)));
+    crate::hatchbar::apply(&mut app, crate::hatchbar::Action::Set("HPANNOTATIVE", json!(1)));
+    crate::hatchbar::apply(&mut app, crate::hatchbar::Action::Set("HPBACKGROUNDCOLOR", json!(5)));
     // Pick and finish.
     app.session.input(Input::Point(Vec2::new(50.0, 25.0))).unwrap();
-    cadcraft_ui_egui::hatchbar::apply(app.state_mut(), cadcraft_ui_egui::hatchbar::Action::Done);
+    crate::hatchbar::apply(&mut app, crate::hatchbar::Action::Done);
     let d = app.session.doc().unwrap();
     let e = d.model.iter().find(|e| matches!(e.kind, EntityKind::Hatch(_))).unwrap();
     // Transparency in common
