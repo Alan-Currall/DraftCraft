@@ -966,12 +966,29 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                     _ => "*VARIES*".to_string(),
                 };
                 prop_row(ui, "Annotative scale", |ui| {
-                    let dots = ui.spacing().interact_size.y.max(20.0);
-                    let field = ui
-                        .allocate_ui(vec2((ui.available_width() - dots - 4.0).max(40.0), 20.0), |ui| value_box(ui, shown.as_str(), false, true))
-                        .inner
-                        .on_hover_text(crate::tl!("Add or delete annotation scales of the selected objects"));
-                    if field.clicked() || ui.small_button("...").on_hover_text(crate::tl!("Annotation Object Scale List")).clicked() {
+                    let t = Tokens::get();
+                    let w = (ui.available_width() - 10.0).max(0.0);
+                    let dots = 26.0_f32;
+                    let spacing = ui.spacing().item_spacing.x;
+                    let field_w = (w - dots - spacing).max(20.0);
+                    let (rect, field) = ui.allocate_exact_size(vec2(field_w, 20.0), Sense::click());
+                    ui.painter().rect_filled(rect, 2.0, t.control);
+                    ui.painter().text(
+                        pos2(rect.left() + 6.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        shown.as_str(),
+                        crate::theme::body(),
+                        t.text,
+                    );
+                    let (btn_rect, btn) = ui.allocate_exact_size(vec2(dots, 20.0), Sense::click());
+                    let bg = if btn.hovered() { t.control_hover } else { t.control };
+                    ui.painter().rect_filled(btn_rect, 2.0, bg);
+                    ui.painter().rect_stroke(btn_rect, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    ui.painter().text(btn_rect.center(), egui::Align2::CENTER_CENTER, "...", crate::theme::body(), t.text);
+                    let field = field.on_hover_text(crate::tl!("Add or delete annotation scales of the selected objects"));
+                    btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "..."));
+                    let btn = btn.on_hover_text(crate::tl!("Annotation Object Scale List"));
+                    if field.clicked() || btn.clicked() {
                         open_objectscale_dialog = true;
                     }
                 });
@@ -1138,7 +1155,10 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 });
                 // LT-style paper/model height rows for annotative text.
                 if draftcraft_doc::is_annotative(&e) {
-                    let f = d.current_anno_scale().factor();
+                    let f = match d.anno_draw(&e) {
+                        draftcraft_doc::AnnoDraw::Scaled(f) => f,
+                        _ => d.current_anno_scale().factor(),
+                    };
                     num(ui, "Paper text height", "height", len(tx.height), &mut set, &mut bad, &ids);
                     prop_row(ui, "Model text height", |ui| {
                         read_only(ui, &len(tx.height * f));
@@ -1156,7 +1176,10 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                     }
                 });
                 if draftcraft_doc::is_annotative(&e) {
-                    let f = d.current_anno_scale().factor();
+                    let f = match d.anno_draw(&e) {
+                        draftcraft_doc::AnnoDraw::Scaled(f) => f,
+                        _ => d.current_anno_scale().factor(),
+                    };
                     num(ui, "Paper text height", "height", len(tx.height), &mut set, &mut bad, &ids);
                     prop_row(ui, "Model text height", |ui| {
                         read_only(ui, &len(tx.height * f));
@@ -1214,7 +1237,10 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 // it for the selected dimensions, as AutoCAD's Properties palette does.
                 let st = d.dim_style(&dm.style).cloned().unwrap_or_default().with_overrides(&dm.overrides);
                 if draftcraft_doc::is_annotative(&e) {
-                    let f = d.current_anno_scale().factor();
+                    let f = match d.anno_draw(&e) {
+                        draftcraft_doc::AnnoDraw::Scaled(f) => f,
+                        _ => d.current_anno_scale().factor(),
+                    };
                     num(ui, "Paper text height", "textHeight", len(st.text_height), &mut set, &mut bad, &ids);
                     prop_row(ui, "Model text height", |ui| {
                         read_only(ui, &len(st.text_height * f));
@@ -1234,7 +1260,10 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
             EntityKind::MLeader(m) => {
                 if let Some(t) = &m.text {
                     if draftcraft_doc::is_annotative(&e) {
-                        let f = d.current_anno_scale().factor();
+                        let f = match d.anno_draw(&e) {
+                            draftcraft_doc::AnnoDraw::Scaled(f) => f,
+                            _ => d.current_anno_scale().factor(),
+                        };
                         num(ui, "Paper text height", "height", len(t.height), &mut set, &mut bad, &ids);
                         prop_row(ui, "Model text height", |ui| {
                             read_only(ui, &len(t.height * f));
