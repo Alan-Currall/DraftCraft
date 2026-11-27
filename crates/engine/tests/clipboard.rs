@@ -8,7 +8,7 @@ use draftcraft_engine::Session;
 use draftcraft_engine::cmd::clipboard;
 use draftcraft_engine::cmd::file::{IoHooks, set_io};
 use draftcraft_engine::doc::color::Color;
-use draftcraft_engine::doc::{Block, Common, Drawing, Entity, EntityKind, Handle, Insert, Layer, Line};
+use draftcraft_engine::doc::{Block, Common, Drawing, Entity, EntityKind, Handle, Insert, Layer, Line, MText, Text};
 use draftcraft_engine::geom::{Vec2, Vec3};
 use serde_json::json;
 
@@ -358,4 +358,58 @@ fn system_paste_hook_can_offer_text_or_drawing() {
     // PASTECLIP should insert an MTEXT at the given point.
     let r = s.execute("pasteclip", &json!({ "at": [1, 2] })).unwrap();
     assert_eq!(r["handles"].as_array().map(Vec::len), Some(1));
+}
+
+fn text_entity(d: &mut Drawing, value: &str) -> Entity {
+    Entity::new(
+        d.new_handle(),
+        EntityKind::Text(Text {
+            insert: Vec3::ZERO,
+            align_pt: None,
+            height: 2.5,
+            value: value.into(),
+            rotation: 0.0,
+            width_factor: 1.0,
+            oblique: 0.0,
+            style: "Standard".into(),
+            halign: Default::default(),
+            valign: Default::default(),
+        }),
+    )
+}
+
+fn mtext_entity(d: &mut Drawing, contents: &str) -> Entity {
+    Entity::new(
+        d.new_handle(),
+        EntityKind::MText(MText {
+            insert: Vec3::ZERO,
+            height: 2.5,
+            width: 0.0,
+            attach: 1,
+            rotation: 0.0,
+            style: "Standard".into(),
+            contents: contents.into(),
+            line_spacing: 1.0,
+            line_spacing_exact: false,
+            columns: None,
+        }),
+    )
+}
+
+#[test]
+fn system_plain_text_is_the_words_not_dxf() {
+    let mut d = Drawing::new_metric();
+    let hello = text_entity(&mut d, "Hello");
+    let plate = mtext_entity(&mut d, r"{\fArial|b1;Plate}\PQTY 2");
+    d.model.push(hello);
+    d.model.push(plate);
+    let mut s = Session::empty();
+    s.open_drawing(d, "A", None);
+    s.execute("copyclip", &json!({ "handles": handles(&s) })).unwrap();
+    assert_eq!(clipboard::system_plain_text(&s).as_deref(), Some("Hello\nPlate\nQTY 2"));
+
+    let mut lines = Session::empty();
+    lines.open_drawing(drawing_a(), "B", None);
+    lines.execute("copyclip", &json!({ "handles": handles(&lines) })).unwrap();
+    assert_eq!(clipboard::system_plain_text(&lines), None, "geometry-only copies publish no plain text");
 }

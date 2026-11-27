@@ -8,7 +8,9 @@
 //! taken gets a fresh one. Pasted objects get new handles.
 //!
 //! The clipboard can also travel as DXF text ([`system_text`], [`load_system_text`]), so a front
-//! end can put it on the system clipboard and paste it into another DraftCraft window.
+//! end can paste it into another DraftCraft window. Hosts that publish to the OS pasteboard
+//! should put genuine words ([`system_plain_text`]) on the plain-text type, not that DXF:
+//! AutoCAD LT pastes ASCII text as MText.
 //!
 //! Additionally, hosts may install a reader for the system clipboard (DWG/DXF payloads or plain
 //! text) via [`set_system_paste`]. When present, paste commands call [`prepare_system_paste`] to
@@ -167,6 +169,88 @@ pub fn system_drawing(s: &Session) -> Option<Drawing> {
         return None;
     }
     Some(system_drawing_impl(s))
+}
+
+/// Visible TEXT/MTEXT contents from the clipboard, for the OS pasteboard's plain-text type.
+///
+/// `None` when the clipboard has no text objects (or is empty / too large). Never DXF or a file
+/// path: putting drawing text on `public.utf8-plain-text` makes AutoCAD LT paste it as MText.
+pub fn system_plain_text(s: &Session) -> Option<String> {
+    if s.clipboard.is_empty() || s.clipboard.len() > MAX_SYSTEM_OBJECTS {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for e in &s.clipboard {
+        match &e.kind {
+            EntityKind::Text(tx) => {
+                if !tx.value.trim().is_empty() {
+                    parts.push(tx.value.clone());
+                }
+            }
+            EntityKind::MText(tx) => {
+                let v = mtext_plain(&tx.contents);
+                if !v.trim().is_empty() {
+                    parts.push(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    if parts.is_empty() { None } else { Some(parts.join("\n")) }
+}
+
+/// Reduce MTEXT contents to readable words: paragraphs become newlines, stacked fractions
+/// become "a/b", and formatting codes are dropped.
+fn mtext_plain(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                'P' | 'p' | 'X' => {
+                    out.push('\n');
+                    i += 2;
+                }
+                '~' => {
+                    out.push(' ');
+                    i += 2;
+                }
+                '\\' | '{' | '}' => {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                }
+                'S' => {
+                    i += 2;
+                    while i < chars.len() && chars[i] != ';' {
+                        out.push(if matches!(chars[i], '#' | '^') { '/' } else { chars[i] });
+                        i += 1;
+                    }
+                    if i < chars.len() {
+                        i += 1;
+                    }
+                }
+                c if c.is_ascii_alphabetic() => {
+                    i += 2;
+                    while i < chars.len() && chars[i] != ';' {
+                        i += 1;
+                    }
+                    if i < chars.len() {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        if chars[i] == '{' || chars[i] == '}' {
+            i += 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 /// Make DXF text (from the system clipboard) the clipboard: its model space objects with what

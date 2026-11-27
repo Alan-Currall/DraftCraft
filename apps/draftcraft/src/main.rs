@@ -27,7 +27,7 @@ mod spacemouse;
 mod system_animations;
 mod workspace;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod system_pasteboard;
 
 use draftcraft_engine::Session;
