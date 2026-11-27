@@ -206,7 +206,7 @@ mod mac {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use draftcraft_engine::cmd::clipboard::{SystemPaste, system_drawing, system_plain_text};
-    use objc2_app_kit::{NSFilenamesPboardType, NSPasteboard, NSPasteboardTypeFileURL};
+    use objc2_app_kit::NSPasteboard;
     use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
     struct Cache {
@@ -304,17 +304,28 @@ mod mac {
         Some(path)
     }
 
+    fn xml_escape(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
     fn publish_file_url(pb: &NSPasteboard, path: &Path) {
         let path_str = path.to_string_lossy();
-        let ns_path = NSString::from_str(&path_str);
-        let url = NSURL::fileURLWithPath(&ns_path);
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path_str));
         if let Some(s) = url.absoluteString() {
-            let _ = pb.setString_forType(&s, unsafe { NSPasteboardTypeFileURL });
+            let typ = NSString::from_str("public.file-url");
+            let _ = pb.setString_forType(&s, &typ);
         }
-        let names = NSArray::from_retained_slice(&[ns_path]);
-        #[allow(deprecated)]
-        let typ = unsafe { NSFilenamesPboardType };
-        let _ = unsafe { pb.setPropertyList_forType(&names, typ) };
+        // XML plist, set as data, so we never need the unsafe setPropertyList API
+        // (this crate is built with -F unsafe-code).
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><array><string>{}</string></array></plist>"#,
+            xml_escape(&path_str)
+        );
+        let typ = NSString::from_str("NSFilenamesPboardType");
+        let data = NSData::with_bytes(plist.as_bytes());
+        let _ = pb.setData_forType(Some(&data), &typ);
     }
 
     /// Publish the current DraftCraft clipboard to the macOS pasteboard (temp DWG + file URL + DWG bytes).
