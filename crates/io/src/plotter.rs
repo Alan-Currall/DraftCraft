@@ -92,7 +92,9 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     // Chord tolerance: a fifth of a pixel.
     let tolerance = (0.2 / (k * est)).max(1e-9);
     let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
-    let ropts = draftcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, ..draftcraft_render::Options::default() };
+    // Two pixels on the image: denser hatch/dash tiles become a solid, as on screen.
+    let min_dash = (2.0 / k).max(1e-9);
+    let ropts = draftcraft_render::Options { tolerance, min_dash, lineweights, plot_style_table: table, transparency, ..draftcraft_render::Options::default() };
     let mut list = draftcraft_render::build_plot(d, space, &ropts);
     let half = Vec2::new(f64::from(width), f64::from(height)) / (2.0 * k);
     let b = window.unwrap_or(list.bounds);
@@ -137,7 +139,9 @@ fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let tolerance = (0.05 / (sheet.unit_mm * est)).max(1e-9);
     let tolerance = if tolerance.is_finite() { tolerance } else { draftcraft_render::Options::default().tolerance };
     let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
-    let ropts = draftcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, ..draftcraft_render::Options::default() };
+    let min_dash = (0.05 / (sheet.unit_mm * est)).max(1e-9);
+    let min_dash = if min_dash.is_finite() { min_dash } else { 0.0 };
+    let ropts = draftcraft_render::Options { tolerance, min_dash, lineweights, plot_style_table: table, transparency, ..draftcraft_render::Options::default() };
     let mut list = draftcraft_render::build_plot(d, space, &ropts);
     let s = fit_scale(&window.unwrap_or(list.bounds), &sheet, &o);
     draftcraft_render::pen::apply(&mut list, s * sheet.unit_mm);

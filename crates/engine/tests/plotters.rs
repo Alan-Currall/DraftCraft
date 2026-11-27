@@ -239,3 +239,75 @@ fn plotwindow_picks_both_corners_with_ortho_on() {
     let c = hover(&mut s, Vec2::new(10.0, 4.0));
     assert!(c.near(Vec2::new(10.0, 0.0), 1e-9), "ortho keeps the line horizontal: {c:?}");
 }
+
+#[test]
+fn is_printer_is_true_for_queues_and_leftover_names() {
+    set_plotter_store(PlotterStore::memory());
+    assert!(!draftcraft_engine::cmd::plotters::is_printer("None"));
+    assert!(!draftcraft_engine::cmd::plotters::is_printer(""));
+    assert!(!draftcraft_engine::cmd::plotters::is_printer("DraftCraft PDF"));
+    assert!(draftcraft_engine::cmd::plotters::is_printer("Brother_DCP_J4110DW"));
+    assert!(draftcraft_engine::cmd::plotters::is_printer("HP_DeskJet_2800_series"));
+    // A user file device is not a system printer.
+    let mut s = session();
+    s.execute("plottermanager", &json!({"action": "new", "name": "Office PNG", "output": "png"})).unwrap();
+    assert!(!draftcraft_engine::cmd::plotters::is_printer("Office PNG"));
+}
+
+#[test]
+/// A system printer with no path is submitted through the dry-run hook (`lp` is not run). Plot
+/// to file still writes a path and does not print.
+fn plot_sends_a_system_printer_to_the_print_system() {
+    use draftcraft_engine::cmd::sysprint::{self, PrintJob};
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<PrintJob>> = Mutex::new(None);
+    fn record(job: &PrintJob, pdf: &[u8]) -> Result<(), String> {
+        assert!(!pdf.is_empty());
+        *LAST.lock().unwrap() = Some(job.clone());
+        Ok(())
+    }
+    fn none_ok(_job: &PrintJob, _pdf: &[u8]) -> Result<(), String> {
+        panic!("submit must not run when a path is given");
+    }
+
+    *LAST.lock().unwrap() = None;
+    let _g = sysprint::install_hooks(Some(|| vec!["HP_DeskJet_2800_series".into()]), Some(record));
+    let mut s = session();
+    let r = s
+        .execute("plot", &json!({"layout": "Model", "device": "HP_DeskJet_2800_series", "paper": "A4", "landscape": false}))
+        .unwrap();
+    assert_eq!(r["printed"], true);
+    assert_eq!(r["printer"], "HP_DeskJet_2800_series");
+    assert!(r.get("data").is_none() && r.get("path").is_none(), "{r}");
+    let job = LAST.lock().unwrap().clone().expect("submit hook ran");
+    assert_eq!(job.queue, "HP_DeskJet_2800_series");
+    assert_eq!(job.media, "A4");
+    assert!(!job.landscape);
+    assert!(job.lp_args.contains(&"HP_DeskJet_2800_series".into()) && job.lp_args.contains(&"--".into()));
+
+    let err = s.execute("plot", &json!({"layout": "Model", "device": "Brother_DCP_J4110DW", "paper": "A4"})).unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("not installed") && msg.contains("HP_DeskJet_2800_series"), "{msg}");
+
+    drop(_g);
+    *LAST.lock().unwrap() = None;
+    let _g = sysprint::install_hooks(Some(|| vec!["HP_DeskJet_2800_series".into()]), Some(none_ok));
+    let path = std::env::temp_dir().join(format!("dc-plot-printer-{}.pdf", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let r = s
+        .execute(
+            "plot",
+            &json!({
+                "layout": "Model",
+                "device": "HP_DeskJet_2800_series",
+                "paper": "A4",
+                "path": path.to_string_lossy(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(r["path"], path.to_string_lossy().as_ref());
+    assert!(r.get("printed").is_none());
+    assert!(path.is_file(), "plot to file wrote the path");
+    let _ = std::fs::remove_file(&path);
+}
+

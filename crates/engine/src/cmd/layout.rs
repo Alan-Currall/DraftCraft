@@ -84,7 +84,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["File", "Print..."])
             .key("Cmd+P")
             .alias(&["print"])
-            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", device?: \"DraftCraft PDF\"|\"DraftCraft PNG\"|\"DraftCraft SVG\" | a plotter from PLOTTERMANAGER | \"None\" (default: a layout's page setup device; Model, or \"None\": no device, PDF; a device sets the output format and the papers), paper?: the device's paper (default: a layout keeps its page setup's; Model takes the device's default), landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
+            .params("{path? (else a system printer is sent to the print system, or the plot is returned as base64 `data`), layout?: current|\"Model\", device?: \"DraftCraft PDF\"|\"DraftCraft PNG\"|\"DraftCraft SVG\" | a plotter from PLOTTERMANAGER | a system printer | \"None\" (default: a layout's page setup device; Model, or \"None\": no device, PDF; a device sets the output format and the papers), paper?: the device's paper (default: a layout keeps its page setup's; Model takes the device's default), landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
             .noundo(),
         CommandSpec::new("exportpdf", "Export to PDF...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "exportpdf")?, "exportpdf"))
             .menu(&["File", "Export to PDF..."])
@@ -840,6 +840,23 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         None => space.tab_name().to_string(),
     };
     let pages = sheets.as_ref().map_or(1, Vec::len);
+    // A system printer with no `path` (Plot to file not ticked) goes to the print system.
+    if cmd != "exportpdf"
+        && str_param(p, "path").is_none()
+        && let Some(queue) = str_param(p, "printer").filter(|n| !n.is_empty())
+    {
+        let paper = str_param(p, "paper").unwrap_or("A4");
+        let landscape = p.get("landscape").and_then(Value::as_bool).unwrap_or(false);
+        let copies = p.get("copies").and_then(Value::as_u64).map(|n| n as u32).unwrap_or(1);
+        let job = super::sysprint::submit(queue, paper, landscape, copies, &bytes).map_err(|e| bad(cmd, e))?;
+        return Ok(json!({
+            "printed": true,
+            "printer": job.queue,
+            "bytes": bytes.len(),
+            "layout": layout,
+            "pages": pages,
+        }));
+    }
     match str_param(p, "path") {
         Some(_path) => {
             #[cfg(not(target_arch = "wasm32"))]

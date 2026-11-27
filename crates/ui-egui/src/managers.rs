@@ -554,8 +554,8 @@ impl PageChoices {
     }
 }
 
-/// The plotter devices (built-in, then the user's files), read again at most every 2 s: the
-/// dialogs ask every frame and user devices are files.
+/// The plotter devices (built-in, then the user's files, then the system printers), read again
+/// at most every 2 s: the dialogs ask every frame and user devices are files.
 fn device_choices(ctx: &egui::Context) -> std::sync::Arc<Vec<draftcraft_doc::PlotterConfig>> {
     type Cached = (f64, std::sync::Arc<Vec<draftcraft_doc::PlotterConfig>>);
     let now = crate::now_ms();
@@ -843,6 +843,8 @@ struct PlotState {
     /// Model-space placement; stays outside PageSetup so layouts keep their existing behavior.
     center: bool,
     offset_mm: [f64; 2],
+    /// When the device is a system printer, tick this to write a file instead of printing.
+    plot_to_file: bool,
 }
 
 /// The page setup a plot of `target` starts from: the layout's, or model-space defaults (fitted
@@ -925,8 +927,8 @@ fn plot_params(st: &PlotState, preview_dpi: Option<f64>) -> Value {
     p
 }
 
-/// The Plot dialog: what to plot, on which paper and at what scale; OK asks where to save the PDF
-/// (where the host has a file dialog) and runs `plot` with those settings.
+/// The Plot dialog: what to plot, on which paper and at what scale. OK on a file device (or
+/// Plot to file) asks where to save; a system printer sends the job to the print system.
 fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
     let t = Tokens::get();
     let Ok(d) = app.session.doc() else {
@@ -951,6 +953,7 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             window: [ext.min.x, ext.min.y, ext.max.x, ext.max.y],
             center: true,
             offset_mm: [0.0, 0.0],
+            plot_to_file: false,
         }
     });
     let model = st.target == "Model";
@@ -1010,6 +1013,11 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             });
             sheet_sketch(ui, &st.page, &t);
         });
+        let printer = draftcraft_engine::cmd::plotters::is_printer(&st.page.device);
+        if printer {
+            ui.checkbox(&mut st.plot_to_file, "Plot to file")
+                .on_hover_text("Write a PDF instead of sending the job to the printer");
+        }
         ui.separator();
         ui.horizontal(|ui| {
             if !model && ui.button("Apply to Layout").on_hover_text("Save these settings in the layout's page setup").clicked() {
@@ -1029,7 +1037,8 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             preview = ui.button("Preview").on_hover_text("The sheet as these settings plot it").clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 cancel = ui.button("Cancel").clicked();
-                ok |= ui.button("OK").clicked();
+                let ok_label = if printer && !st.plot_to_file { "Print" } else { "OK" };
+                ok |= ui.button(ok_label).clicked();
             });
         });
     });
@@ -1047,33 +1056,41 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
         return action;
     }
     if preview {
-        // A sheet about 1600 pixels on its long side.
-        let long_in = st.page.width_mm.max(st.page.height_mm).max(1.0) / 25.4;
+        let (pw, ph) = if st.page.landscape { (st.page.height_mm, st.page.width_mm) } else { (st.page.width_mm, st.page.height_mm) };
+        let (dpi, disp) = crate::exchange::preview_sheet(pw, ph, ctx.pixels_per_point());
         let mut info = format!("{} · {}", st.target, st.page.paper);
         if st.page.landscape {
             info.push_str(" · landscape");
         }
-        crate::exchange::preview_plot(app, ctx, plot_params(&st, Some((1600.0 / long_in).clamp(50.0, 300.0))), info);
+        crate::exchange::preview_plot(app, ctx, plot_params(&st, Some(dpi)), info, disp);
         return action;
     }
     if ok {
         let mut params = plot_params(&st, None);
-        if let Some(pick) = app.services.pick_save.as_ref() {
-            let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
-            let stem = std::path::Path::new(&title).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
-            let suggested = format!("{}-{}.{ext}", stem.unwrap_or_else(|| "Drawing".into()), st.target);
-            // Cancelling the file dialog keeps the Plot dialog open with its settings.
-            let Some(path) = pick(&suggested) else { return action };
-            if let Some(o) = params.as_object_mut() {
-                o.insert("path".into(), json!(path));
+        let printer = draftcraft_engine::cmd::plotters::is_printer(&st.page.device);
+        let to_file = !printer || st.plot_to_file;
+        if to_file {
+            if let Some(pick) = app.services.pick_save.as_ref() {
+                let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
+                let stem = std::path::Path::new(&title).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
+                let suggested = format!("{}-{}.{ext}", stem.unwrap_or_else(|| "Drawing".into()), st.target);
+                // Cancelling the file dialog keeps the Plot dialog open with its settings.
+                let Some(path) = pick(&suggested) else { return action };
+                if let Some(o) = params.as_object_mut() {
+                    o.insert("path".into(), json!(path));
+                }
             }
         }
         *open = false;
         match app.run("plot", params) {
             Ok(r) => {
-                let msg = match r.get("path").and_then(Value::as_str) {
-                    Some(path) => format!("Plotted {} to {path}", st.target),
-                    None => format!("Plotted {} ({} bytes of PDF; there is no file dialog here)", st.target, r["bytes"]),
+                let msg = if r.get("printed").and_then(Value::as_bool) == Some(true) {
+                    format!("Printed {} to {}", st.target, r.get("printer").and_then(Value::as_str).unwrap_or(&st.page.device))
+                } else {
+                    match r.get("path").and_then(Value::as_str) {
+                        Some(path) => format!("Plotted {} to {path}", st.target),
+                        None => format!("Plotted {} ({} bytes of PDF; there is no file dialog here)", st.target, r["bytes"]),
+                    }
                 };
                 app.session.echo(msg);
             }
@@ -1183,6 +1200,7 @@ mod plot_dialog_tests {
             window: [0.0, 0.0, 10.0, 10.0],
             center: true,
             offset_mm: [0.0, 0.0],
+            plot_to_file: false,
         }
     }
 

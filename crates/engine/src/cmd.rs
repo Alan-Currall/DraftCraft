@@ -39,6 +39,7 @@ mod overkill;
 mod pline_opts;
 pub mod plotters;
 pub mod plotstyles;
+pub mod sysprint;
 mod props;
 pub use draw2::breakline::BreaklineOptions;
 pub use props::MatchProps;
