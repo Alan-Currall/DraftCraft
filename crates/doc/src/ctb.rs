@@ -50,13 +50,14 @@ pub fn parse_ctb_or_stb(name: &str, bytes: &[u8]) -> Result<PlotStyleTable, Stri
                         st.lineweight = lw;
                         styles.push(st);
                     }
-                    return Ok(PlotStyleTable { name: name.to_string(), description: String::new(), kind: PlotStyleKind::ColorDependent, styles }.sanitized());
+                    return Ok(PlotStyleTable { name: name.to_string(), description: String::new(), kind: PlotStyleKind::ColorDependent, styles }
+                        .sanitized());
                 }
             } else if kind.eq_ignore_ascii_case("stb") {
                 if let Some(arr) = v.get("styles").and_then(|s| s.as_array()) {
                     let mut styles: Vec<PlotStyle> = Vec::new();
                     for it in arr {
-                        if let Ok(mut st) = serde_json::from_value::<PlotStyle>(it.clone()) {
+                        if let Ok(st) = serde_json::from_value::<PlotStyle>(it.clone()) {
                             if st.name.trim().is_empty() {
                                 continue;
                             }
@@ -76,47 +77,97 @@ fn parse_ctb_stb_text(name: &str, text: &str) -> Result<PlotStyleTable, String> 
     let mut p = KeyBlockParser::new(text);
     let root = p.parse().map_err(|e| format!("ctb text: {e}"))?;
     let lower_ext = name.to_ascii_lowercase();
-    let is_ctb = lower_ext.ends_with(".ctb");
+    let is_ctb = if lower_ext.ends_with(".ctb") {
+        true
+    } else if lower_ext.ends_with(".stb") {
+        false
+    } else {
+        !root.get("filetype").is_some_and(|t| t.eq_ignore_ascii_case("stb"))
+    };
     let desc = root.get("description").unwrap_or_default();
     let styles = root.child("plot_style").ok_or_else(|| "no plot_style block".to_string())?;
+    let is_pia = root.get("aci_table_available").is_some() || root.child("custom_lineweight_table").is_some() || root.get("filetype").is_some();
+    let lineweights = custom_lineweight_table(&root);
     if is_ctb {
-        // Build Color_1..Color_255; apply overrides from plot_style{ i{ ... } } if present.
+        // Real AutoCAD CTBs key `plot_style` entries 0..=254 (with `name="Color_1"`..`"Color_255"`);
+        // simplified/synthetic inputs may use 1..=255.
+        let zero_based = is_pia || styles.objects.contains_key("0");
         let mut out: Vec<PlotStyle> = (1..=255u16).map(|i| PlotStyle::object(&format!("Color_{i}"))).collect();
         for (k, v) in &styles.objects {
-            let i = k.parse::<usize>().ok().filter(|i| (1..=255).contains(i)).unwrap_or(0);
-            if i == 0 {
-                continue;
-            }
+            let aci = v.get("name").as_deref().and_then(parse_color_index_name).or_else(|| {
+                let n = k.parse::<usize>().ok()?;
+                let aci = if zero_based { n.checked_add(1)? } else { n };
+                (1..=255).contains(&aci).then_some(aci)
+            });
+            let Some(i) = aci else { continue };
             if let Some(st) = out.get_mut(i - 1) {
-                apply_fields(st, v);
+                apply_fields(st, v, is_pia, &lineweights);
             }
         }
         Ok(PlotStyleTable { name: name.to_string(), description: desc, kind: PlotStyleKind::ColorDependent, styles: out }.sanitized())
     } else {
-        // Named plot styles from entries under plot_style.
+        // Named plot styles from entries under plot_style (sorted by numeric key when present).
+        let mut items: Vec<(&String, &KeyBlock)> = styles.objects.iter().collect();
+        items.sort_by_key(|(k, _)| (k.parse::<usize>().ok().is_none(), k.parse::<usize>().unwrap_or(usize::MAX), k.as_str()));
         let mut out: Vec<PlotStyle> = Vec::new();
-        for (_k, v) in &styles.objects {
+        for (_k, v) in items {
             let name = v.get("name").filter(|n| !n.is_empty()).unwrap_or_else(|| "Style".to_string());
             let mut s = PlotStyle::object(&name);
             s.description = v.get("description").unwrap_or_default();
-            apply_fields(&mut s, v);
+            apply_fields(&mut s, v, is_pia, &lineweights);
             out.push(s);
         }
         Ok(PlotStyleTable::named(name, desc.as_str(), out))
     }
 }
 
-fn apply_fields(s: &mut PlotStyle, v: &KeyBlock) {
-    // color_policy: 0 keep object; 1 monochrome (black); 2 grayscale
-    if let Some(cp) = v.get("color_policy").and_then(|t| t.parse::<i32>().ok()) {
-        match cp {
-            1 => s.color = Some(crate::color::Rgb(0, 0, 0)),
-            2 => s.grayscale = true,
-            _ => {}
+fn parse_color_index_name(name: &str) -> Option<usize> {
+    let rest = name.trim().strip_prefix("Color_").or_else(|| name.trim().strip_prefix("color_"))?;
+    let n = rest.parse::<usize>().ok()?;
+    (1..=255).contains(&n).then_some(n)
+}
+
+fn custom_lineweight_table(root: &KeyBlock) -> std::collections::HashMap<String, u16> {
+    let mut map = std::collections::HashMap::new();
+    let Some(table) = root.child("custom_lineweight_table") else { return map };
+    for (k, v) in &table.scalars {
+        if let Ok(mm) = v.trim().parse::<f64>()
+            && mm.is_finite()
+            && mm >= 0.0
+        {
+            map.insert(k.clone(), (mm * 100.0).round().clamp(0.0, 211.0) as u16);
         }
     }
-    if let Some(c) = v.get("color") {
-        if let Some(rgb) = parse_rgb_triplet(&c).map(|(r, g, b)| crate::color::Rgb(r, g, b)).or_else(|| crate::color::Rgb::parse_hex(c.trim().trim_start_matches('#'))) {
+    map
+}
+
+fn apply_fields(s: &mut PlotStyle, v: &KeyBlock, is_pia: bool, lineweights: &std::collections::HashMap<String, u16>) {
+    if is_pia {
+        // AutoCAD PIA `color_policy` bitflags: bit 0 = dither, bit 1 (2) = grayscale, bit 2 (4) = use `color`.
+        let cp = v.get("color_policy").and_then(|t| t.parse::<i32>().ok()).unwrap_or(1);
+        if cp & 2 != 0 {
+            s.grayscale = true;
+        }
+        if cp & 4 != 0
+            && let Some(c) = v.get("color")
+            && let Some(rgb) = parse_pia_color(&c)
+        {
+            s.color = Some(rgb);
+        }
+    } else {
+        // Simplified inputs: color_policy 1 = monochrome (black), 2 = grayscale.
+        if let Some(cp) = v.get("color_policy").and_then(|t| t.parse::<i32>().ok()) {
+            match cp {
+                1 => s.color = Some(crate::color::Rgb(0, 0, 0)),
+                2 => s.grayscale = true,
+                _ => {}
+            }
+        }
+        if let Some(c) = v.get("color")
+            && let Some(rgb) = parse_rgb_triplet(&c)
+                .map(|(r, g, b)| crate::color::Rgb(r, g, b))
+                .or_else(|| crate::color::Rgb::parse_hex(c.trim().trim_start_matches('#')))
+        {
             s.color = Some(rgb);
         }
     }
@@ -124,45 +175,78 @@ fn apply_fields(s: &mut PlotStyle, v: &KeyBlock) {
         s.screening = screen.clamp(0, 100) as u8;
     }
     if let Some(lt) = v.get("linetype").filter(|t| !t.eq_ignore_ascii_case("object") && !t.trim().is_empty()) {
-        s.linetype = Some(lt.to_string());
+        if is_pia {
+            // In PIA tables, 31 = "Use object linetype"; 0 = Solid/Continuous.
+            match lt.trim() {
+                "31" => {}
+                "0" => s.linetype = Some("Continuous".into()),
+                other if other.parse::<i32>().is_err() => s.linetype = Some(other.to_string()),
+                _ => {}
+            }
+        } else {
+            s.linetype = Some(lt.to_string());
+        }
     }
-    if let Some(w) = v.get("lineweight").and_then(|t| t.parse::<f64>().ok()) {
-        if w.is_finite() && w >= 0.0 {
-            s.lineweight = Some((w * 100.0).round() as u16);
+    if let Some(lw_raw) = v.get("lineweight") {
+        let lw_trim = lw_raw.trim();
+        if !lw_trim.contains('.')
+            && let Some(&w) = lineweights.get(lw_trim)
+        {
+            s.lineweight = Some(w);
+        } else if let Ok(w) = lw_trim.parse::<f64>()
+            && w.is_finite()
+            && w >= 0.0
+        {
+            s.lineweight = Some((w * 100.0).round().clamp(0.0, 211.0) as u16);
         }
     }
     if let Some(e) = v.get("end_style") {
         s.end = match e.to_ascii_lowercase().as_str() {
-            "butt" => EndStyle::Butt,
-            "square" => EndStyle::Square,
-            "round" => EndStyle::Round,
-            "diamond" => EndStyle::Diamond,
+            "butt" | "0" => EndStyle::Butt,
+            "square" | "1" => EndStyle::Square,
+            "round" | "2" => EndStyle::Round,
+            "diamond" | "3" => EndStyle::Diamond,
             _ => EndStyle::Object,
         };
     }
     if let Some(j) = v.get("join_style") {
         s.join = match j.to_ascii_lowercase().as_str() {
-            "miter" => JoinStyle::Miter,
-            "bevel" => JoinStyle::Bevel,
-            "round" => JoinStyle::Round,
-            "diamond" => JoinStyle::Diamond,
+            "miter" | "0" => JoinStyle::Miter,
+            "bevel" | "1" => JoinStyle::Bevel,
+            "round" | "2" => JoinStyle::Round,
+            "diamond" | "3" => JoinStyle::Diamond,
             _ => JoinStyle::Object,
         };
     }
     if let Some(f) = v.get("fill_style") {
         s.fill = match f.to_ascii_lowercase().as_str() {
-            "solid" => FillStyle::Solid,
-            "checkerboard" => FillStyle::Checkerboard,
-            "crosshatch" => FillStyle::Crosshatch,
-            "diamonds" => FillStyle::Diamonds,
-            "horizontalbars" => FillStyle::HorizontalBars,
-            "slantleft" => FillStyle::SlantLeft,
-            "slantright" => FillStyle::SlantRight,
-            "squaredots" => FillStyle::SquareDots,
-            "verticalbars" => FillStyle::VerticalBars,
+            "solid" | "64" => FillStyle::Solid,
+            "checkerboard" | "65" => FillStyle::Checkerboard,
+            "crosshatch" | "66" => FillStyle::Crosshatch,
+            "diamonds" | "67" => FillStyle::Diamonds,
+            "horizontalbars" | "68" => FillStyle::HorizontalBars,
+            "slantleft" | "69" => FillStyle::SlantLeft,
+            "slantright" | "70" => FillStyle::SlantRight,
+            "squaredots" | "71" => FillStyle::SquareDots,
+            "verticalbars" | "72" => FillStyle::VerticalBars,
             _ => FillStyle::Object,
         };
     }
+}
+
+fn parse_pia_color(t: &str) -> Option<crate::color::Rgb> {
+    if let Some((r, g, b)) = parse_rgb_triplet(t) {
+        return Some(crate::color::Rgb(r, g, b));
+    }
+    if let Some(rgb) = crate::color::Rgb::parse_hex(t.trim().trim_start_matches('#')) {
+        return Some(rgb);
+    }
+    let n = t.trim().parse::<i64>().ok()?;
+    if n == -1 {
+        return None;
+    }
+    let u = n as i32 as u32;
+    Some(crate::color::Rgb(((u >> 16) & 0xff) as u8, ((u >> 8) & 0xff) as u8, (u & 0xff) as u8))
 }
 
 fn parse_rgb_triplet(t: &str) -> Option<(u8, u8, u8)> {
@@ -269,9 +353,8 @@ impl<'a> KeyBlockParser<'a> {
     }
     fn read_key(&mut self) -> String {
         let start = self.i;
-        while self.i < self.s.len() {
-            let c = self.s[self.i] as char;
-            if c.is_whitespace() || c == '=' || c == '{' || c == '}' {
+        while let Some(c) = self.peek_char() {
+            if c.is_whitespace() || c == '\0' || c == '=' || c == '{' || c == '}' {
                 break;
             }
             self.i += 1;
@@ -280,9 +363,8 @@ impl<'a> KeyBlockParser<'a> {
     }
     fn read_value(&mut self) -> String {
         let start = self.i;
-        while self.i < self.s.len() {
-            let c = self.s[self.i] as char;
-            if c == '\n' || c == '\r' || c == '}' {
+        while let Some(c) = self.peek_char() {
+            if c == '\n' || c == '\r' || c == '}' || c == '\0' {
                 break;
             }
             self.i += 1;
@@ -295,23 +377,33 @@ impl<'a> KeyBlockParser<'a> {
         v.trim().trim_matches('"').to_string()
     }
     fn consume_line(&mut self) {
-        while self.i < self.s.len() && !matches!(self.s[self.i] as char, '\n' | '\r') {
+        while let Some(c) = self.peek_char() {
+            if matches!(c, '\n' | '\r' | '\0') {
+                break;
+            }
             self.i += 1;
         }
-        while self.i < self.s.len() && matches!(self.s[self.i] as char, '\n' | '\r') {
-            self.i += 1;
+        while let Some(c) = self.peek_char() {
+            if matches!(c, '\n' | '\r' | '\0') {
+                self.i += 1;
+            } else {
+                break;
+            }
         }
     }
     fn skip_ws(&mut self) {
-        while self.i < self.s.len() && (self.s[self.i] as char).is_whitespace() {
-            self.i += 1;
+        while let Some(c) = self.peek_char() {
+            if c.is_whitespace() || c == '\0' {
+                self.i += 1;
+            } else {
+                break;
+            }
         }
     }
     fn peek_char(&self) -> Option<char> {
-        (self.i < self.s.len()).then_some(self.s[self.i] as char)
+        self.s.get(self.i).copied().map(char::from)
     }
 }
-
 fn decompress_first_zlib(bytes: &[u8]) -> Result<Vec<u8>, String> {
     // Look for a zlib header: CMF/FLG where CM = 8 (deflate) and (CMF*256 + FLG) % 31 == 0.
     for i in 0..bytes.len().saturating_sub(2) {
@@ -342,11 +434,8 @@ mod tests {
 
     #[test]
     fn json_payload_round_trips() {
-        let t = PlotStyleTable::named(
-            "pens.stb",
-            "office pens",
-            vec![PlotStyle { name: "Thick".into(), lineweight: Some(70), ..PlotStyle::default() }],
-        );
+        let t =
+            PlotStyleTable::named("pens.stb", "office pens", vec![PlotStyle { name: "Thick".into(), lineweight: Some(70), ..PlotStyle::default() }]);
         let bytes = make_ctb_bytes(&serde_json::to_string(&t).unwrap());
         let got = parse_ctb_or_stb("pens.stb", &bytes).unwrap();
         assert_eq!(got, t);
@@ -384,5 +473,81 @@ plot_style{
         assert_eq!(s.screening, 50);
         assert_eq!(s.lineweight, Some(50));
     }
-}
 
+    #[test]
+    fn pia_ctb_trailing_nul_does_not_panic_and_parses_zero_based_tables() {
+        let body = concat!(
+            "description=Office CTB\n",
+            "aci_table_available=TRUE\n",
+            "custom_lineweight_table{\n",
+            " 0=0.0\n",
+            " 8=0.25\n",
+            " 11=0.4\n",
+            "}\n",
+            "plot_style{\n",
+            " 0{\n",
+            "  name=Color_1\n",
+            "  color=-16777216\n",
+            "  color_policy=5\n",
+            "  linetype=31\n",
+            "  end_style=4\n",
+            "  join_style=5\n",
+            "  fill_style=73\n",
+            "  lineweight=8\n",
+            " }\n",
+            " 1{\n",
+            "  name=Color_2\n",
+            "  color=-1006632961\n",
+            "  color_policy=3\n",
+            "  linetype=0\n",
+            "  lineweight=11\n",
+            " }\n",
+            " 2{\n",
+            "  name=Color_3\n",
+            "  color=-1023410176\n",
+            "  color_policy=1\n",
+            "  lineweight=0\n",
+            " }\n",
+            "}\n",
+            "\0"
+        );
+        let bytes = make_ctb_bytes(body);
+        let t = parse_ctb_or_stb("office.ctb", &bytes).unwrap();
+        assert!(t.is_color_dependent());
+        let c1 = t.by_color(1).unwrap();
+        assert_eq!(c1.color, Some(crate::color::Rgb(0, 0, 0)));
+        assert_eq!(c1.lineweight, Some(25));
+        assert_eq!(c1.linetype, None);
+        assert_eq!(c1.end, crate::plotstyle::EndStyle::Object);
+        assert_eq!(c1.join, crate::plotstyle::JoinStyle::Object);
+        assert_eq!(c1.fill, crate::plotstyle::FillStyle::Object);
+
+        let c2 = t.by_color(2).unwrap();
+        assert!(c2.grayscale);
+        assert_eq!(c2.color, None);
+        assert_eq!(c2.linetype.as_deref(), Some("Continuous"));
+        assert_eq!(c2.lineweight, Some(40));
+
+        let c3 = t.by_color(3).unwrap();
+        assert!(!c3.grayscale);
+        assert_eq!(c3.color, None);
+        assert_eq!(c3.lineweight, Some(0));
+        assert_eq!(t.by_color(4).unwrap().lineweight, None);
+    }
+
+    #[test]
+    fn pia_stb_sorts_styles_numerically_and_handles_trailing_nul() {
+        let body = concat!(
+            "filetype=stb\n",
+            "plot_style{\n",
+            " 10{\n  name=Ten\n  color_policy=5\n  color=-16777216\n }\n",
+            " 2{\n  name=Two\n  color_policy=1\n }\n",
+            "}\0"
+        );
+        let bytes = make_ctb_bytes(body);
+        let t = parse_ctb_or_stb("office.stb", &bytes).unwrap();
+        assert!(!t.is_color_dependent());
+        let names: Vec<&str> = t.styles.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["Normal", "Two", "Ten"]);
+    }
+}
