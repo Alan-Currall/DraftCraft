@@ -4,9 +4,11 @@
 //!   a SystemPaste offer to the engine on demand. File-URL and filenames types are followed to
 //!   the `.dwg`/`.dxf` they name when that file looks like a drawing.
 //! - Write: when the in-app clipboard updates, write a temporary WBLOCK-like DWG (as AutoCAD
-//!   COPYCLIP does), publish a file URL / filenames type pointing at it, and put the same DWG
-//!   bytes under `com.autodesk.autocad.drawing`. Plain text is only the visible TEXT/MTEXT
-//!   contents, never DXF: AutoCAD LT pastes ASCII text as MText.
+//!   COPYCLIP does) and publish only a file URL / filenames type pointing at it. Plain text is
+//!   only the visible TEXT/MTEXT contents, never DXF: AutoCAD LT pastes ASCII text as MText.
+//!   We never publish `com.autodesk.autocad.drawing`: that name is LT's private native format,
+//!   and raw DWG bytes under it have crashed AutoCAD LT for Mac. The read path still accepts
+//!   that type when another app offers it.
 //!
 //! Clean-room: type names and the temp-DWG + file-URL shape come from public Autodesk docs and
 //! forums, Apple pasteboard documentation, and from inspecting the public pasteboard types
@@ -328,7 +330,8 @@ mod mac {
         let _ = pb.setData_forType(Some(&data), &typ);
     }
 
-    /// Publish the current DraftCraft clipboard to the macOS pasteboard (temp DWG + file URL + DWG bytes).
+    /// Publish the current DraftCraft clipboard to the macOS pasteboard (temp DWG + file URL).
+    /// Never writes `com.autodesk.autocad.drawing`.
     pub fn mirror_if_new(session: &draftcraft_engine::Session) {
         let Some(src) = &session.clipboard_source else { return };
         let serial = src.serial;
@@ -345,9 +348,8 @@ mod mac {
             if let Some(path) = write_temp_dwg(&bytes) {
                 publish_file_url(&pb, &path);
             }
-            let data = NSData::with_bytes(&bytes);
-            let typ = NSString::from_str("com.autodesk.autocad.drawing");
-            let _ = pb.setData_forType(Some(&data), &typ);
+            // Do not also put those bytes under com.autodesk.autocad.drawing. LT for Mac
+            // treats that type as its own private structure; a raw DWG payload has crashed it.
         }
         if let Some(text) = system_plain_text(session) {
             let data = NSData::with_bytes(text.as_bytes());
@@ -439,5 +441,13 @@ mod tests {
         let items = vec![("NSFilenamesPboardType".into(), plist.into_bytes())];
         assert!(matches!(choose_system_paste(&items), Some(SystemPaste::Drawing { bytes, .. }) if bytes == dwg));
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Types we may write on the OS pasteboard. The Autodesk drawing UTI is read, never written.
+    #[test]
+    fn write_types_do_not_include_the_private_autocad_drawing_type() {
+        let published = ["public.file-url", "NSFilenamesPboardType", "public.utf8-plain-text"];
+        assert!(published.iter().all(|t| !sp_is_cad_drawing_type(t)));
+        assert!(sp_is_cad_drawing_type("com.autodesk.autocad.drawing"));
     }
 }
