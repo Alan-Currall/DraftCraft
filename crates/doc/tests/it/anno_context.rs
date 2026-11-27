@@ -185,3 +185,44 @@ fn unmatched_view_uses_default_context_geometry_and_overrides() {
     assert_eq!(d.overrides.get("suppressExt2").and_then(|v| v.as_bool()), Some(true));
     assert_eq!(d.overrides.get("scale").and_then(|v| v.as_f64()), Some(50.0));
 }
+
+#[test]
+fn removed_authored_scale_falls_back_to_remaining_scale() {
+    let mut e = Entity {
+        handle: Handle(2),
+        common: Common {
+            anno_scales: vec![AnnoScale::new("1:500", 1.0, 500.0)],
+            anno_authored: Some(200.0),
+            anno_contexts: Vec::new(),
+            ..Common::default()
+        },
+        kind: EntityKind::Dimension(Dimension {
+            kind: DimKind::Linear { rotation: 0.0 },
+            defpt: Vec3::new(0.0, 50.0, 0.0),
+            p13: Vec3::ZERO,
+            p14: Vec3::new(1000.0, 0.0, 0.0),
+            p15: Vec3::ZERO,
+            p16: Vec3::ZERO,
+            text_mid: Vec3::new(500.0, 50.0, 0.0),
+            insertion_point: Vec3::ZERO,
+            user_text_pos: false,
+            text: String::new(),
+            style: "Standard".into(),
+            measurement: 1000.0,
+            text_rotation: 0.0,
+            block: Some("*D1".into()),
+            overrides: Map::new(),
+            assoc: Vec::new(),
+            marks: DimMarks::default(),
+        }),
+    };
+    // Stale `anno_authored` (200) was removed from `anno_scales`; fallback must pick 1:500.
+    assert_eq!(anno_draw(&e, 1.0, true), AnnoDraw::Scaled(500.0));
+    assert_eq!(e.common.displayed_anno_scale("1:1"), Some("1:500"));
+    let s = anno_scaled(&e, 500.0);
+    let EntityKind::Dimension(d) = &s.kind else { panic!("expected Dimension") };
+    assert_eq!(d.overrides.get("scale").and_then(|v| v.as_f64()), Some(500.0));
+    // Re-adding 1:200 keeps `anno_authored` matching if present again.
+    e.common.anno_scales.push(AnnoScale::new("1:200", 1.0, 200.0));
+    assert_eq!(anno_draw(&e, 1.0, true), AnnoDraw::Scaled(200.0));
+}

@@ -210,14 +210,22 @@ impl Common {
     /// The context AutoCAD uses when the view's scale is not in the object's list: the one
     /// flagged default (`ACDB` group 290), else the authored scale, else the first context.
     pub fn default_anno_context(&self) -> Option<&AnnoContext> {
+        let valid = |c: &&AnnoContext| self.anno_scales.is_empty() || self.supports_scale(&c.scale);
         self.anno_contexts
             .iter()
+            .filter(valid)
             .find(|c| c.is_default)
-            .or_else(|| self.anno_authored.filter(|a| a.is_finite() && *a > 0.0).and_then(|a| self.anno_context_for(a)))
-            .or_else(|| self.anno_contexts.first())
+            .or_else(|| {
+                self.anno_authored
+                    .filter(|a| a.is_finite() && *a > 0.0 && self.supports_factor(*a))
+                    .and_then(|a| self.anno_context_for(a))
+                    .filter(valid)
+            })
+            .or_else(|| self.anno_contexts.iter().find(valid))
     }
-    /// Scale factor of [`Self::default_anno_context`], or the authored factor, or the first
-    /// listed scale: used with `ANNOALLVISIBLE` 1 when the view's scale is unsupported.
+    /// Scale factor of [`Self::default_anno_context`], or the authored factor (when still in
+    /// `anno_scales`), or the first listed scale: used with `ANNOALLVISIBLE` 1 when the view's
+    /// scale is unsupported.
     pub fn fallback_anno_factor(&self) -> Option<f64> {
         let from_ctx = |c: &AnnoContext| {
             c.factor
@@ -226,7 +234,7 @@ impl Common {
         };
         self.default_anno_context()
             .and_then(from_ctx)
-            .or_else(|| self.anno_authored.filter(|a| a.is_finite() && *a > 0.0))
+            .or_else(|| self.anno_authored.filter(|a| a.is_finite() && *a > 0.0 && self.supports_factor(*a)))
             .or_else(|| self.anno_scales.first().map(|s| s.factor()))
     }
     /// The scale name to show for this object: the view's current scale when the object
