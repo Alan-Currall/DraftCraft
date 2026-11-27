@@ -1608,6 +1608,8 @@ menu	Modify	Edita
 	Close Tool Palettes	Chiudi tavolozze strumenti
 	Close DesignCenter	Chiudi DesignCenter
 	Close Sheet Set Manager	Chiudi gestione gruppo di fogli
+	Close Blocks Palette	Chiudi tavolozza Blocchi
+	Close QuickCalc	Chiudi CalcRapida
 	Manage Tool Palettes	Gestisci tavolozze strumenti
 menu	Palettes	Tavolozze
 	Changes apply at once; Save Current As keeps them in a workspace.	Le modifiche si applicano subito; Salva corrente con nome le conserva in un'area di lavoro.

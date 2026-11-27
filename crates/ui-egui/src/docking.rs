@@ -520,13 +520,19 @@ fn panel_limits(panel: &Panel) -> PanelLimits {
 }
 
 /// Open an on-demand palette (Blocks, QuickCalc, DesignCenter, Tool Palettes, Sheet Set Manager)
-/// and make it visible. A palette with a docked neighbour (Properties or Layers on the right)
-/// opens or is selected there; one that is already floating stays floating, moved onto the
+/// and make it visible. The Blocks palette opens docked by Properties; the others first float by
+/// the right edge of the drawing; one that is already floating stays floating, moved onto the
 /// drawing if its window would sit off-screen, and is raised. An already-open palette is
 /// brought forward, never closed.
 pub(crate) fn open_on_demand(app: &mut crate::CadApp, panel: Panel, width: f32) -> Result<Value, String> {
+    let first = !app.ui.docking.layout.contains(&panel) && !app.ui.docking.hidden.iter().any(|(p, _)| *p == panel);
     let r = command(app, false, &json!({ "operation": "open", "panel": panel.id() }))?;
-    if let Some(window) = app.ui.docking.layout.floating.iter().find(|w| w.contains(&panel)).cloned() {
+    // The Blocks palette docks by Properties; the others (QuickCalc, DesignCenter, Tool
+    // Palettes, Sheet Set Manager) first float by the right edge of the drawing, as in LT.
+    if first && panel != Panel::Blocks {
+        let rect = visible_float_rect(app, width);
+        command(app, false, &json!({ "operation": "float", "panel": panel.id(), "rect": rect }))?;
+    } else if let Some(window) = app.ui.docking.layout.floating.iter().find(|w| w.contains(&panel)).cloned() {
         let cur = egui::Rect::from_min_size(egui::pos2(window.rect[0], window.rect[1]), egui::vec2(window.rect[2], window.rect[3]));
         if !float_is_on_screen(app, cur) {
             let rect = visible_float_rect(app, width);
