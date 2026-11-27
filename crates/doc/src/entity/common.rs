@@ -104,6 +104,9 @@ pub struct Common {
     /// intended size. `None` means authored at 1:1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anno_authored: Option<f64>,
+    /// Per-scale placement and cached geometry read from `ACDB_ANNOTATIONSCALES`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anno_contexts: Vec<crate::AnnoContext>,
     /// Other applications' extended data (xdata) as read from the drawing file: whole
     /// applications, each from its `1001` group on. It is part of the object, so a copy of the
     /// object (COPY, MIRROR, ARRAY, paste) carries it, as in AutoCAD.
@@ -126,6 +129,7 @@ impl Default for Common {
             plot_style: "ByLayer".into(),
             anno_scales: Vec::new(),
             anno_authored: None,
+            anno_contexts: Vec::new(),
             xdata: Vec::new(),
         }
     }

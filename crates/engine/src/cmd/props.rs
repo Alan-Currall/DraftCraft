@@ -343,20 +343,7 @@ fn apply_kind_properties(
                 }
             }
         }
-        EntityKind::MText(t) => {
-            if let Some(v) = str_param(params, "text") {
-                t.contents = v.replace('\n', "\\P");
-            }
-            if let Some(x) = num("height").filter(|x| *x > 0.0) {
-                t.height = x;
-            }
-            if let Some(x) = num("width").filter(|x| *x >= 0.0) {
-                t.width = x;
-            }
-            if let Some(x) = num("rotation") {
-                t.rotation = x.to_radians();
-            }
-        }
+        EntityKind::MText(t) => set_mtext_properties(t, params),
         EntityKind::LwPolyline(pl) => {
             if let Some(x) = num("width").filter(|x| *x >= 0.0) {
                 pl.const_width = x;
@@ -371,9 +358,29 @@ fn apply_kind_properties(
             }
         }
         EntityKind::Insert(insert) => set_insert_properties(insert, params),
-        EntityKind::Dimension(dimension) => set_dimension_properties(dimension, params, dim_style, dim_overrides),
+        EntityKind::Dimension(dimension) => {
+            if set_dimension_properties(dimension, params, dim_style, dim_overrides) {
+                entity.common.anno_contexts.clear();
+            }
+        }
         EntityKind::Hatch(hatch) => set_hatch_properties(hatch, params),
         _ => {}
+    }
+}
+
+fn set_mtext_properties(t: &mut draftcraft_doc::MText, params: &Value) {
+    let num = |k: &str| params.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+    if let Some(v) = str_param(params, "text") {
+        t.contents = v.replace('\n', "\\P");
+    }
+    if let Some(x) = num("height").filter(|x| *x > 0.0) {
+        t.height = x;
+    }
+    if let Some(x) = num("width").filter(|x| *x >= 0.0) {
+        t.width = x;
+    }
+    if let Some(x) = num("rotation") {
+        t.rotation = x.to_radians();
     }
 }
 
@@ -423,19 +430,24 @@ fn set_dimension_properties(
     params: &Value,
     style: Option<&String>,
     overrides: &serde_json::Map<String, Value>,
-) {
+) -> bool {
+    let mut changed = false;
     if let Some(v) = str_param(params, "textOverride") {
         dimension.text = v.to_string();
         dimension.block = None;
+        changed = true;
     }
     if let Some(st) = style {
         dimension.style.clone_from(st);
         dimension.block = None;
+        changed = true;
     }
     if !overrides.is_empty() {
         dimension.overrides.extend(overrides.clone());
         dimension.block = None;
+        changed = true;
     }
+    changed
 }
 
 fn set_hatch_properties(hatch: &mut draftcraft_doc::Hatch, params: &Value) {

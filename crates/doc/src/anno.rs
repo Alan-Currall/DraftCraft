@@ -8,6 +8,7 @@
 //! supports unless `ANNOALLVISIBLE` is 1. Model space is seen at `CANNOSCALE`, a layout viewport
 //! at its viewport scale, and paper space itself at 1:1.
 
+use draftcraft_geom::{Mat3, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{Common, Drawing, Entity, EntityKind};
@@ -102,9 +103,78 @@ pub fn is_annotative(e: &Entity) -> bool {
 
 /// Make `e` annotative (supporting `current` when it supports no scale yet) or not. Kinds that
 /// can't be annotative are left alone.
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Per-scale placement and cached geometry for an annotative entity (from AutoCAD's
+/// `ACDB_ANNOTATIONSCALES` `OBJECTCONTEXTDATA`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnoContext {
+    /// Scale name (matches an `AnnoScale::name` in [`Common::anno_scales`], e.g. `"1:50"`).
+    pub scale: String,
+    /// Scale factor (drawing units per paper unit, e.g. `50.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub factor: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_default: bool,
+    #[serde(flatten)]
+    pub data: AnnoContextData,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AnnoContextData {
+    Dimension {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defpt: Option<Vec3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p13: Option<Vec3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p14: Option<Vec3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p15: Option<Vec3>,
+        text_mid: Vec3,
+        #[serde(default, skip_serializing_if = "is_false")]
+        user_text_pos: bool,
+        #[serde(default)]
+        text_rotation: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<String>,
+        #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+        overrides: serde_json::Map<String, serde_json::Value>,
+    },
+    MText {
+        insert: Vec3,
+        #[serde(default)]
+        rotation: f64,
+        #[serde(default)]
+        attach: u8,
+        #[serde(default)]
+        width: f64,
+    },
+    Text {
+        insert: Vec3,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align_pt: Option<Vec3>,
+        #[serde(default)]
+        rotation: f64,
+        #[serde(default)]
+        halign: u8,
+    },
+    Insert {
+        insert: Vec3,
+        #[serde(default)]
+        rotation: f64,
+        scale: Vec3,
+    },
+}
+
 pub fn set_annotative(e: &mut Entity, on: bool, current: &AnnoScale) {
     if !on {
         e.common.anno_scales.clear();
+        e.common.anno_contexts.clear();
     } else if can_be_annotative(&e.kind) && e.common.anno_scales.is_empty() {
         e.common.anno_scales.push(current.clone());
     }
@@ -129,6 +199,58 @@ impl Common {
     /// Whether these properties list the scale named `name`.
     pub fn supports_scale(&self, name: &str) -> bool {
         self.anno_scales.iter().any(|s| s.name.eq_ignore_ascii_case(name))
+    }
+    /// Stored per-scale context matching `factor` (either directly or through `anno_scales`).
+    pub fn anno_context_for(&self, factor: f64) -> Option<&AnnoContext> {
+        self.anno_contexts.iter().find(|c| {
+            c.factor.is_some_and(|cf| same_factor(cf, factor))
+                || self.anno_scales.iter().find(|s| s.name.eq_ignore_ascii_case(&c.scale)).is_some_and(|s| s.has_factor(factor))
+        })
+    }
+    /// Transform stored per-scale contexts along with the entity's geometry.
+    pub fn transform_anno_contexts(&mut self, m: &Mat3) {
+        let t3 = |p: &mut Vec3| {
+            let q = m.apply(p.xy());
+            p.x = q.x;
+            p.y = q.y;
+        };
+        let s = m.scale_factor();
+        let rot = m.rotation();
+        let mirror = m.is_mirroring();
+        for ctx in &mut self.anno_contexts {
+            match &mut ctx.data {
+                AnnoContextData::Dimension { defpt, p13, p14, p15, text_mid, block, .. } => {
+                    for pt in [defpt.as_mut(), p13.as_mut(), p14.as_mut(), p15.as_mut()].into_iter().flatten() {
+                        t3(pt);
+                    }
+                    t3(text_mid);
+                    *block = None;
+                }
+                AnnoContextData::MText { insert, rotation, width, .. } => {
+                    t3(insert);
+                    *width *= s;
+                    *rotation = draftcraft_geom::norm_angle(*rotation + rot);
+                }
+                AnnoContextData::Text { insert, align_pt, rotation, .. } => {
+                    t3(insert);
+                    if let Some(a) = align_pt {
+                        t3(a);
+                    }
+                    *rotation = draftcraft_geom::norm_angle(if mirror { std::f64::consts::PI + rot - (*rotation - rot) } else { *rotation + rot });
+                }
+                AnnoContextData::Insert { insert, rotation, scale } => {
+                    t3(insert);
+                    scale.x *= s;
+                    scale.y *= s;
+                    scale.z *= s;
+                    *rotation = draftcraft_geom::norm_angle(*rotation + rot);
+                    if mirror {
+                        scale.x = -scale.x;
+                        *rotation = draftcraft_geom::norm_angle(std::f64::consts::PI + rot - (*rotation - rot));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -155,19 +277,77 @@ pub fn anno_scaled(e: &Entity, f: f64) -> Entity {
     let view = if f.is_finite() && f > 0.0 { f } else { 1.0 };
     let authored = e.common.anno_authored.filter(|a| a.is_finite() && *a > 0.0).unwrap_or(1.0);
     let f = view / authored;
+    let ctx = e.common.anno_context_for(view);
     let mut out = e.clone();
     match &mut out.kind {
-        EntityKind::Text(t) => t.height *= f,
+        EntityKind::Text(t) => {
+            t.height *= f;
+            if let Some(AnnoContext { data: AnnoContextData::Text { insert, align_pt, rotation, .. }, .. }) = ctx {
+                t.insert = *insert;
+                t.align_pt = *align_pt;
+                t.rotation = *rotation;
+            }
+        }
         EntityKind::MText(t) => {
             t.height *= f;
             t.width *= f;
             if let Some(c) = &mut t.columns {
                 c.scale(f);
             }
+            if let Some(AnnoContext { data: AnnoContextData::MText { insert, rotation, attach, width }, .. }) = ctx {
+                t.insert = *insert;
+                t.rotation = *rotation;
+                if (1..=9).contains(attach) {
+                    t.attach = *attach;
+                }
+                if *width > 0.0 && width.is_finite() {
+                    t.width = *width;
+                }
+            }
         }
         EntityKind::Dimension(dm) => {
-            dm.overrides.insert("scale".into(), serde_json::json!(f));
-            dm.block = None;
+            // DimStyle stores paper sizes, so the overall scale is always the view factor `view`
+            // (not `view / authored`), and stored per-scale context provides that scale's own
+            // definition points, text placement, overrides, and cached `*D` block when present.
+            if let Some(AnnoContext {
+                data:
+                    AnnoContextData::Dimension {
+                        defpt,
+                        p13,
+                        p14,
+                        p15,
+                        text_mid,
+                        user_text_pos,
+                        text_rotation,
+                        block,
+                        overrides,
+                    },
+                ..
+            }) = ctx
+            {
+                if let Some(p) = defpt {
+                    dm.defpt = *p;
+                }
+                if let Some(p) = p13 {
+                    dm.p13 = *p;
+                }
+                if let Some(p) = p14 {
+                    dm.p14 = *p;
+                }
+                if let Some(p) = p15 {
+                    dm.p15 = *p;
+                }
+                dm.text_mid = *text_mid;
+                dm.user_text_pos = *user_text_pos;
+                dm.text_rotation = *text_rotation;
+                for (k, v) in overrides {
+                    dm.overrides.insert(k.clone(), v.clone());
+                }
+                dm.block = block.clone().filter(|b| !b.is_empty());
+            } else {
+                dm.block = None;
+            }
+            dm.overrides.insert("scale".into(), serde_json::json!(view));
         }
         EntityKind::MLeader(m) => {
             let land = m.landing;
@@ -201,6 +381,19 @@ pub fn anno_scaled(e: &Entity, f: f64) -> Entity {
                     ml.mtext.height *= f;
                     ml.mtext.width *= f;
                 }
+            }
+            if let Some(AnnoContext { data: AnnoContextData::Insert { insert, rotation, scale }, .. }) = ctx {
+                let shift = *insert - o;
+                for a in &mut ins.attribs {
+                    a.text.insert = a.text.insert + shift;
+                    a.text.align_pt = a.text.align_pt.map(|p| p + shift);
+                    if let Some(ml) = &mut a.multiline {
+                        ml.mtext.insert = ml.mtext.insert + shift;
+                    }
+                }
+                ins.insert = *insert;
+                ins.rotation = *rotation;
+                ins.scale = *scale;
             }
         }
         _ => {}
