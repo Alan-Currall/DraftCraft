@@ -282,6 +282,20 @@ pub fn set_system_paste(f: fn() -> Option<SystemPaste>) {
     let _ = SYSTEM_PASTE.set(f);
 }
 
+static SYSTEM_OWNS: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Install the host's check for whether the system clipboard still holds what this app last put
+/// there (the macOS pasteboard's change count). With it, a copy made in another app after ours is
+/// pasted instead of our older in-app copy.
+pub fn set_system_owns(f: fn() -> bool) {
+    let _ = SYSTEM_OWNS.set(f);
+}
+
+/// Whether the system clipboard still holds this app's own last copy (`false` without a host check).
+pub fn system_clipboard_is_ours() -> bool {
+    SYSTEM_OWNS.get().is_some_and(|f| f())
+}
+
 /// Whether the host currently sees a drawing or text on the system clipboard.
 pub fn system_paste_available() -> bool {
     SYSTEM_PASTE.get().and_then(|f| f()).is_some()
@@ -296,8 +310,10 @@ fn same_text(a: &str, b: &str) -> bool {
 pub fn prepare_system_paste(s: &mut Session) -> bool {
     let Some(f) = SYSTEM_PASTE.get() else { return false };
     let ours = s.clipboard_source.as_ref().is_some_and(|c| c.uid.is_some()) && !s.clipboard.is_empty();
-    // Prefer the in-app clipboard when it already holds a copy from this drawing.
-    if ours {
+    // Prefer the in-app clipboard while the system clipboard still holds the copy we published
+    // (the host's check), or always when the host can't tell. Once another app (AutoCAD LT) has
+    // copied since, its offer replaces the in-app copy.
+    if ours && SYSTEM_OWNS.get().is_none_or(|owns| owns()) {
         return false;
     }
     let Some(offer) = f() else { return false };

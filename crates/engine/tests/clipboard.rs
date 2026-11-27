@@ -413,3 +413,17 @@ fn system_plain_text_is_the_words_not_dxf() {
     lines.execute("copyclip", &json!({ "handles": handles(&lines) })).unwrap();
     assert_eq!(clipboard::system_plain_text(&lines), None, "geometry-only copies publish no plain text");
 }
+
+/// Without a host check of who owns the system clipboard, a copy from an open drawing is always
+/// what PASTECLIP pastes (the system clipboard offer is not read over it).
+#[test]
+fn without_a_host_ownership_check_the_in_app_copy_wins() {
+    draftcraft_engine::cmd::clipboard::set_system_paste(|| Some(clipboard::SystemPaste::Text("Alpha\nBeta".into())));
+    let mut s = Session::empty();
+    s.open_drawing(drawing_a(), "A", None);
+    s.execute("copyclip", &json!({ "handles": handles(&s) })).unwrap();
+    let n = s.clipboard.len();
+    assert!(!clipboard::prepare_system_paste(&mut s));
+    assert_eq!(s.clipboard.len(), n);
+    assert!(s.clipboard_source.as_ref().is_some_and(|c| c.uid.is_some()), "still the drawing's copy");
+}

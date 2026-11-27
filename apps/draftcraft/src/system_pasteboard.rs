@@ -298,6 +298,14 @@ fn choose_system_paste(items: &[(String, Vec<u8>)]) -> Option<draftcraft_engine:
     None
 }
 
+/// Whether a clipboard is published to the system pasteboard: a new copy (serial not yet
+/// published) from an open drawing. A clipboard read from the pasteboard (no source drawing) is
+/// not published back over the other app's copy.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wants_publish(uid: Option<u64>, serial: u64, last_published: Option<u64>) -> bool {
+    uid.is_some() && last_published != Some(serial)
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::path::{Path, PathBuf};
@@ -314,11 +322,20 @@ mod mac {
     }
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     static LAST_PUBLISHED: Mutex<Option<u64>> = Mutex::new(None);
+    /// The general pasteboard's change count right after our last publish; while it is unchanged
+    /// the pasteboard still holds our own copy.
+    static PUBLISHED_CHANGE: Mutex<Option<isize>> = Mutex::new(None);
     static TEMP_DWG: Mutex<Option<PathBuf>> = Mutex::new(None);
     static TEMP_SEQ: AtomicU32 = AtomicU32::new(1);
 
     pub fn install() {
         draftcraft_engine::cmd::clipboard::set_system_paste(read_general);
+        draftcraft_engine::cmd::clipboard::set_system_owns(owns_general);
+    }
+
+    fn owns_general() -> bool {
+        let change = NSPasteboard::generalPasteboard().changeCount();
+        PUBLISHED_CHANGE.lock().ok().and_then(|g| *g).is_some_and(|c| c == change)
     }
 
     fn read_general() -> Option<SystemPaste> {
@@ -429,11 +446,12 @@ mod mac {
     }
 
     /// Publish the current DraftCraft clipboard to the macOS pasteboard (temp DWG + wchar path).
+    /// A clipboard taken from the pasteboard (no source drawing) is not published back.
     pub fn mirror_if_new(session: &draftcraft_engine::Session) {
         let Some(src) = &session.clipboard_source else { return };
         let serial = src.serial;
         let Ok(mut last) = LAST_PUBLISHED.lock() else { return };
-        if last.is_some_and(|s| s == serial) {
+        if !super::wants_publish(src.uid, serial, *last) {
             return;
         }
         *last = Some(serial);
@@ -461,7 +479,11 @@ mod mac {
             let typ = NSString::from_str("public.utf16-plain-text");
             let _ = pb.setData_forType(None, &typ);
         }
-        // Our own write bumps the change count; forget the cached read so the next paste re-reads.
+        // Our own write bumps the change count: remember it, so a paste knows the pasteboard is
+        // still ours, and forget the cached read so the next foreign copy is re-read.
+        if let Ok(mut guard) = PUBLISHED_CHANGE.lock() {
+            *guard = published.then(|| pb.changeCount());
+        }
         if let Ok(mut guard) = CACHE.lock() {
             *guard = None;
         }
@@ -486,6 +508,13 @@ pub fn mirror_if_new(_session: &draftcraft_engine::Session) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_new_copy_from_a_drawing_is_published() {
+        assert!(super::wants_publish(Some(1), 3, Some(2)));
+        assert!(super::wants_publish(Some(1), 1, None));
+        assert!(!super::wants_publish(Some(1), 3, Some(3)), "each copy once");
+        assert!(!super::wants_publish(None, 4, Some(3)), "a clipboard pasted from LT is not republished");
+    }
 
     use super::*;
     use draftcraft_engine::cmd::clipboard::SystemPaste;
