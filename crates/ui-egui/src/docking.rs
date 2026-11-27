@@ -452,6 +452,7 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     if stale {
         return;
     }
+    let dock_area = ui.max_rect();
     for mut action in output.actions {
         // Preserve palette behaviour: block bottom-edge splits for non-ribbon panels by converting to a float.
         if let Action::Move { panel, anchor: _, ref placement } = action {
@@ -473,6 +474,77 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
             .and_then(|action| command(app, false, &json!({"action": action})))
         {
             app.set_status(format!("Panel move was not applied: {error}"));
+        }
+    }
+    // A torn-off ribbon panel let go by the left, right or bottom edge of the docking area docks
+    // there (the floating title bar alone would only move it). The window places at the press are
+    // kept until the pointer is up again; the windows that moved in between are the dragged ones.
+    let snapshot_id = egui::Id::unique("draftcraft-docking-press-rects");
+    let (pressed, down) = ui.ctx().input(|i| (i.pointer.any_pressed(), i.pointer.any_down()));
+    if pressed {
+        let rects: Vec<(u64, [f32; 4])> = app.ui.docking.layout.floating.iter().map(|w| (w.id, w.rect)).collect();
+        ui.ctx().data_mut(|d| d.insert_temp(snapshot_id, rects));
+    } else if !down && let Some(before) = ui.ctx().data_mut(|d| d.remove_temp::<Vec<(u64, [f32; 4])>>(snapshot_id)) {
+        let moved: Vec<u64> = app
+            .ui
+            .docking
+            .layout
+            .floating
+            .iter()
+            .filter(|w| before.iter().any(|(id, r)| *id == w.id && *r != w.rect))
+            .map(|w| w.id)
+            .collect();
+        for id in moved {
+            snap_ribbon_window(app, id, dock_area);
+        }
+    }
+}
+
+/// How near (points) to the docking area's left, right or bottom edge a torn-off ribbon panel's
+/// window must be let go to dock there.
+pub const RIBBON_SNAP: f32 = 32.0;
+
+/// The moves that dock the torn-off ribbon panels of floating window `id` at the edge of `area`
+/// it was let go by: left or right joins that dock column (making one when there is none), the
+/// bottom makes a row under the drawing. Nothing when the window holds other panels or is
+/// nowhere near an edge.
+pub fn ribbon_snap_actions(layout: &Layout<Panel>, id: u64, area: egui::Rect) -> Vec<Action<Panel>> {
+    let Some(w) = layout.floating.iter().find(|w| w.id == id) else { return Vec::new() };
+    let panels: Vec<Panel> = w.panels().cloned().collect();
+    if panels.is_empty() || !panels.iter().all(|p| matches!(p, Panel::Ribbon { .. })) {
+        return Vec::new();
+    }
+    let [x, y, width, height] = w.rect;
+    let (left, right, bottom) = (x <= area.left() + RIBBON_SNAP, x + width >= area.right() - RIBBON_SNAP, y + height >= area.bottom() - RIBBON_SNAP);
+    let first = panels[0].clone();
+    let mut out = Vec::new();
+    if left || right {
+        let side = if left { Side::Start } else { Side::End };
+        let columns = dock_groups(layout, side);
+        match columns.first().and_then(|column| column.last()).and_then(|group| group.first()) {
+            Some(anchor) => out.push(Action::Move { panel: first.clone(), anchor: anchor.clone(), placement: Placement::Group { below: true, height: None } }),
+            None => out.push(Action::MovePanel { panel: first.clone(), to: Target::NewDock { side } }),
+        }
+    } else if bottom {
+        out.push(Action::Move { panel: first.clone(), anchor: Panel::Canvas, placement: Placement::Split(Zone::Bottom) });
+    } else {
+        return Vec::new();
+    }
+    // The window's other panels follow as tabs.
+    for p in panels.into_iter().skip(1) {
+        out.push(Action::Move { panel: p, anchor: first.clone(), placement: Placement::Split(Zone::Center) });
+    }
+    out
+}
+
+fn snap_ribbon_window(app: &mut crate::CadApp, id: u64, area: egui::Rect) {
+    for action in ribbon_snap_actions(&app.ui.docking.layout, id, area) {
+        if let Err(error) = serde_json::to_value(action)
+            .map_err(|error| error.to_string())
+            .and_then(|action| command(app, false, &json!({"action": action})))
+        {
+            app.set_status(format!("Panel could not be docked: {error}"));
+            return;
         }
     }
 }
