@@ -82,6 +82,23 @@ pub fn permissions(panel: &Panel) -> Permissions {
     if *panel == Panel::Canvas { Permissions { accepts_splits: true, ..Permissions::PROTECTED } } else { Permissions::default() }
 }
 
+/// Palettes opened on demand (BLOCKSPALETTE, QUICKCALC, ADCENTER, TOOLPALETTES, SHEETSET): they
+/// are not part of the default workspace, and each has a visible close control and a *CLOSE command.
+fn on_demand_closable(panel: &Panel) -> bool {
+    matches!(panel, Panel::Blocks | Panel::QuickCalc | Panel::DesignCenter | Panel::ToolPalettes | Panel::SheetSet)
+}
+
+fn close_button_label(panel: &Panel) -> &'static str {
+    match panel {
+        Panel::Blocks => "Close Blocks Palette",
+        Panel::QuickCalc => "Close QuickCalc",
+        Panel::DesignCenter => "Close DesignCenter",
+        Panel::ToolPalettes => "Close Tool Palettes",
+        Panel::SheetSet => "Close Sheet Set Manager",
+        _ => "Close",
+    }
+}
+
 fn tabs(panel: Panel) -> Node<Panel> {
     Node::Tabs { panels: vec![panel], active: 0 }
 }
@@ -387,8 +404,17 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     }
     publish_visibility(app, &workspace);
     app.ui.docking = workspace;
+    let pending_close = app.pending_palette_close.take();
     if stale {
+        if let Some(panel) = pending_close {
+            if let Err(error) = command(app, false, &json!({ "operation": "close", "panel": panel.id() })) {
+                app.set_status(format!("Panel close was not applied: {error}"));
+            }
+        }
         return;
+    }
+    if let Some(panel) = pending_close {
+        output.actions.push(Action::Close { panel });
     }
     for action in output.actions {
         if let Err(error) =
@@ -458,6 +484,27 @@ impl DockContent<Panel> for Panels<'_> {
         let Some(icon) = panel.icon() else { return false };
         crate::icons::paint(painter, rect, icon, false);
         true
+    }
+    fn group_header_width(&self, _panels: &[Panel], active: &Panel, _floating: bool, _strip_width: f32) -> f32 {
+        if on_demand_closable(active) { 22.0 } else { 0.0 }
+    }
+    fn group_header(&mut self, ui: &mut egui::Ui, _panels: &[Panel], active: &Panel, _floating: bool) {
+        if !on_demand_closable(active) {
+            return;
+        }
+        let label = close_button_label(active);
+        let rect = ui.max_rect();
+        let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
+        let resp = ui.allocate_rect(icon, egui::Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(icon.expand(2.0), 2.0, crate::theme::Tokens::get().control_hover.gamma_multiply(0.6));
+        }
+        crate::icons::paint(ui.painter(), icon, crate::icons::Icon::Close, false);
+        crate::icons::describe_control(ui, &resp, label, None, false);
+        resp.clone().on_hover_text(crate::i18n::t(label));
+        if resp.clicked() {
+            self.app.pending_palette_close = Some(active.clone());
+        }
     }
 }
 

@@ -308,6 +308,8 @@ pub struct CadApp {
     /// A panel opened from a menu or command, whose floating window comes to the front on the
     /// next frame (craft-ui's `DockArea::raise_panel`).
     pub raise_panel: Option<docking::Panel>,
+    /// An on-demand palette whose tab/title × was clicked this frame, closed after the dock is drawn.
+    pub(crate) pending_palette_close: Option<docking::Panel>,
     /// One synthetic batch has been put into `RawInput` and is waiting for a real `App::ui` call.
     synthetic_injected: bool,
     /// Modifiers the control channel holds down (`ui.modifiers`): a synthetic move goes back to
@@ -399,6 +401,7 @@ impl CadApp {
             forwarded_modifiers: None,
             restore_modifiers: None,
             raise_panel: None,
+            pending_palette_close: None,
             synthetic_injected: false,
             synthetic_held: egui::Modifiers::NONE,
             ui_frames: 0,
