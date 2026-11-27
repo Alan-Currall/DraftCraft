@@ -8,38 +8,99 @@ use craft_ui::docking::{
 use craft_ui::layout::{SplitAxis, SplitSize};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Panel {
     Canvas,
     ToolSets,
     QuickCalc,
     Layers,
     Properties,
-    #[serde(rename = "externalReferences")]
     ExternalRefs,
     DesignCenter,
     ToolPalettes,
     SheetSet,
+    /// A tear-off ribbon panel identified by its ribbon tab and panel title.
+    Ribbon { tab: &'static str, panel: &'static str },
+}
+
+impl Serialize for Panel {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let s: Cow<'_, str> = match self {
+            Panel::Canvas => Cow::Borrowed("canvas"),
+            Panel::ToolSets => Cow::Borrowed("toolSets"),
+            Panel::QuickCalc => Cow::Borrowed("quickCalc"),
+            Panel::Layers => Cow::Borrowed("layers"),
+            Panel::Properties => Cow::Borrowed("properties"),
+            Panel::ExternalRefs => Cow::Borrowed("externalReferences"),
+            Panel::DesignCenter => Cow::Borrowed("designCenter"),
+            Panel::ToolPalettes => Cow::Borrowed("toolPalettes"),
+            Panel::SheetSet => Cow::Borrowed("sheetSet"),
+            Panel::Ribbon { tab, panel } => Cow::Owned(format!("ribbon:{tab}:{panel}")),
+        };
+        serializer.serialize_str(&s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Panel {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        Ok(match s.as_str() {
+            "canvas" => Panel::Canvas,
+            "toolSets" => Panel::ToolSets,
+            "quickCalc" => Panel::QuickCalc,
+            "layers" => Panel::Layers,
+            "properties" => Panel::Properties,
+            "externalReferences" => Panel::ExternalRefs,
+            "designCenter" => Panel::DesignCenter,
+            "toolPalettes" => Panel::ToolPalettes,
+            "sheetSet" => Panel::SheetSet,
+            _ => {
+                if let Some(rest) = s.strip_prefix("ribbon:") {
+                    let mut parts = rest.splitn(2, ':');
+                    let want_tab = parts.next().unwrap_or_default();
+                    let want_panel = parts.next().unwrap_or_default();
+                    // Resolve to the static TABS table; drop unknown gracefully (map to Properties).
+                    if let Some(tab) = crate::ribbon::TABS.iter().find(|t| t.name.eq_ignore_ascii_case(want_tab)) {
+                        if let Some(p) = tab.panels.iter().find(|p| p.title.eq_ignore_ascii_case(want_panel)) {
+                            Panel::Ribbon { tab: tab.name, panel: p.title }
+                        } else {
+                            Panel::Properties
+                        }
+                    } else {
+                        Panel::Properties
+                    }
+                } else {
+                    return Err(serde::de::Error::custom(format!("unknown panel id \"{s}\"")));
+                }
+            }
+        })
+    }
 }
 
 impl Panel {
-    pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
-    pub fn id(self) -> &'static str {
+    pub fn id(&self) -> String {
         match self {
-            Self::Canvas => "canvas",
-            Self::ToolSets => "toolSets",
-            Self::QuickCalc => "quickCalc",
-            Self::Layers => "layers",
-            Self::Properties => "properties",
-            Self::ExternalRefs => "externalReferences",
-            Self::DesignCenter => "designCenter",
-            Self::ToolPalettes => "toolPalettes",
-            Self::SheetSet => "sheetSet",
+            Self::Canvas => "canvas".into(),
+            Self::ToolSets => "toolSets".into(),
+            Self::QuickCalc => "quickCalc".into(),
+            Self::Layers => "layers".into(),
+            Self::Properties => "properties".into(),
+            Self::ExternalRefs => "externalReferences".into(),
+            Self::DesignCenter => "designCenter".into(),
+            Self::ToolPalettes => "toolPalettes".into(),
+            Self::SheetSet => "sheetSet".into(),
+            Self::Ribbon { tab, panel } => format!("ribbon:{tab}:{panel}"),
         }
     }
-    fn label(self) -> &'static str {
+    fn label(&self) -> &'static str {
         match self {
             Self::Canvas => "Drawing",
             Self::ToolSets => "Tool Sets",
@@ -50,10 +111,11 @@ impl Panel {
             Self::DesignCenter => "DesignCenter",
             Self::ToolPalettes => "Tool Palettes",
             Self::SheetSet => "Sheet Set Manager",
+            Self::Ribbon { .. } => "Ribbon Panel",
         }
     }
     /// The icon a palette shows in a column collapsed to icons.
-    pub fn icon(self) -> Option<crate::icons::Icon> {
+    pub fn icon(&self) -> Option<crate::icons::Icon> {
         use crate::icons::Icon;
         match self {
             Self::Canvas => None,
@@ -65,6 +127,7 @@ impl Panel {
             Self::DesignCenter => Some(Icon::DesignCenter),
             Self::ToolPalettes => Some(Icon::ToolPalette),
             Self::SheetSet => Some(Icon::SheetSet),
+            Self::Ribbon { tab, panel } => crate::ribbon::panel_icon(tab, panel),
         }
     }
     /// Palettes outside the default arrangement, opened on request (QUICKCALC).
@@ -99,7 +162,7 @@ pub const PALETTES_WIDTH: f32 = 300.0;
 const LAYERS_HEIGHT: f32 = 280.0;
 
 fn dock(side: Side, width: f32, groups: &[Panel]) -> Node<Panel> {
-    let groups = groups.iter().map(|panel| Group::new(vec![*panel], 0)).collect();
+    let groups = groups.iter().cloned().map(|panel| Group::new(vec![panel], 0)).collect();
     Node::Dock { side, columns: vec![Column::new(groups, width)] }
 }
 
@@ -122,8 +185,8 @@ pub fn default_workspace() -> Workspace {
 }
 
 /// The dock a panel belongs in: Tool Sets on the left, the palettes on the right.
-fn home_side(panel: Panel) -> (Side, f32) {
-    if panel == Panel::ToolSets { (Side::Start, TOOL_SETS_WIDTH) } else { (Side::End, PALETTES_WIDTH) }
+fn home_side(panel: &Panel) -> (Side, f32) {
+    if matches!(panel, Panel::ToolSets) { (Side::Start, TOOL_SETS_WIDTH) } else { (Side::End, PALETTES_WIDTH) }
 }
 
 /// The panels of every dock group on `side`: columns from the window edge inwards, groups from
@@ -154,37 +217,41 @@ fn docked(layout: &Layout<Panel>, panel: Panel) -> bool {
 /// The docked neighbour a panel with no recorded place opens beside, as a new group above
 /// (`false`) or below (`true`) it: Layers above Properties, External References and QuickCalc
 /// below them, Tool Sets at the top of the left dock.
-fn home_anchor(layout: &Layout<Panel>, panel: Panel) -> Option<(Panel, bool)> {
-    let neighbours: &[(Panel, bool)] = match panel {
-        Panel::Canvas | Panel::ToolSets => &[],
-        Panel::Layers => &[(Panel::Properties, false), (Panel::ExternalRefs, false)],
-        Panel::Properties => &[(Panel::Layers, true), (Panel::ExternalRefs, false)],
-        Panel::ExternalRefs => &[(Panel::Properties, true), (Panel::Layers, true)],
-        Panel::QuickCalc | Panel::DesignCenter | Panel::ToolPalettes | Panel::SheetSet => {
-            &[(Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)]
+fn home_anchor(layout: &Layout<Panel>, panel: &Panel) -> Option<(Panel, bool)> {
+    let neighbours: Vec<(Panel, bool)> = match panel {
+        Panel::Canvas | Panel::ToolSets => Vec::new(),
+        Panel::Layers => vec![(Panel::Properties, false), (Panel::ExternalRefs, false)],
+        Panel::Properties => vec![(Panel::Layers, true), (Panel::ExternalRefs, false)],
+        Panel::ExternalRefs => vec![(Panel::Properties, true), (Panel::Layers, true)],
+        Panel::QuickCalc | Panel::DesignCenter | Panel::ToolPalettes | Panel::SheetSet | Panel::Ribbon { .. } => {
+            vec![(Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)]
         }
     };
-    if let Some(found) = neighbours.iter().copied().find(|(neighbour, _)| docked(layout, *neighbour)) {
+    if let Some(found) = neighbours.into_iter().find(|(neighbour, _)| docked(layout, neighbour.clone())) {
         return Some(found);
     }
     let (side, _) = home_side(panel);
     let columns = dock_groups(layout, side);
     let column = columns.first()?;
-    if panel == Panel::ToolSets {
-        column.first().and_then(|group| group.first()).map(|anchor| (*anchor, false))
+    if matches!(panel, Panel::ToolSets) {
+        column.first().and_then(|group| group.first()).map(|anchor| (anchor.clone(), false))
     } else {
-        column.last().and_then(|group| group.first()).map(|anchor| (*anchor, true))
+        column.last().and_then(|group| group.first()).map(|anchor| (anchor.clone(), true))
     }
 }
 
 /// The actions that open a panel with no recorded place in its dock: a new group beside its
 /// docked neighbour, else a new dock on its side at its default width.
 fn home(layout: &Layout<Panel>, panel: Panel) -> Vec<Action<Panel>> {
-    if let Some((anchor, below)) = home_anchor(layout, panel) {
+    if let Some((anchor, below)) = home_anchor(layout, &panel) {
         return vec![Action::OpenAt { panel, anchor, placement: Placement::Group { below, height: None } }];
     }
-    let (side, width) = home_side(panel);
-    vec![Action::Open { panel, anchor: None }, Action::MovePanel { panel, to: Target::NewDock { side } }, Action::ResizeColumn { panel, width }]
+    let (side, width) = home_side(&panel);
+    vec![
+        Action::Open { panel: panel.clone(), anchor: None },
+        Action::MovePanel { panel: panel.clone(), to: Target::NewDock { side } },
+        Action::ResizeColumn { panel, width },
+    ]
 }
 
 /// craft-ui's checks plus the drawing view's: a saved or hand-edited file cannot hide, float,
@@ -231,10 +298,10 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
 pub fn reveal_panel(workspace: &mut Workspace, panel: Panel) -> Result<(), String> {
     let mut next = workspace.clone();
     if next.layout.contains(&panel) || next.hidden.iter().any(|(id, _)| *id == panel) {
-        let fallback = home_anchor(&next.layout, panel).map(|(anchor, _)| anchor);
+        let fallback = home_anchor(&next.layout, &panel).map(|(anchor, _)| anchor);
         next.set_visible(panel, true, fallback, permissions).map_err(|error| error.to_string())?;
     } else {
-        next.apply_all(home(&next.layout, panel).into_iter().chain([Action::Activate { panel }]), permissions).map_err(|error| error.to_string())?;
+        next.apply_all(home(&next.layout, panel.clone()).into_iter().chain([Action::Activate { panel }]), permissions).map_err(|error| error.to_string())?;
     }
     validate(&next)?;
     *workspace = next;
@@ -255,8 +322,8 @@ fn set_visible(workspace: &mut Workspace, panel: Panel, visible: bool) -> Result
     let mut next = workspace.clone();
     let location = next.hidden.iter().find(|(id, _)| *id == panel).map(|(_, location)| location.clone());
     // A direct restore against a hidden anchor would open a window of its own.
-    let direct = location.filter(|location| location.anchor.is_none_or(|anchor| next.layout.contains(&anchor)));
-    if direct.is_some_and(|location| next.layout.restore(panel, &location).is_ok()) {
+    let direct = location.filter(|location| location.anchor.as_ref().is_none_or(|anchor| next.layout.contains(anchor)));
+    if direct.is_some_and(|location| next.layout.restore(panel.clone(), &location).is_ok()) {
         next.hidden.retain(|(id, _)| *id != panel);
         validate(&next)?;
         *workspace = next;
@@ -351,8 +418,20 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     // Floating title bars only move windows.
     style.side_edge_zones = false;
     style.new_dock_zones = true;
+    // Keep palette behaviour: do not expose top/bottom edge zones globally. Ribbon tear‑offs
+    // reach bottom docking explicitly from their drag start.
     style.drop_edges = Sides::NONE;
     style.title_bar_docks = false;
+    // A torn-off ribbon panel's window being dragged: where it would dock, shown now.
+    let dock_area = ui.max_rect();
+    let ribbon_drag = track_ribbon_drag(ui.ctx(), &workspace.layout, dock_area);
+    if let Some(drag) = &ribbon_drag {
+        paint_ribbon_drop_preview(ui.ctx(), dock_area, drag.edge);
+        if let Some(target) = drag.join.and_then(|id| workspace.layout.floating.iter().find(|w| w.id == id)) {
+            let [x, y, w, h] = target.rect;
+            paint_ribbon_join_preview(ui.ctx(), egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)));
+        }
+    }
     let mut area = DockArea::new(egui::Id::unique("draftcraft-docking")).input_blocked(native_input_blocked(app, ui.ctx()));
     if let Some(panel) = app.raise_panel.take() {
         area = area.raise_panel(panel);
@@ -383,11 +462,259 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     if stale {
         return;
     }
-    for action in output.actions {
-        if let Err(error) =
-            serde_json::to_value(action).map_err(|error| error.to_string()).and_then(|action| command(app, false, &json!({"action": action})))
+    // The drop that ends a ribbon window drag must not close it: on macOS the window system
+    // moves the window under the pointer, so egui sees the press and the release at the same
+    // spot of the window and counts a click on the title bar's × when the grab was by it.
+    let dragged = ribbon_drag.as_ref().map(|d| d.window).or_else(|| ui.ctx().data(|d| d.get_temp::<RibbonDrag>(ribbon_drag_id())).map(|d| d.window));
+    if let Some(window) = dragged.and_then(|id| app.ui.docking.layout.floating.iter().find(|w| w.id == id)) {
+        output.actions.retain(|a| !matches!(a, Action::CloseWindow { panel } if window.contains(panel)));
+    }
+    let ended = finish_ribbon_drag(ui.ctx(), ribbon_drag);
+    for mut action in output.actions {
+        // Preserve palette behaviour: block bottom-edge splits for non-ribbon panels by converting to a float.
+        if let Action::Move { panel, anchor: _, ref placement } = action {
+            let to_float = match placement {
+                Placement::Split(Zone::Bottom) => !matches!(panel, Panel::Ribbon { .. }),
+                Placement::Split(Zone::Top) => true, // never accept top as a dock; always float
+                _ => false,
+            };
+            if to_float {
+                let area = app.canvas.rect.unwrap_or(egui::Rect::from_min_size(egui::pos2(220.0, 80.0), egui::vec2(1000.0, 800.0)));
+                let w = 300.0;
+                let h = 200.0;
+                let rect = [area.center().x - w / 2.0, area.bottom() - h - 16.0, w, h];
+                action = Action::Float { panel, rect };
+            }
+        }
+        if let Err(error) = serde_json::to_value(action)
+            .map_err(|error| error.to_string())
+            .and_then(|action| command(app, false, &json!({"action": action})))
         {
             app.set_status(format!("Panel move was not applied: {error}"));
+        }
+    }
+    // Let go by an edge: dock there.
+    match ended {
+        Some(RibbonDrag { window, join: Some(target), .. }) => join_ribbon_window(app, window, target),
+        Some(RibbonDrag { window, edge: Some(edge), .. }) => snap_ribbon_window(app, window, edge),
+        _ => {}
+    }
+}
+
+/// How near (points) to the main window's left, right or bottom edge the pointer dragging a
+/// torn-off ribbon panel's window must be for the panel to dock there.
+pub const RIBBON_SNAP: f32 = 56.0;
+
+/// How near (points) to another torn-off ribbon panel the pointer must be to join it.
+pub const RIBBON_JOIN: f32 = 24.0;
+
+/// An edge of the main window a torn-off ribbon panel docks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RibbonEdge {
+    Left,
+    Right,
+    Bottom,
+}
+
+impl RibbonEdge {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// Where a torn-off ribbon panel dragged with the pointer at `pointer` (main window points)
+/// docks: within [`RIBBON_SNAP`] of the docking area's left or right edge, or of its bottom
+/// edge or anywhere below it (the command line and the status bar). Above the docking area
+/// (the ribbon) and elsewhere, nowhere: it floats.
+pub fn ribbon_drop_edge(pointer: egui::Pos2, area: egui::Rect) -> Option<RibbonEdge> {
+    if !pointer.is_finite() || pointer.y < area.top() {
+        return None;
+    }
+    if pointer.x <= area.left() + RIBBON_SNAP {
+        Some(RibbonEdge::Left)
+    } else if pointer.x >= area.right() - RIBBON_SNAP {
+        Some(RibbonEdge::Right)
+    } else if pointer.y >= area.bottom() - RIBBON_SNAP {
+        Some(RibbonEdge::Bottom)
+    } else {
+        None
+    }
+}
+
+/// A torn-off ribbon panel's window being dragged, as last seen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RibbonDrag {
+    window: u64,
+    edge: Option<RibbonEdge>,
+    /// Another torn-off ribbon window under the pointer, which the dragged one joins.
+    join: Option<u64>,
+}
+
+fn ribbon_drag_id() -> egui::Id {
+    egui::Id::unique("draftcraft-ribbon-window-drag")
+}
+
+/// Where the in-window floating windows were while nothing was dragged.
+fn ribbon_rest_id() -> egui::Id {
+    egui::Id::unique("draftcraft-ribbon-window-rest")
+}
+
+/// The edge the current ribbon window drag would dock at, for tests and the preview.
+pub fn ribbon_drop_preview(ctx: &egui::Context) -> Option<String> {
+    let drag = ctx.data(|d| d.get_temp::<RibbonDrag>(ribbon_drag_id()))?;
+    if drag.join.is_some() {
+        return Some("join".into());
+    }
+    drag.edge.map(|e| e.name().to_string())
+}
+
+/// Find a torn-off ribbon panel's window that the user is dragging by its title bar, and where
+/// the pointer is: one the dock area's drag has moved since nothing was dragged. Torn-off
+/// ribbon panels always float inside the main window ([`Panels::allow_native`]), so the main
+/// window gets every pointer event of the drag.
+fn track_ribbon_drag(ctx: &egui::Context, layout: &Layout<Panel>, area: egui::Rect) -> Option<RibbonDrag> {
+    let area_id = egui::Id::unique("draftcraft-docking");
+    let ribbon_only = |w: &craft_ui::docking::Floating<Panel>| w.panels().count() > 0 && w.panels().all(|p| matches!(p, Panel::Ribbon { .. }));
+    let dragging = craft_ui::docking::is_dragging::<Panel>(ctx, area_id);
+    let mut rest: Vec<(u64, [f32; 4])> = ctx.data(|d| d.get_temp(ribbon_rest_id())).unwrap_or_default();
+    let mut found = None;
+    for w in layout.floating.iter().filter(|w| ribbon_only(w)) {
+        // Moved by the dock area's title bar drag since it was last at rest.
+        let before = rest.iter().find(|(id, _)| *id == w.id).map(|(_, r)| *r);
+        if !dragging || before.is_none_or(|r| r == w.rect) {
+            continue;
+        }
+        let Some(pointer) = ctx.input(|i| i.pointer.latest_pos()) else { continue };
+        // Over (or within a few points of) another torn-off ribbon panel: join it there.
+        let join = layout
+            .floating
+            .iter()
+            .filter(|o| o.id != w.id && ribbon_only(o))
+            .find(|o| egui::Rect::from_min_size(egui::pos2(o.rect[0], o.rect[1]), egui::vec2(o.rect[2], o.rect[3])).expand(RIBBON_JOIN).contains(pointer))
+            .map(|o| o.id);
+        let edge = if join.is_some() { None } else { ribbon_drop_edge(pointer, area) };
+        found = Some(RibbonDrag { window: w.id, edge, join });
+        break;
+    }
+    if !dragging {
+        rest = layout.floating.iter().map(|w| (w.id, w.rect)).collect();
+        ctx.data_mut(|d| d.insert_temp(ribbon_rest_id(), rest));
+    }
+    if found.is_some() {
+        // The main window redraws while another window moves over it.
+        ctx.request_repaint();
+    }
+    found
+}
+
+/// Remember this frame's ribbon window drag, and return the one that ended: seen last frame,
+/// not now.
+fn finish_ribbon_drag(ctx: &egui::Context, now: Option<RibbonDrag>) -> Option<RibbonDrag> {
+    let before = ctx.data(|d| d.get_temp::<RibbonDrag>(ribbon_drag_id()));
+    ctx.data_mut(|d| match now {
+        Some(drag) => {
+            d.insert_temp(ribbon_drag_id(), drag);
+        }
+        None => {
+            d.remove::<RibbonDrag>(ribbon_drag_id());
+        }
+    });
+    before.filter(|b| now.is_none_or(|n| n.window != b.window))
+}
+
+/// Highlight the band of the main window the dragged panel docks into on release.
+fn paint_ribbon_drop_preview(ctx: &egui::Context, area: egui::Rect, edge: Option<RibbonEdge>) {
+    let Some(edge) = edge else { return };
+    let t = crate::theme::Tokens::get();
+    let band = match edge {
+        RibbonEdge::Left => egui::Rect::from_min_max(area.min, egui::pos2(area.left() + 240.0, area.bottom())),
+        RibbonEdge::Right => egui::Rect::from_min_max(egui::pos2(area.right() - 240.0, area.top()), area.max),
+        RibbonEdge::Bottom => egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 140.0), area.max),
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("draftcraft-ribbon-drop-preview")));
+    painter.rect_filled(band, 4.0, t.accent.gamma_multiply(0.28));
+    painter.rect_stroke(band.shrink(1.0), 4.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+}
+
+/// Outline the torn-off panel the dragged one joins on release.
+fn paint_ribbon_join_preview(ctx: &egui::Context, target: egui::Rect) {
+    let t = crate::theme::Tokens::get();
+    let band = egui::Rect::from_min_max(egui::pos2(target.left(), target.bottom() - 6.0), egui::pos2(target.right(), target.bottom() + 60.0));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("draftcraft-ribbon-join-preview")));
+    painter.rect_stroke(target.expand(2.0), 4.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
+    painter.rect_filled(band, 4.0, t.accent.gamma_multiply(0.28));
+}
+
+/// The moves that put the torn-off ribbon panels of floating window `id` under those of the
+/// torn-off window `target`, so the two float as one window.
+pub fn ribbon_join_actions(layout: &Layout<Panel>, id: u64, target: u64) -> Vec<Action<Panel>> {
+    let ribbon_only = |w: &craft_ui::docking::Floating<Panel>| w.panels().count() > 0 && w.panels().all(|p| matches!(p, Panel::Ribbon { .. }));
+    let (Some(w), Some(t)) = (layout.floating.iter().find(|w| w.id == id), layout.floating.iter().find(|w| w.id == target)) else { return Vec::new() };
+    if id == target || !ribbon_only(w) || !ribbon_only(t) {
+        return Vec::new();
+    }
+    let mut anchor = t.panels().last().cloned().expect("a panel");
+    let mut out = Vec::new();
+    for p in w.panels().cloned().collect::<Vec<_>>() {
+        out.push(Action::Move { panel: p.clone(), anchor: anchor.clone(), placement: Placement::Split(Zone::Bottom) });
+        anchor = p;
+    }
+    out
+}
+
+fn join_ribbon_window(app: &mut crate::CadApp, id: u64, target: u64) {
+    for action in ribbon_join_actions(&app.ui.docking.layout, id, target) {
+        if let Err(error) = serde_json::to_value(action)
+            .map_err(|error| error.to_string())
+            .and_then(|action| command(app, false, &json!({"action": action})))
+        {
+            app.set_status(format!("Panels could not be joined: {error}"));
+            return;
+        }
+    }
+}
+
+/// The moves that dock the torn-off ribbon panels of floating window `id` at `edge`: left or
+/// right joins that dock column (making one when there is none), the bottom makes a row under
+/// the drawing. Nothing when the window holds other panels.
+pub fn ribbon_snap_actions(layout: &Layout<Panel>, id: u64, edge: RibbonEdge) -> Vec<Action<Panel>> {
+    let Some(w) = layout.floating.iter().find(|w| w.id == id) else { return Vec::new() };
+    let panels: Vec<Panel> = w.panels().cloned().collect();
+    if panels.is_empty() || !panels.iter().all(|p| matches!(p, Panel::Ribbon { .. })) {
+        return Vec::new();
+    }
+    let first = panels[0].clone();
+    let mut out = Vec::new();
+    match edge {
+        RibbonEdge::Left | RibbonEdge::Right => {
+            let side = if edge == RibbonEdge::Left { Side::Start } else { Side::End };
+            let columns = dock_groups(layout, side);
+            match columns.first().and_then(|column| column.last()).and_then(|group| group.first()) {
+                Some(anchor) => out.push(Action::Move { panel: first.clone(), anchor: anchor.clone(), placement: Placement::Group { below: true, height: None } }),
+                None => out.push(Action::MovePanel { panel: first.clone(), to: Target::NewDock { side } }),
+            }
+        }
+        RibbonEdge::Bottom => out.push(Action::Move { panel: first.clone(), anchor: Panel::Canvas, placement: Placement::Split(Zone::Bottom) }),
+    }
+    // The window's other panels follow as tabs.
+    for p in panels.into_iter().skip(1) {
+        out.push(Action::Move { panel: p, anchor: first.clone(), placement: Placement::Split(Zone::Center) });
+    }
+    out
+}
+
+fn snap_ribbon_window(app: &mut crate::CadApp, id: u64, edge: RibbonEdge) {
+    for action in ribbon_snap_actions(&app.ui.docking.layout, id, edge) {
+        if let Err(error) = serde_json::to_value(action)
+            .map_err(|error| error.to_string())
+            .and_then(|action| command(app, false, &json!({"action": action})))
+        {
+            app.set_status(format!("Panel could not be docked: {error}"));
+            return;
         }
     }
 }
@@ -431,10 +758,23 @@ impl DockContent<Panel> for Panels<'_> {
             Panel::DesignCenter => crate::palettes::designcenter::show(app, ui),
             Panel::ToolPalettes => crate::palettes::toolpalettes::show(app, ui),
             Panel::SheetSet => crate::palettes::sheetset::show(app, ui),
+            Panel::Ribbon { tab, panel } => {
+                crate::ribbon::tearoff_panel_body(app, ui, tab, panel);
+            }
         }
     }
     fn logical_label(&self, panel: &Panel) -> String {
-        crate::i18n::t(panel.label()).into()
+        match panel {
+            Panel::Ribbon { tab, panel } => format!("{} — {}", crate::i18n::t(panel), crate::i18n::t(tab)),
+            _ => crate::i18n::t(panel.label()).into(),
+        }
+    }
+    /// Torn-off ribbon panels float inside the main window, never in OS windows of their own:
+    /// macOS runs its own move loop while an OS window is dragged by its title bar, in which the
+    /// app gets no pointer events and draws no frames, so it could neither show where the panel
+    /// docks nor dock it. Inside the main window the app runs the whole drag.
+    fn allow_native(&self, panel: &Panel) -> bool {
+        !matches!(panel, Panel::Ribbon { .. })
     }
     fn permissions(&self, panel: &Panel) -> Permissions {
         permissions(panel)
@@ -460,6 +800,7 @@ fn panel_limits(panel: &Panel) -> PanelLimits {
         Panel::ToolSets => (egui::vec2(220.0, 150.0), 480.0),
         Panel::Layers | Panel::Properties | Panel::ExternalRefs => (egui::vec2(220.0, 100.0), 720.0),
         Panel::DesignCenter | Panel::ToolPalettes | Panel::SheetSet => (egui::vec2(220.0, 160.0), 900.0),
+        Panel::Ribbon { .. } => (egui::vec2(220.0, 120.0), 1_000.0),
     };
     PanelLimits { min, max: egui::vec2(max_width, 1_000_000.0) }
 }
@@ -485,5 +826,30 @@ pub(crate) fn toggle_on_demand(app: &mut crate::CadApp, panel: Panel, width: f32
         command(app, false, &json!({ "operation": "close", "panel": panel.id() }))
     } else {
         open_on_demand(app, panel, width)
+    }
+}
+
+/// Close every torn-off ribbon panel (return them to the ribbon).
+pub fn close_ribbon_panels(app: &mut crate::CadApp) {
+    let panels: Vec<Panel> = app
+        .ui
+        .docking
+        .layout
+        .panels()
+        .into_iter()
+        .filter(|p| matches!(p, Panel::Ribbon { .. }))
+        .cloned()
+        .collect();
+    if panels.is_empty() {
+        return;
+    }
+    let mut ws = app.ui.docking.clone();
+    for p in panels {
+        let _ = ws.set_visible(p, false, None, permissions);
+    }
+    // Also drop any hidden Ribbon panels.
+    ws.hidden.retain(|(p, _)| !matches!(p, Panel::Ribbon { .. }));
+    if validate(&ws).is_ok() {
+        app.ui.docking = ws;
     }
 }

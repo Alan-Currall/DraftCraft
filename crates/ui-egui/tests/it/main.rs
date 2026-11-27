@@ -9,6 +9,8 @@ mod control_cmdline_key;
 mod control_methods;
 mod dialog_dispatch;
 mod docking_workflows;
+mod ribbon_tearoff;
+mod ribbon_native_drag;
 mod drafting_polar_increment;
 mod drafting_spacing;
 mod file_tab_titles;
