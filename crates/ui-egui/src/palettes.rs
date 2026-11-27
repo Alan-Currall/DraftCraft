@@ -40,8 +40,9 @@ pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value,
     use crate::docking::{Panel, command};
     let close = |app: &mut CadApp, panel: Panel| command(app, false, &json!({ "operation": "close", "panel": panel.id() }));
     match id {
-        "ui.panel.blocks" if params.is_null() => Some(blocks::open(app)),
-        "blockspalette" | "blocks.palette" if params.is_null() => Some(blocks::open(app)),
+        "ui.panel.blocks" | "blockspalette" | "blocks.palette" if params.is_null() || params.as_object().is_some_and(|o| o.is_empty()) => {
+            Some(blocks::open(app))
+        }
         "ui.toolpalettes" => Some(app.side_palettes.tool_palettes.command(params)),
         "toolpalettes" | "tp" if params.is_null() => Some(toolpalettes::open(app)),
         "toolpalettesclose" => Some(close(app, Panel::ToolPalettes)),
@@ -85,7 +86,7 @@ pub const DRAFTING: &[(&str, &[Tool], &[Tool])] = &[
         "Block",
         &[
             (Icon::BlockCreate, "block", "Create Block"),
-            (Icon::Insert, "insert", "Insert Block"),
+            (Icon::Insert, "blockspalette", "Insert Block"),
             (Icon::BlockEdit, "bedit", "Block Editor"),
             (Icon::AttDef, "attdef", "Define Attributes"),
         ],

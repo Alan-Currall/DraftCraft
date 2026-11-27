@@ -502,8 +502,19 @@ impl CadApp {
             let first = text.split_whitespace().next().unwrap_or("");
             // `cmd {json}` is a programmatic call: the engine runs it with those parameters.
             let json_form = text.trim_start().get(first.len()..).is_some_and(|rest| rest.trim_start().starts_with('{'));
-            if !first.is_empty() && !json_form && menus::run_ui_command(self, &first.to_ascii_lowercase(), &Value::Null).is_some() {
-                return Ok(false);
+            if !first.is_empty() && !json_form {
+                if let Some(r) = menus::run_ui_command(self, &first.to_ascii_lowercase(), &Value::Null) {
+                    // Engine commands echo "Command: NAME"; UI commands must too, and a docking
+                    // error must not be swallowed (BLOCKSPALETTE used to fail silently).
+                    self.session.echo(format!("Command: {}", first.to_ascii_uppercase()));
+                    return match r {
+                        Ok(_) => Ok(false),
+                        Err(e) => {
+                            self.session.echo(e.clone());
+                            Err(e)
+                        }
+                    };
+                }
             }
         }
         let e = match (self.session.cmdline(text), fallback) {

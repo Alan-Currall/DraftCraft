@@ -18,6 +18,7 @@ pub enum Panel {
     Layers,
     Properties,
     /// Blocks palette
+    #[serde(alias = "blocksPalette")]
     Blocks,
     #[serde(rename = "externalReferences")]
     ExternalRefs,
@@ -35,7 +36,7 @@ impl Panel {
             Self::QuickCalc => "quickCalc",
             Self::Layers => "layers",
             Self::Properties => "properties",
-            Self::Blocks => "blocksPalette",
+            Self::Blocks => "blocks",
             Self::ExternalRefs => "externalReferences",
             Self::DesignCenter => "designCenter",
             Self::ToolPalettes => "toolPalettes",
@@ -471,19 +472,42 @@ fn panel_limits(panel: &Panel) -> PanelLimits {
     PanelLimits { min, max: egui::vec2(max_width, 1_000_000.0) }
 }
 
-/// Open an on-demand palette (QuickCalc, DesignCenter, Tool Palettes, Sheet Set Manager). The
-/// first time it floats by the right edge of the drawing, `width` wide; afterwards it returns
-/// where it was closed.
+/// Open an on-demand palette (Blocks, QuickCalc, DesignCenter, Tool Palettes, Sheet Set Manager)
+/// and make it visible. A palette with a docked neighbour (Properties or Layers on the right)
+/// opens or is selected there; one that is already floating stays floating, moved onto the
+/// drawing if its window would sit off-screen, and is raised. An already-open palette is
+/// brought forward, never closed.
 pub(crate) fn open_on_demand(app: &mut crate::CadApp, panel: Panel, width: f32) -> Result<Value, String> {
-    let first = !app.ui.docking.layout.contains(&panel) && !app.ui.docking.hidden.iter().any(|(p, _)| *p == panel);
     let r = command(app, false, &json!({ "operation": "open", "panel": panel.id() }))?;
-    if !first {
-        return Ok(r);
+    if let Some(window) = app.ui.docking.layout.floating.iter().find(|w| w.contains(&panel)).cloned() {
+        let cur = egui::Rect::from_min_size(egui::pos2(window.rect[0], window.rect[1]), egui::vec2(window.rect[2], window.rect[3]));
+        if !float_is_on_screen(app, cur) {
+            let rect = visible_float_rect(app, width);
+            command(app, false, &json!({ "operation": "float", "panel": panel.id(), "rect": rect }))?;
+        }
     }
-    let area = app.canvas.rect.unwrap_or(egui::Rect::from_min_size(egui::pos2(220.0, 80.0), egui::vec2(1000.0, 800.0)));
-    let h = (area.height() - 40.0).clamp(200.0, 560.0);
-    let rect = [area.right() - width - 16.0, area.top() + 24.0, width, h];
-    command(app, false, &json!({ "operation": "float", "panel": panel.id(), "rect": rect }))
+    app.raise_panel = Some(panel);
+    Ok(r)
+}
+
+fn visible_area(app: &crate::CadApp) -> egui::Rect {
+    app.canvas.rect.unwrap_or(egui::Rect::from_min_size(egui::pos2(220.0, 80.0), egui::vec2(1000.0, 800.0)))
+}
+
+/// A rectangle over the drawing, `width` wide, used when a floating palette would otherwise
+/// open off-screen or behind the main window.
+fn visible_float_rect(app: &crate::CadApp, width: f32) -> [f32; 4] {
+    let area = visible_area(app);
+    let h = (area.height() - 40.0).clamp(200.0, 560.0).min(area.height().max(120.0));
+    let w = width.min(area.width().max(160.0) - 24.0).max(160.0);
+    let x = (area.right() - w - 16.0).clamp(area.left() + 8.0, (area.right() - 80.0).max(area.left() + 8.0));
+    let y = area.top() + 24.0;
+    [x, y, w, h]
+}
+
+fn float_is_on_screen(app: &crate::CadApp, rect: egui::Rect) -> bool {
+    let hit = visible_area(app).intersect(rect);
+    hit.width() >= 80.0 && hit.height() >= 80.0
 }
 
 /// Close an open palette, or open it.
