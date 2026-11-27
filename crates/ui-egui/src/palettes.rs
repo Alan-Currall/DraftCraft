@@ -956,26 +956,24 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 }
             });
             if any {
-                // Show a compact field with current/common scale name and a [...] button that opens the dialog.
-                let lists: Vec<Vec<String>> = ents.iter().map(|e| e.common.anno_scales.iter().map(|s| s.name.clone()).collect()).collect();
-                let shown = match lists.first() {
-                    Some(l) if lists.iter().all(|x| x == l) => l.first().cloned().unwrap_or_default(),
+                // Current annotation scale when the object supports it, otherwise its default
+                // (group 290) context; a visible field and always-on [...] open the scale list.
+                let current = d.current_anno_scale().name;
+                let names: Vec<String> = ents.iter().map(|e| e.common.displayed_anno_scale(&current).unwrap_or("").to_string()).collect();
+                let shown = match names.first() {
+                    Some(v0) if names.iter().all(|x| x == v0) && !v0.is_empty() => v0.clone(),
+                    Some(v0) if names.iter().all(|x| x == v0) => String::new(),
                     _ => "*VARIES*".to_string(),
                 };
                 prop_row(ui, "Annotative scale", |ui| {
-                    let field_id = ui.scope_id().with(("annoscale_field", &ids));
-                    let mut armed = ui.data(|m| m.get_temp::<bool>(field_id)).unwrap_or(false);
-                    let field = ui.add(egui::Button::new(shown.as_str()).frame(false).sense(egui::Sense::click()));
-                    if field.clicked() {
-                        armed = true;
-                    }
-                    if armed && ui.small_button("...").on_hover_text(crate::tl!("Annotation Object Scale List")).clicked() {
-                        armed = false;
-                        // Ask to open the dialog after this UI pass (avoids borrowing conflicts).
+                    let dots = ui.spacing().interact_size.y.max(20.0);
+                    let field = ui
+                        .allocate_ui(vec2((ui.available_width() - dots - 4.0).max(40.0), 20.0), |ui| value_box(ui, shown.as_str(), false, true))
+                        .inner
+                        .on_hover_text(crate::tl!("Add or delete annotation scales of the selected objects"));
+                    if field.clicked() || ui.small_button("...").on_hover_text(crate::tl!("Annotation Object Scale List")).clicked() {
                         open_objectscale_dialog = true;
                     }
-                    ui.data_mut(|m| m.insert_temp(field_id, armed));
-                    field.on_hover_text(crate::tl!("Add or delete annotation scales of the selected objects"));
                 });
             }
         }
