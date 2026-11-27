@@ -725,7 +725,7 @@ pub const ENTRIES: &[Entry] = &[
         command: "zoom",
         title: "Zoom",
         group: "View and tools",
-        icon: Icon::ZoomWindow,
+        icon: Icon::ZoomExtents,
         summary: "Changes how close you are to the drawing without changing the drawing itself.",
         steps: &[
             "Scroll the mouse wheel or pinch on the trackpad to zoom in and out at the cursor.",
@@ -787,7 +787,7 @@ pub const ENTRIES: &[Entry] = &[
         command: "dist",
         title: "Measure Distance",
         group: "View and tools",
-        icon: Icon::Measure,
+        icon: Icon::Distance,
         summary: "Measures the distance and angle between two points without drawing anything.",
         steps: &[
             "Start DIST (type DI and press Enter, or click Measure Distance).",
