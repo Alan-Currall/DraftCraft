@@ -1,18 +1,21 @@
 //! Host system clipboard integration (macOS pasteboard).
 //!
 //! - Read: recognise AutoCAD LT's public pasteboard types and DWG/DXF/text payloads, returning
-//!   a SystemPaste offer to the engine on demand. File-URL and filenames types are followed to
-//!   the `.dwg`/`.dxf` they name when that file looks like a drawing.
-//! - Write: when the in-app clipboard updates, write a temporary WBLOCK-like DWG (as AutoCAD
-//!   COPYCLIP does) and publish only a file URL / filenames type pointing at it. Plain text is
-//!   only the visible TEXT/MTEXT contents, never DXF: AutoCAD LT pastes ASCII text as MText.
-//!   We never publish `com.autodesk.autocad.drawing`: that name is LT's private native format,
-//!   and raw DWG bytes under it have crashed AutoCAD LT for Mac. The read path still accepts
-//!   that type when another app offers it.
+//!   a SystemPaste offer to the engine on demand. `com.autodesk.autocad.drawing` may be raw DWG
+//!   bytes or (as LT 2026 for Mac writes it) a UTF-32LE path to a temp `A$C*.DWG`, padded with
+//!   NUL wchars; that path is followed when the file looks like a drawing. File-URL and
+//!   filenames types are followed the same way.
+//! - Write: when the in-app clipboard updates, write a temporary WBLOCK-like DWG at
+//!   `/tmp/A$C<8 hex>.DWG` (AC1032) and publish `com.autodesk.autocad.drawing` as a UTF-32LE
+//!   path with NUL padding, plus the same path on `public.utf8-plain-text` and
+//!   `public.utf16-plain-text`. Raw DWG bytes are never put under the drawing type: LT treats
+//!   that type as a wchar path, and raw bytes have crashed LT for Mac. If the DWG cannot be
+//!   written or the path payload is not well-formed, nothing drawing-related is published.
 //!
-//! Clean-room: type names and the temp-DWG + file-URL shape come from public Autodesk docs and
-//! forums, Apple pasteboard documentation, and from inspecting the public pasteboard types
-//! present when a CAD application copies. No Autodesk code is used.
+//! Clean-room: the path-payload shape comes from a read-only dump of types and sizes (and the
+//! drawing-type bytes as a path) after a user-level copy in LT, together with public Autodesk
+//! write-ups (Kean Walmsley, Adam Nagy) that the native clipboard data starts with a wchar path
+//! to a temp `A$C*.DWG`. No Autodesk code is disassembled and crash-log internals are not used.
 
 use std::path::{Path, PathBuf};
 
@@ -110,6 +113,67 @@ fn path_from_url_or_path(s: &str) -> Option<PathBuf> {
     None
 }
 
+/// Minimum size of LT's observed `com.autodesk.autocad.drawing` path payload (20 path chars
+/// plus 4 NUL wchars = 96 bytes).
+const DRAWING_PATH_MIN_BYTES: usize = 96;
+/// Pad the path payload to a multiple of this many bytes (32 matches the 96-byte sample:
+/// 20 chars + one NUL is 84 bytes, rounded up to 96).
+const DRAWING_PATH_ALIGN: usize = 32;
+
+/// Encode a filesystem path as LT for Mac's `com.autodesk.autocad.drawing` payload: UTF-32LE
+/// code units of the path, at least one NUL wchar, then NUL padding to a multiple of 32 bytes
+/// and not shorter than 96 bytes. A copy of `/tmp/A$C209bbc08.DWG` in LT 2026 was 96 bytes.
+fn encode_drawing_path(path: &str) -> Vec<u8> {
+    let mut units: Vec<u32> = path.chars().map(|c| c as u32).collect();
+    units.push(0);
+    let min_units = (DRAWING_PATH_MIN_BYTES / 4).max((DRAWING_PATH_ALIGN + 3) / 4);
+    let align_units = DRAWING_PATH_ALIGN / 4;
+    while units.len() < min_units || units.len() % align_units != 0 {
+        units.push(0);
+    }
+    let mut out = Vec::with_capacity(units.len() * 4);
+    for u in units {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    out
+}
+
+/// Decode a UTF-32LE path payload under `com.autodesk.autocad.drawing`. `None` for raw DWG/DXF
+/// bytes, misaligned data, or a string that is not an absolute CAD path.
+fn decode_drawing_path(bytes: &[u8]) -> Option<String> {
+    if bytes.len() < 8 || !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    if sp_looks_like_dwg(bytes) || sp_looks_like_dxf(bytes) {
+        return None;
+    }
+    let mut units = Vec::with_capacity(bytes.len() / 4);
+    for c in bytes.chunks_exact(4) {
+        units.push(u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+    }
+    let end = units.iter().position(|&u| u == 0)?;
+    if end == 0 || !units[end..].iter().all(|&u| u == 0) {
+        return None;
+    }
+    let chars: Option<Vec<char>> = units[..end].iter().copied().map(char::from_u32).collect();
+    let s: String = chars?.into_iter().collect();
+    let path = PathBuf::from(&s);
+    (s.starts_with('/') && sp_is_cad_path(&path)).then_some(s)
+}
+
+/// The path encoded, then decoded, is the same absolute CAD path, and is not raw DWG bytes.
+fn drawing_path_payload_is_well_formed(path: &str, bytes: &[u8]) -> bool {
+    !sp_looks_like_dwg(bytes) && decode_drawing_path(bytes).as_deref() == Some(path)
+}
+
+fn encode_utf16le(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.encode_utf16().count() * 2);
+    for u in s.encode_utf16() {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    out
+}
+
 /// Paths named by a file-URL or filenames pasteboard item (URL / path text, or a tiny XML plist).
 #[cfg(any(test, target_os = "macos"))]
 fn paths_from_item(name: &str, bytes: &[u8]) -> Vec<PathBuf> {
@@ -135,11 +199,44 @@ fn paths_from_item(name: &str, bytes: &[u8]) -> Vec<PathBuf> {
 
 /// If this item names a CAD file on disk, return that file's bytes.
 #[cfg(any(test, target_os = "macos"))]
+/// An absolute CAD path carried as UTF-32LE (LT's drawing type), UTF-8, or UTF-16LE.
+fn path_from_payload_bytes(bytes: &[u8]) -> Option<PathBuf> {
+    if let Some(s) = decode_drawing_path(bytes) {
+        return Some(PathBuf::from(s));
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        if let Some(p) = path_from_url_or_path(s) {
+            return Some(p);
+        }
+    }
+    if bytes.len() >= 4 && bytes.len().is_multiple_of(2) && !sp_looks_like_dwg(bytes) && !sp_looks_like_dxf(bytes) {
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+        if end > 0 {
+            if let Ok(s) = String::from_utf16(&units[..end]) {
+                return path_from_url_or_path(&s);
+            }
+        }
+    }
+    None
+}
+
 fn follow_cad_path(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
-    if !sp_is_file_type(name) && !String::from_utf8_lossy(bytes).trim_start().starts_with("file:") {
+    let mut paths = Vec::new();
+    if let Some(p) = path_from_payload_bytes(bytes) {
+        paths.push(p);
+    }
+    if sp_is_file_type(name) || String::from_utf8_lossy(bytes).trim_start().starts_with("file:") {
+        for p in paths_from_item(name, bytes) {
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
+    }
+    if paths.is_empty() {
         return None;
     }
-    for path in paths_from_item(name, bytes) {
+    for path in paths {
         if !sp_is_cad_path(&path) {
             continue;
         }
@@ -207,9 +304,9 @@ mod mac {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use draftcraft_engine::cmd::clipboard::{SystemPaste, system_drawing, system_plain_text};
+    use draftcraft_engine::cmd::clipboard::{SystemPaste, system_drawing};
     use objc2_app_kit::NSPasteboard;
-    use objc2_foundation::{NSArray, NSData, NSString, NSURL};
+    use objc2_foundation::{NSArray, NSData, NSString};
 
     struct Cache {
         change: isize,
@@ -282,22 +379,25 @@ mod mac {
         None
     }
 
-    fn clipboard_temp_dir() -> PathBuf {
-        if let Some(home) = std::env::var_os("HOME") {
-            let p = PathBuf::from(home).join("Library/Caches/TemporaryItems");
-            if p.is_dir() || std::fs::create_dir_all(&p).is_ok() {
-                return p;
-            }
-        }
-        std::env::temp_dir()
+    fn write_clipboard_dwg(d: &draftcraft_engine::doc::Drawing) -> Option<Vec<u8>> {
+        // AC1032 (2018): the writer's default, and a version AutoCAD LT 2026 opens.
+        let opts = draftcraft_io::SaveOptions { version: Some(draftcraft_io::Version::R2018), binary: false };
+        let bytes = draftcraft_io::write_with(d, "clipboard.dwg", &opts).ok()?;
+        super::sp_looks_like_dwg(&bytes).then_some(bytes)
     }
 
     fn write_temp_dwg(bytes: &[u8]) -> Option<PathBuf> {
-        let dir = clipboard_temp_dir();
+        // Same shape LT 2026 writes: /tmp/A$C + 8 lowercase hex + .DWG (20 characters).
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u32;
-        let path = dir.join(format!("A$C{seq:04X}{nanos:04X}.DWG"));
+        let id = nanos.wrapping_mul(0x9E37_79B9).wrapping_add(seq);
+        let path = PathBuf::from("/tmp").join(format!("A$C{id:08x}.DWG"));
         std::fs::write(&path, bytes).ok()?;
+        let on_disk = std::fs::read(&path).ok()?;
+        if !super::sp_looks_like_dwg(&on_disk) {
+            let _ = std::fs::remove_file(&path);
+            return None;
+        }
         if let Ok(mut guard) = TEMP_DWG.lock() {
             if let Some(old) = guard.replace(path.clone()) {
                 let _ = std::fs::remove_file(old);
@@ -306,32 +406,29 @@ mod mac {
         Some(path)
     }
 
-    fn xml_escape(s: &str) -> String {
-        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-    }
-
-    fn publish_file_url(pb: &NSPasteboard, path: &Path) {
+    fn publish_drawing_path(pb: &NSPasteboard, path: &Path) -> bool {
         let path_str = path.to_string_lossy();
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&path_str));
-        if let Some(s) = url.absoluteString() {
-            let typ = NSString::from_str("public.file-url");
-            let _ = pb.setString_forType(&s, &typ);
+        // Publish the path we wrote (`/tmp/A$C….DWG`), not a canonicalized /private/tmp form.
+        let payload = super::encode_drawing_path(&path_str);
+        if !super::drawing_path_payload_is_well_formed(&path_str, &payload) {
+            return false;
         }
-        // XML plist, set as data, so we never need the unsafe setPropertyList API
-        // (this crate is built with -F unsafe-code).
-        let plist = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><array><string>{}</string></array></plist>"#,
-            xml_escape(&path_str)
-        );
-        let typ = NSString::from_str("NSFilenamesPboardType");
-        let data = NSData::with_bytes(plist.as_bytes());
+        let typ = NSString::from_str("com.autodesk.autocad.drawing");
+        let data = NSData::with_bytes(&payload);
+        if !pb.setData_forType(Some(&data), &typ) {
+            return false;
+        }
+        // LT's own fallback: the same path as plain text (UTF-8 and UTF-16LE, no BOM or NUL).
+        let typ = NSString::from_str("public.utf8-plain-text");
+        let data = NSData::with_bytes(path_str.as_bytes());
         let _ = pb.setData_forType(Some(&data), &typ);
+        let typ = NSString::from_str("public.utf16-plain-text");
+        let data = NSData::with_bytes(&super::encode_utf16le(&path_str));
+        let _ = pb.setData_forType(Some(&data), &typ);
+        true
     }
 
-    /// Publish the current DraftCraft clipboard to the macOS pasteboard (temp DWG + file URL).
-    /// Never writes `com.autodesk.autocad.drawing`.
+    /// Publish the current DraftCraft clipboard to the macOS pasteboard (temp DWG + wchar path).
     pub fn mirror_if_new(session: &draftcraft_engine::Session) {
         let Some(src) = &session.clipboard_source else { return };
         let serial = src.serial;
@@ -342,23 +439,26 @@ mod mac {
         *last = Some(serial);
         let pb = NSPasteboard::generalPasteboard();
         pb.clearContents();
-        if let Some(d) = system_drawing(session)
-            && let Ok(bytes) = draftcraft_io::write(&d, "clipboard.dwg")
+        let published = if let Some(d) = system_drawing(session)
+            && let Some(bytes) = write_clipboard_dwg(&d)
+            && let Some(path) = write_temp_dwg(&bytes)
         {
-            if let Some(path) = write_temp_dwg(&bytes) {
-                publish_file_url(&pb, &path);
+            if publish_drawing_path(&pb, &path) {
+                true
+            } else {
+                let _ = std::fs::remove_file(&path);
+                false
             }
-            // Do not also put those bytes under com.autodesk.autocad.drawing. LT for Mac
-            // treats that type as its own private structure; a raw DWG payload has crashed it.
-        }
-        if let Some(text) = system_plain_text(session) {
-            let data = NSData::with_bytes(text.as_bytes());
-            let typ = NSString::from_str("public.utf8-plain-text");
-            let _ = pb.setData_forType(Some(&data), &typ);
         } else {
-            // writeObjects / file-URL offers can also put the path on the text type; never leave
-            // that for LT to paste as MText.
+            false
+        };
+        if !published {
+            // DWG write or payload check failed: publish nothing drawing-related.
+            let typ = NSString::from_str("com.autodesk.autocad.drawing");
+            let _ = pb.setData_forType(None, &typ);
             let typ = NSString::from_str("public.utf8-plain-text");
+            let _ = pb.setData_forType(None, &typ);
+            let typ = NSString::from_str("public.utf16-plain-text");
             let _ = pb.setData_forType(None, &typ);
         }
         // Our own write bumps the change count; forget the cached read so the next paste re-reads.
@@ -443,11 +543,62 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// Types we may write on the OS pasteboard. The Autodesk drawing UTI is read, never written.
     #[test]
-    fn write_types_do_not_include_the_private_autocad_drawing_type() {
-        let published = ["public.file-url", "NSFilenamesPboardType", "public.utf8-plain-text"];
-        assert!(published.iter().all(|t| !sp_is_cad_drawing_type(t)));
-        assert!(sp_is_cad_drawing_type("com.autodesk.autocad.drawing"));
+    fn drawing_uti_payload_is_utf32le_path_padded_like_lt() {
+        let path = "/tmp/A$C209bbc08.DWG";
+        assert_eq!(path.chars().count(), 20);
+        let bytes = encode_drawing_path(path);
+        assert_eq!(bytes.len(), 96, "20 path chars + 4 NUL wchars");
+        assert_eq!(&bytes[..4], &0x2F_u32.to_le_bytes());
+        assert!(bytes[20 * 4..].iter().all(|&b| b == 0), "terminator and padding are NUL");
+        assert_eq!(decode_drawing_path(&bytes).as_deref(), Some(path));
+        assert!(drawing_path_payload_is_well_formed(path, &bytes));
+        assert_eq!(encode_utf16le(path).len(), 40, "LT's public.utf16-plain-text was 40 bytes, no BOM or NUL");
+        assert_eq!(path.len(), 20, "LT's public.utf8-plain-text was 20 bytes");
+        // Raw DWG bytes must not be mistaken for a path (that shape crashed LT).
+        assert_eq!(decode_drawing_path(b"AC1032\x00and-some-more-bytes"), None);
+        assert!(!sp_looks_like_dwg(&bytes));
+    }
+
+    #[test]
+    fn chooser_follows_utf32le_path_on_autocad_drawing_type() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("A$C0000WCHR.DWG");
+        let dwg = b"AC1032\x00from-wchar-path";
+        std::fs::write(&path, dwg).unwrap();
+        let path_str = path.to_str().unwrap().to_string();
+        let payload = encode_drawing_path(&path_str);
+        assert_eq!(payload.len() % 32, 0);
+        assert!(payload.len() >= 96);
+        assert_eq!(decode_drawing_path(&payload).as_deref(), Some(path_str.as_str()));
+        let items = vec![("com.autodesk.autocad.drawing".into(), payload), ("public.utf8-plain-text".into(), path_str.as_bytes().to_vec())];
+        let p = choose_system_paste(&items).expect("offer");
+        match p {
+            SystemPaste::Drawing { name, bytes } => {
+                assert_eq!(name, "clipboard.dwg");
+                assert_eq!(bytes, dwg);
+            }
+            other => panic!("expected Drawing from wchar path, got {other:?}"),
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn chooser_follows_a_plain_text_path_to_a_dwg_instead_of_pasting_the_path() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("A$C0000PATH.DWG");
+        let dwg = b"AC1032\x00plain-text-path";
+        std::fs::write(&path, dwg).unwrap();
+        let path_str = path.to_str().unwrap().to_string();
+        let items = vec![("public.utf8-plain-text".into(), path_str.as_bytes().to_vec())];
+        let p = choose_system_paste(&items).expect("offer");
+        match p {
+            SystemPaste::Drawing { name, bytes } => {
+                assert_eq!(name, "clipboard.dwg");
+                assert_eq!(bytes, dwg);
+            }
+            other => panic!("expected Drawing from utf8 path, got {other:?}"),
+        }
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -550,3 +550,71 @@ fn adopt(d: &mut Drawing, e: &Entity, renames: &BTreeMap<String, String>) -> Ent
     }
     e
 }
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use crate::Session;
+    use draftcraft_doc::{Common, Drawing, EntityKind, Line, LwPolyline, MText, Space};
+    use draftcraft_geom::{PolyVertex, Vec2, Vec3};
+    use serde_json::json;
+
+    fn notes_and_lines() -> Drawing {
+        let mut d = Drawing::new_metric();
+        d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::new(10.0, 20.0, 0.0), b: Vec3::new(30.0, 20.0, 0.0) })).unwrap();
+        d.add(
+            &Space::Model,
+            Common::default(),
+            EntityKind::LwPolyline(LwPolyline {
+                vertices: vec![
+                    PolyVertex { p: Vec2::new(0.0, 0.0), ..Default::default() },
+                    PolyVertex { p: Vec2::new(40.0, 0.0), ..Default::default() },
+                    PolyVertex { p: Vec2::new(40.0, 10.0), ..Default::default() },
+                    PolyVertex { p: Vec2::new(0.0, 10.0), ..Default::default() },
+                ],
+                closed: true,
+                const_width: 0.0,
+                elevation: 0.0,
+                plinegen: false,
+            }),
+        )
+        .unwrap();
+        d.add(
+            &Space::Model,
+            Common::default(),
+            EntityKind::MText(MText {
+                insert: Vec3::new(2.0, 2.0, 0.0),
+                height: 2.5,
+                width: 20.0,
+                attach: 1,
+                rotation: 0.0,
+                style: "Standard".into(),
+                contents: "NOTE".into(),
+                line_spacing: 1.0,
+                line_spacing_exact: false,
+                columns: None,
+            }),
+        )
+        .unwrap();
+        d.header.set("INSBASE", draftcraft_doc::HVal::Point(Vec3::new(0.0, 0.0, 0.0)));
+        d
+    }
+
+    /// A COPYCLIP-style drawing (lines, a framed box, notes) must put the lines on the session
+    /// clipboard and into the target drawing, not only the MTEXT.
+    #[test]
+    fn importing_a_clipboard_drawing_keeps_lines_and_notes() {
+        let mut s = Session::empty();
+        s.open_drawing(Drawing::new_metric(), "A", None);
+        assert!(take_from_drawing(&mut s, notes_and_lines()));
+        assert_eq!(s.clipboard.len(), 3);
+        assert!(s.clipboard.iter().any(|e| matches!(e.kind, EntityKind::Line(_))), "lines must not be dropped on import");
+        assert!(s.clipboard.iter().any(|e| matches!(e.kind, EntityKind::MText(_))));
+        assert!(s.clipboard.iter().any(|e| matches!(e.kind, EntityKind::LwPolyline(_))));
+        s.execute("pasteclip", &json!({ "at": [0, 0] })).unwrap();
+        let d = s.doc().unwrap();
+        assert!(d.model.iter().any(|e| matches!(e.kind, EntityKind::Line(_))), "lines must appear after PASTECLIP");
+        assert!(d.model.iter().any(|e| matches!(e.kind, EntityKind::MText(_))));
+        assert!(d.model.iter().any(|e| matches!(e.kind, EntityKind::LwPolyline(_))));
+    }
+}
