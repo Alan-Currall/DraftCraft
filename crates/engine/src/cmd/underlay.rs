@@ -53,7 +53,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo(),
         // Internal: refresh underlay rasters for a target zoom. Not shown in menus.
         CommandSpec::new("pdfunderlay.refresh", "Refresh PDF underlay rasters", run_refresh)
-            .params("{pxPerUnit: device pixels per drawing unit (>= 0), space?: \"Model\" | layout name} → {refreshed: number, dpi: number}")
+            .params("{pxPerUnit: device pixels per drawing unit (>= 0), space?: \"Model\" | layout name, view?: [xmin, ymin, xmax, ymax] in drawing units} → {refreshed: number, dpi: number}")
             .noundo(),
         CommandSpec::new("pdfunderlay.thumb", "PDF Underlay Thumbnail", run_thumb)
             .params("{path: PDF file, data?: base64 file bytes, page?: number from 1 (default 1), maxSize?: pixels (longer side, default 256)} → {png: base64}")
@@ -102,7 +102,22 @@ fn file_bytes(s: &Session, cmd: &str, p: &Value, path: &str) -> Result<Vec<u8>> 
         return base64_decode(text).ok_or_else(|| bad(cmd, "`data` is not valid base64"));
     }
     let host = s.state()?.path.clone();
-    super::image::read_file(path, host.as_deref()).map_err(|e| bad(cmd, format!("{path}: {e}")))
+    load_pdf_bytes(s, path, host.as_deref()).ok_or_else(|| bad(cmd, format!("{path}: file not found")))
+}
+
+fn remember_pdf_bytes(s: &mut Session, path: &str, bytes: &[u8]) {
+    s.pdf_bytes.insert(path.to_string(), Arc::new(bytes.to_vec()));
+}
+
+fn load_pdf_bytes(s: &Session, path: &str, host: Option<&str>) -> Option<Vec<u8>> {
+    if let Some(b) = s.pdf_bytes.get(path) {
+        return Some((**b).clone());
+    }
+    super::image::read_file(path, host).ok()
+}
+
+fn view_raster_key(key: &str) -> String {
+    format!("{key}#view")
 }
 
 fn path_param(cmd: &str, p: &Value) -> Result<String> {
@@ -154,6 +169,7 @@ pub(crate) fn run_pdfattach(s: &mut Session, p: &Value) -> Result<Value> {
     let index = page_param(ATTACH, p)?;
     let (at, rotation, scale) = placement(s, ATTACH, p)?;
     let bytes = file_bytes(s, ATTACH, p, &path)?;
+    remember_pdf_bytes(s, &path, &bytes);
     let pages = (hooks.pages)(&bytes).map_err(|e| bad(ATTACH, format!("{path}: {e}")))?;
     let &(w, h) = pages.get(index).ok_or_else(|| bad(ATTACH, format!("{path} has {} page(s)", pages.len())))?;
     let point = scale / POINTS_PER_INCH;
@@ -189,17 +205,18 @@ pub(crate) fn run_pdfattach(s: &mut Session, p: &Value) -> Result<Value> {
 /// underlays stay frames; opening never fails over an underlay.
 pub(crate) fn after_open(s: &mut Session, i: usize) {
     let Some(hooks) = pdf_hooks() else { return };
-    let Some(st) = s.docs.get(i) else { return };
-    let host = st.path.clone();
-    // (file, page index, raster key) of each page shown, once.
-    let mut wanted: Vec<(String, usize, String)> = Vec::new();
-    for (_, img) in underlays(&st.doc) {
-        let Some(page) = img.underlay.as_ref().and_then(Underlay::page_index) else { continue };
-        let key = img.raster_key();
-        if !wanted.iter().any(|(_, _, k)| *k == key) {
-            wanted.push((img.path.clone(), page, key));
+    let (host, mut wanted, mut rasters) = {
+        let Some(st) = s.docs.get(i) else { return };
+        let mut wanted: Vec<(String, usize, String)> = Vec::new();
+        for (_, img) in underlays(&st.doc) {
+            let Some(page) = img.underlay.as_ref().and_then(Underlay::page_index) else { continue };
+            let key = img.raster_key();
+            if !wanted.iter().any(|(_, _, k)| *k == key) {
+                wanted.push((img.path.clone(), page, key));
+            }
         }
-    }
+        (st.path.clone(), wanted, st.doc.rasters.clone())
+    };
     if wanted.is_empty() {
         return;
     }
@@ -208,17 +225,17 @@ pub(crate) fn after_open(s: &mut Session, i: usize) {
         wanted.truncate(MAX_PAGES_LOADED);
         notes.push(format!("PDF underlays: only the first {MAX_PAGES_LOADED} pages are shown"));
     }
-    let mut rasters = st.doc.rasters.clone();
     let mut sizes: Vec<(String, (f64, f64))> = Vec::new();
     let mut files: Vec<(String, Option<Vec<(f64, f64)>>)> = Vec::new();
     for (path, page, key) in &wanted {
-        let bytes = match super::image::read_file(path, host.as_deref()) {
-            Ok(b) => b,
-            Err(e) => {
-                notes.push(format!("PDF underlay {path}: {e}"));
+        let bytes = match load_pdf_bytes(s, path, host.as_deref()) {
+            Some(b) => b,
+            None => {
+                notes.push(format!("PDF underlay {path}: file not found"));
                 continue;
             }
         };
+        remember_pdf_bytes(s, path, &bytes);
         if !files.iter().any(|(p, _)| p == path) {
             files.push((path.clone(), (hooks.pages)(&bytes).ok()));
         }
@@ -308,77 +325,162 @@ fn quantised_dpi(dpi: f64) -> f64 {
     let capped = dpi.min(UNDERLAY_MAX_DPI);
     // Prefer familiar steps and avoid re-render churn on tiny zoom changes.
     let candidates = [96.0, 120.0, 150.0, 200.0, 240.0, 300.0, 360.0, 450.0, 576.0];
-    *candidates
-        .iter()
-        .min_by(|a, b| (**a - capped).abs().total_cmp(&(**b - capped).abs()))
-        .unwrap_or(&UNDERLAY_DPI)
+    *candidates.iter().min_by(|a, b| (**a - capped).abs().total_cmp(&(**b - capped).abs())).unwrap_or(&UNDERLAY_DPI)
 }
 
 /// Refresh underlay rasters to suit a target on-screen zoom (pxPerUnit device pixels per drawing unit).
-/// Keeps existing rasters when they are already sharp enough; upgrades to a higher resolution when needed.
+///
+/// Desired DPI uses each underlay's placed scale (drawing units per PDF inch), not the drawing's
+/// INSUNITS. The whole page is upsampled while it still fits the raster cap; when a `view` is
+/// given and the visible region needs more pixels than that cap allows, that region is re-rendered
+/// at screen resolution and stored beside the page raster (`#view`).
 fn run_refresh(s: &mut Session, p: &Value) -> Result<Value> {
-    let Some(hooks) = pdf_hooks() else { return Ok(json!({ "refreshed": 0, "dpi": 0.0 })); };
+    let Some(hooks) = pdf_hooks() else {
+        return Ok(json!({ "refreshed": 0, "dpi": 0.0 }));
+    };
     let px_per_unit = f64_or(p, "pxPerUnit", 0.0).max(0.0);
-    // When px_per_unit is zero (no canvas yet), do nothing.
     if px_per_unit == 0.0 || !px_per_unit.is_finite() {
         return Ok(json!({ "refreshed": 0, "dpi": 0.0 }));
     }
-    // Which space to consider: default the current one, else explicit.
     let space: Space = match str_param(p, "space") {
         None => s.space(),
         Some("Model") => Space::Model,
         Some(name) => Space::Paper(name.to_string()),
     };
-    // Desired dpi at this zoom: px/unit × units/inch.
-    let d = s.doc()?;
-    let want_dpi = quantised_dpi(px_per_unit * units_per_inch(d));
-    let host = s.state()?.path.clone();
-    // Collect unique (path, page, raster_key) for the chosen space only to keep work bounded.
-    let store = d.space(&space).ok_or_else(|| bad("pdfunderlay.refresh", "no current space"))?;
-    let mut wanted: Vec<(String, usize, String, f64)> = Vec::new();
-    for e in store.iter() {
-        let EntityKind::Image(img) = &e.kind else { continue };
-        let Some(u) = &img.underlay else { continue };
-        let Some(page) = u.page_index() else { continue };
-        // Skip when the page size is not yet known: we can't decide sharpness without it.
-        if !(img.size.x.is_finite() && img.size.x > 0.0) {
-            continue;
+    let view = parse_view(p);
+    let (host, wanted, mut rasters) = {
+        let host = s.state()?.path.clone();
+        let d = s.doc()?;
+        let store = d.space(&space).ok_or_else(|| bad("pdfunderlay.refresh", "no current space"))?;
+        let mut wanted: Vec<(String, usize, String, Image)> = Vec::new();
+        for e in store.iter() {
+            let EntityKind::Image(img) = &e.kind else { continue };
+            let Some(u) = &img.underlay else { continue };
+            let Some(page) = u.page_index() else { continue };
+            if !(img.size.x.is_finite() && img.size.x > 0.0 && img.size.y.is_finite() && img.size.y > 0.0) {
+                continue;
+            }
+            let key = img.raster_key();
+            if wanted.iter().any(|(_, _, k, _)| *k == key) {
+                continue;
+            }
+            wanted.push((img.path.clone(), page, key, img.clone()));
         }
-        let key = img.raster_key();
-        if wanted.iter().any(|(_, _, k, _)| *k == key) {
-            continue;
-        }
-        // Required pixel width at this dpi.
-        let want_px_w = (img.size.x / POINTS_PER_INCH) * want_dpi;
-        wanted.push((img.path.clone(), page, key, want_px_w));
-    }
+        (host, wanted, d.rasters.clone())
+    };
     if wanted.is_empty() {
-        return Ok(json!({ "refreshed": 0, "dpi": want_dpi }));
+        return Ok(json!({ "refreshed": 0, "dpi": 0.0 }));
     }
-    // Prepare a copy to update rasters without marking the drawing as changed.
-    let mut rasters = d.rasters.clone();
     let mut refreshed = 0usize;
-    for (path, page, key, want_px_w) in &wanted {
-        // If we already have pixels sharp enough (with a little hysteresis), keep them.
-        match rasters.get(key) {
-            Some(r) if f64::from(r.width()) >= *want_px_w * 0.9 => continue,
-            _ => {}
+    let mut last_dpi = 0.0;
+    for (path, page, key, img) in &wanted {
+        let units_per_page_inch = img.u.xy().len() * POINTS_PER_INCH;
+        if !(units_per_page_inch.is_finite() && units_per_page_inch > 0.0) {
+            continue;
         }
-        // Load file bytes and (re)render at the desired dpi.
-        let bytes = match super::image::read_file(path, host.as_deref()) {
-            Ok(b) => b,
-            Err(_) => continue, // silently skip: ULAYERS reports missing files
+        let want_dpi = quantised_dpi(px_per_unit * units_per_page_inch);
+        last_dpi = want_dpi;
+        let want_px_w = (img.size.x / POINTS_PER_INCH) * want_dpi;
+        let ppp = px_per_unit * img.u.xy().len();
+        let bytes = match load_pdf_bytes(s, path, host.as_deref()) {
+            Some(b) => b,
+            None => continue,
         };
-        if let Ok(r) = (hooks.rasterize)(&bytes, *page, want_dpi) {
-            rasters.insert(key, Arc::new(r));
-            refreshed = refreshed.saturating_add(1);
+        remember_pdf_bytes(s, path, &bytes);
+        let page_is_sharp = rasters.get(key).is_some_and(|r| f64::from(r.width()) >= want_px_w * 0.9);
+        if !page_is_sharp {
+            if let Ok(r) = (hooks.rasterize)(&bytes, *page, want_dpi) {
+                rasters.insert(key, Arc::new(r));
+                refreshed = refreshed.saturating_add(1);
+            }
+        }
+        let vkey = view_raster_key(key);
+        if let Some(world) = view {
+            let Some(region) = page_region_for_view(img, world) else {
+                rasters.remove(&vkey);
+                continue;
+            };
+            let need_tile = base_too_soft_for_region(rasters.get(key).map(|r| r.as_ref()), img, region, ppp)
+                && !view_tile_still_good(rasters.get(&vkey).map(|r| r.as_ref()), region, ppp);
+            if need_tile {
+                if let Ok(r) = (hooks.rasterize_region)(&bytes, *page, ppp, region) {
+                    rasters.insert(&vkey, Arc::new(r));
+                    refreshed = refreshed.saturating_add(1);
+                }
+            }
         }
     }
     if refreshed > 0 {
-        // Swapping rasters is not a lasting change; keep it simple here.
         s.doc_mut()?.rasters = rasters;
     }
-    Ok(json!({ "refreshed": refreshed, "dpi": want_dpi }))
+    Ok(json!({ "refreshed": refreshed, "dpi": last_dpi }))
+}
+
+fn parse_view(p: &Value) -> Option<draftcraft_geom::Bounds2> {
+    let a = p.get("view")?.as_array()?;
+    if a.len() != 4 {
+        return None;
+    }
+    let nums: Vec<f64> = a.iter().filter_map(Value::as_f64).filter(|v| v.is_finite()).collect();
+    if nums.len() != 4 {
+        return None;
+    }
+    let b = draftcraft_geom::Bounds2::new(Vec2::new(nums[0], nums[1]), Vec2::new(nums[2], nums[3]));
+    if b.is_empty() { None } else { Some(b) }
+}
+
+/// The page rectangle (points, y up from the lower-left) that covers `world`, padded a little.
+fn page_region_for_view(img: &Image, world: draftcraft_geom::Bounds2) -> Option<[f64; 4]> {
+    let corners = [world.min, Vec2::new(world.max.x, world.min.y), world.max, Vec2::new(world.min.x, world.max.y)];
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    for c in corners {
+        let q = world_to_page(img, c)?;
+        xs.push(q.x);
+        ys.push(q.y);
+    }
+    let (mut x0, mut x1) = (xs.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+    let (mut y0, mut y1) = (ys.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+    let pad_x = (x1 - x0) * 0.1;
+    let pad_y = (y1 - y0) * 0.1;
+    x0 = (x0 - pad_x).max(0.0);
+    y0 = (y0 - pad_y).max(0.0);
+    x1 = (x1 + pad_x).min(img.size.x);
+    y1 = (y1 + pad_y).min(img.size.y);
+    if x1 - x0 < 1e-9 || y1 - y0 < 1e-9 {
+        return None;
+    }
+    Some([x0, y0, x1 - x0, y1 - y0])
+}
+
+fn world_to_page(img: &Image, p: Vec2) -> Option<Vec2> {
+    let o = img.insert.xy();
+    let u = img.u.xy();
+    let v = img.v.xy();
+    let d = p - o;
+    let det = u.x * v.y - u.y * v.x;
+    if !det.is_finite() || det.abs() < 1e-18 {
+        return None;
+    }
+    Some(Vec2::new((d.x * v.y - d.y * v.x) / det, (u.x * d.y - u.y * d.x) / det))
+}
+
+fn region_ppp(r: &draftcraft_doc::Raster, region_w: f64) -> f64 {
+    if region_w <= 1e-12 { 0.0 } else { f64::from(r.width()) / region_w }
+}
+
+fn base_too_soft_for_region(base: Option<&draftcraft_doc::Raster>, img: &Image, region: [f64; 4], ppp: f64) -> bool {
+    let Some(r) = base else { return true };
+    let page_ppp = f64::from(r.width()) / img.size.x.max(1e-12);
+    page_ppp < ppp * 0.9 || region[2] * ppp > 2.0 && page_ppp * region[2] < 32.0
+}
+
+fn view_tile_still_good(tile: Option<&draftcraft_doc::Raster>, region: [f64; 4], ppp: f64) -> bool {
+    let Some(r) = tile else { return false };
+    let Some((x, y, w, h)) = r.source() else { return false };
+    let [vx, vy, vw, vh] = region;
+    // The stored tile still covers this view, at nearly the requested sharpness.
+    vx >= x - 1e-6 && vy >= y - 1e-6 && vx + vw <= x + w + 1e-6 && vy + vh <= y + h + 1e-6 && region_ppp(r, w) >= ppp * 0.9
 }
 
 const IMPORT: &str = "pdfimport";

@@ -1,7 +1,6 @@
 //! Plotting to PNG refreshes PDF underlays to the device resolution-based px-per-unit.
 
-use draftcraft_engine::cmd::file::{base64_encode, set_io, set_pdf_hooks, IoHooks, PdfHooks};
-use draftcraft_engine::cmd::underlay::UNDERLAY_DPI;
+use draftcraft_engine::cmd::file::{IoHooks, PdfHooks, set_io, set_pdf_hooks};
 use draftcraft_engine::{Session, doc::Space};
 use serde_json::json;
 
@@ -10,8 +9,7 @@ fn sample_pdf_bytes() -> Vec<u8> {
     use draftcraft_geom::Vec3;
     use draftcraft_io::{PdfOptions, pdf};
     let mut d = Drawing::new_metric();
-    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(100.0, 0.0, 0.0) }))
-        .unwrap();
+    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::new(0.0, 0.0, 0.0), b: Vec3::new(100.0, 0.0, 0.0) })).unwrap();
     pdf(&d, &Space::Model, &PdfOptions::default()).unwrap()
 }
 
@@ -26,6 +24,7 @@ fn plot_to_png_upsamples_underlay() {
     set_pdf_hooks(PdfHooks {
         pages: |b| draftcraft_io::pdf_read::pages(b).map_err(|e| e.to_string()),
         rasterize: |b, i, d| draftcraft_io::pdf_read::rasterize(b, i, d).map_err(|e| e.to_string()),
+        rasterize_region: |b, i, ppp, r| draftcraft_io::pdf_read::rasterize_region(b, i, ppp, r).map_err(|e| e.to_string()),
         import: |b, i, v, f, t| {
             let opts = draftcraft_io::pdf_read::ImportOptions { vectors: v, fills: f, text: t };
             let (shapes, notes) = draftcraft_io::pdf_read::import(b, i, opts).map_err(|e| e.to_string())?;
@@ -34,6 +33,8 @@ fn plot_to_png_upsamples_underlay() {
     });
 
     let mut s = Session::new();
+    // Millimetre drawing: scale 25.4 is 1:1 with the page, so 12 px/mm is ~300 dpi.
+    s.new_drawing(true);
     // Attach a PDF underlay from a temp file so refresh can read it back.
     let pdf_path = std::env::temp_dir().join(format!("dc-underlay-plot-{}.pdf", std::process::id()));
     std::fs::write(&pdf_path, sample_pdf_bytes()).unwrap();
@@ -51,14 +52,10 @@ fn plot_to_png_upsamples_underlay() {
 
     // Plot to PNG with default PNG device ("DraftCraft PNG" → 300 dpi): no downsampling; kept.
     let _ = s
-        .execute(
-            "plot",
-            &json!({ "layout": "Model", "device": "DraftCraft PNG", "paper": "A4", "path": null, "fit": false, "scale": 1.0 }),
-        )
-    .unwrap();
+        .execute("plot", &json!({ "layout": "Model", "device": "DraftCraft PNG", "paper": "A4", "path": null, "fit": false, "scale": 1.0 }))
+        .unwrap();
 
     let after = s.doc().unwrap().rasters.get(&key).map(|r| r.width()).unwrap();
     // Expect the refreshed width to be kept (no downsampling).
     assert_eq!(after, mid);
 }
-
