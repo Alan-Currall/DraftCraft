@@ -99,36 +99,54 @@ fn no_picker(app: &mut CadApp, name: &str, example: &str) -> Result<Value, Strin
 #[derive(Clone)]
 struct Preview {
     generation: u32,
-    shown: Result<(TextureHandle, String), String>,
+    shown: Result<(TextureHandle, String, egui::Vec2), String>,
 }
 
-/// A preview the Plot dialog asked for: its PLOT parameters (PNG output) and a caption.
+/// A preview the Plot dialog asked for: its PLOT parameters (PNG output), a caption, and the
+/// on-screen size of the sheet in points (the raster is a 2× supersample of this).
 #[derive(Clone)]
 struct FromPlot {
     params: Value,
     info: String,
+    display: egui::Vec2,
 }
 
 const FROM_PLOT: &str = "cc_plot_preview_from_plot";
 
+/// The preview window's maximum sheet size, in points.
+pub(crate) const PREVIEW_FIT: [f32; 2] = [760.0, 540.0];
+
+/// DPI and on-screen size (points) for a plot preview of a `page_w_mm` × `page_h_mm` sheet.
+/// The raster is a 2× supersample of the window, not below 150 dpi and not above 300 dpi, so
+/// strokes stay close to their plotted millimetre widths when the texture is shown at `display`.
+pub(crate) fn preview_sheet(page_w_mm: f64, page_h_mm: f64, pixels_per_point: f32) -> (f64, egui::Vec2) {
+    let w = page_w_mm.max(1.0) as f32;
+    let h = page_h_mm.max(1.0) as f32;
+    let k = (PREVIEW_FIT[0] / w).min(PREVIEW_FIT[1] / h);
+    let display = egui::vec2(w * k, h * k);
+    let inch = page_w_mm.max(1.0) / 25.4;
+    let dpi = ((display.x as f64) * f64::from(pixels_per_point) / inch * 2.0).clamp(150.0, 300.0);
+    (dpi, display)
+}
+
 /// Show the Plot dialog's settings as they plot (PLOT with `params`, a PNG); Print... and Close
 /// return to the dialog.
-pub(crate) fn preview_plot(app: &mut CadApp, ctx: &egui::Context, params: Value, info: String) {
+pub(crate) fn preview_plot(app: &mut CadApp, ctx: &egui::Context, params: Value, info: String, display: egui::Vec2) {
     PREVIEW_GEN.fetch_add(1, Ordering::Relaxed);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(FROM_PLOT), FromPlot { params, info }));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(FROM_PLOT), FromPlot { params, info, display }));
     app.ui.dialog = Some("preview".into());
 }
 
 /// Render the plot preview of the current layout (or model), or of the Plot dialog's settings,
 /// as a texture.
-fn render(app: &mut CadApp, ctx: &egui::Context) -> Result<(TextureHandle, String), String> {
+fn render(app: &mut CadApp, ctx: &egui::Context) -> Result<(TextureHandle, String, egui::Vec2), String> {
     if let Some(f) = ctx.data(|d| d.get_temp::<FromPlot>(egui::Id::unique(FROM_PLOT))) {
         let r = app.session.execute("plot", &f.params).map_err(|e| e.to_string())?;
         let png = r["data"].as_str().and_then(draftcraft_engine::cmd::file::base64_decode).ok_or("the preview has no image")?;
         let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
         let size = [img.width() as usize, img.height() as usize];
         let tex = ctx.load_texture("plot-preview", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR);
-        return Ok((tex, f.info));
+        return Ok((tex, f.info, f.display));
     }
     let r = app.session.execute("preview", &json!({ "width": 1600 })).map_err(|e| e.to_string())?;
     let png = r["data"].as_str().and_then(draftcraft_engine::cmd::file::base64_decode).ok_or("the preview has no image")?;
@@ -139,7 +157,9 @@ fn render(app: &mut CadApp, ctx: &egui::Context) -> Result<(TextureHandle, Strin
     if r["landscape"].as_bool() == Some(true) {
         info.push_str(" · landscape");
     }
-    Ok((tex, info))
+    let disp = tex.size_vec2();
+    let k = (PREVIEW_FIT[0] / disp.x).min(PREVIEW_FIT[1] / disp.y).min(1.0);
+    Ok((tex, info, disp * k))
 }
 
 /// The Plot Preview window: the sheet as it plots, with Print and Close.
@@ -158,11 +178,9 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let (mut close, mut print) = (false, false);
     egui::Window::new("Plot Preview").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
         match &preview.shown {
-            Ok((tex, info)) => {
+            Ok((tex, info, display)) => {
                 ui.label(info);
-                let size = tex.size_vec2();
-                let k = (760.0 / size.x).min(540.0 / size.y).min(1.0);
-                ui.image((tex.id(), size * k));
+                ui.image((tex.id(), *display));
             }
             Err(e) => {
                 ui.label(e);

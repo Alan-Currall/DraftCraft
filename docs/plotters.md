@@ -23,6 +23,10 @@ They offer the standard sizes:
 ISO sheets have 5 mm margins. Inch sheets have quarter-inch (6.35 mm) margins. A page setup
 with the device `None` plots to PDF on the page setup's paper, as before.
 
+System printers come next: the queues `lpstat -p` lists (for example `HP_DeskJet_2800_series`).
+They plot to PDF and send the job to the print system (`lp -d <queue> -n <copies> -o media=… -o portrait|landscape -- <file>`). A page-setup plotter that is not a built-in or user-file device (a leftover name such as `Brother_DCP_J4110DW`) is treated the same way: Print does not open a save dialog; if the queue is missing, the plot reports that it is not installed. The Plot dialog's **Plot to file** checkbox writes a PDF instead.
+
+
 User devices are files in our own format, kept in the `plotters` folder of the DraftCraft
 settings directory:
 
@@ -99,7 +103,7 @@ In the file name, characters other than letters, digits, spaces and `-_()+,` bec
   current paper if the device has it, else takes the device's default paper. A device change
   also takes the device's orientation unless `landscape` is given. `device: "None"` clears it.
 - `plot {device?, paper?, …}` plots with `device`, or with the layout's page setup device.
-  - The device sets the output and resolution.
+  - The device sets the output and resolution. A system printer writes PDF and, without `path`, sends it to the printer (`printer` in the result). `path` still writes a file (Plot to file).
   - `paper` (one of the device's papers) sets the size and margins for this plot.
   - A model-space plot without `paper` uses the device's default paper and orientation.
   - For Model plots, `center` defaults to `true`, preserving the existing centered output. Set

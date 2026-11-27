@@ -109,6 +109,9 @@ object's" are omitted.
 - `fill` is one of `object`, `solid`, `checkerboard`, `crosshatch`, `diamonds`, `horizontalBars`,
   `slantLeft`, `slantRight`, `squareDots` or `verticalBars`.
 - `color` may also be written `[r, g, b]`.
+- Files written by CADCraft with `"cadcraftPlotStyleTable": 1` are read the same way. DraftCraft still writes `"draftcraftPlotStyleTable"`.
+
+A user plot styles folder (OPTIONS `PLOTSTYLEPATH`, default the settings directory's `plotstyles` subfolder) may hold `.ctb`, `.stb` or these JSON files. The list and a layout's table name use each file's table `name` (so `office.json` holding `"name": "office.ctb"` appears as `office.ctb`). A layout that still names a table whose file is gone is shown as missing, like AutoCAD LT; the assignment is not cleared.
 
 Reading fixes hostile values:
 
@@ -117,7 +120,9 @@ Reading fixes hostile values:
 - A named table gets unique style names (at most 1024), with `Normal` first.
 - Files over 4 MB are refused.
 
-Binary `.ctb`/`.stb` files are not read. We haven't found a public specification of that format.
+Binary `.ctb`/`.stb` files: DraftCraft reads common variants best‑effort (zlib payloads with a JSON‑compatible
+table or a minimal color→lineweight mapping). Unsupported variants are reported cleanly and left
+unmodified. Writing `.ctb`/`.stb` is not implemented.
 
 ## In DXF files
 

@@ -111,6 +111,7 @@ mod pick_text;
 mod pickdrag;
 mod pline_arc_xline_options;
 mod plot_styles;
+mod plot_styles_user_folder;
 mod point_modifiers;
 mod polyface_explode;
 mod post_command_passes;

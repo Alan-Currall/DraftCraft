@@ -113,6 +113,9 @@ pub struct PlotterConfig {
     /// Name of the paper chosen when a page setup switches to this device.
     pub default_paper: String,
     pub papers: Vec<DevicePaper>,
+    /// A system printer (CUPS queue). Not written to `*.plotter.json`.
+    #[serde(default, skip)]
+    pub system_printer: bool,
 }
 
 impl Default for PlotterConfig {
@@ -125,6 +128,7 @@ impl Default for PlotterConfig {
             orientation: Orientation::Landscape,
             default_paper: String::new(),
             papers: Vec::new(),
+            system_printer: false,
         }
     }
 }

@@ -270,3 +270,21 @@ fn layers_past_the_cap_print_without_a_pdf_layer() {
     assert_eq!(pdf_read::drawn(c).iter().filter(|o| o.op == "m").count(), 4097);
     assert_eq!((pdf_read::count(c, "BDC"), pdf_read::count(c, "EMC")), (4096, 4096));
 }
+
+#[test]
+fn default_optional_content_is_explicitly_on() {
+    // PDFKit treats a missing /BaseState as all groups off; every mark is inside an OCG, so
+    // Apple Preview would show a blank page. We write /BaseState /ON and /ON [visible groups].
+    let bytes = plot(&layered(), &Space::Model, &raw(json!({}))).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/BaseState/ON") || text.contains("/BaseState /ON"), "{text}");
+    assert!(text.contains("/ON["), "visible groups listed in /ON: {text}");
+    // startxref still points at the xref table after the catalog patch.
+    let sx = text.rfind("startxref").expect("startxref");
+    let rest = &text[sx + "startxref".len()..];
+    let num: usize = rest.split_whitespace().next().unwrap().parse().unwrap();
+    assert!(bytes[num..].starts_with(b"xref"), "startxref {num} does not point at xref");
+    let again = plot(&layered(), &Space::Model, &raw(json!({"layers": false}))).unwrap();
+    let flat = String::from_utf8_lossy(&again);
+    assert!(!flat.contains("/OCProperties"), "layers:false has no optional content");
+}

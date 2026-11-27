@@ -148,6 +148,7 @@ fn builtin(name: &str, output: PlotOutput, description: &str) -> PlotterConfig {
         orientation: Orientation::Landscape,
         default_paper,
         papers,
+        system_printer: false,
     }
 }
 
@@ -174,10 +175,17 @@ fn user_devices() -> Vec<PlotterConfig> {
     out
 }
 
-/// Every device: the built-in ones first, then the user's.
+/// Every device: the built-in ones first, then the user's, then the system printers.
 pub fn devices() -> Vec<PlotterConfig> {
     let mut v = builtins();
     v.extend(user_devices());
+    let have: Vec<String> = v.iter().map(|c| c.name.to_ascii_lowercase()).collect();
+    for p in super::sysprint::printers() {
+        if have.iter().any(|n| n == &p.to_ascii_lowercase()) {
+            continue;
+        }
+        v.push(super::sysprint::printer_device(&p));
+    }
     v
 }
 
@@ -198,7 +206,38 @@ pub fn find_device(name: &str) -> Option<PlotterConfig> {
     }
     let st = store();
     let direct = draftcraft_doc::plotter_file_name(n).and_then(|f| PlotterConfig::from_file_text(&(st.read)(&f).ok()?).ok());
-    direct.filter(|c| c.name.eq_ignore_ascii_case(n)).or_else(|| user_devices().into_iter().find(|c| c.name.eq_ignore_ascii_case(n)))
+    direct
+        .filter(|c| c.name.eq_ignore_ascii_case(n))
+        .or_else(|| user_devices().into_iter().find(|c| c.name.eq_ignore_ascii_case(n)))
+        .or_else(|| super::sysprint::queue_device(n))
+}
+
+/// The device a plot uses for `name`: a known plotter, a live CUPS queue, or a leftover
+/// page-setup printer name (so Print does not fall back to a save dialog).
+pub fn find_plot_device(name: &str) -> Option<PlotterConfig> {
+    find_device(name).or_else(|| {
+        let n = name.trim();
+        if n.is_empty() || n.eq_ignore_ascii_case(NO_DEVICE) || is_builtin(n) {
+            return None;
+        }
+        if user_devices().iter().any(|c| c.name.eq_ignore_ascii_case(n)) {
+            return None;
+        }
+        Some(super::sysprint::printer_device(n))
+    })
+}
+
+/// Whether `name` is a system printer (a CUPS queue, or a page-setup plotter that is not a
+/// built-in or user file device): plots go to the print system, not a save dialog.
+pub fn is_printer(name: &str) -> bool {
+    let n = name.trim();
+    if n.is_empty() || n.eq_ignore_ascii_case(NO_DEVICE) || is_builtin(n) {
+        return false;
+    }
+    if user_devices().iter().any(|c| c.name.eq_ignore_ascii_case(n)) {
+        return false;
+    }
+    true
 }
 
 /// The paper of `dev` called `name`, also by a standard size's short name (`A3`, `Letter`…).
@@ -282,15 +321,18 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
     };
     let dev = match given {
         Some(n) if n.is_empty() || n.eq_ignore_ascii_case(NO_DEVICE) => None,
-        Some(n) => Some(find_device(n).ok_or_else(|| unknown_device(cmd, n))?),
-        None => layout.as_ref().and_then(|pg| find_device(&pg.device)),
+        Some(n) => Some(find_plot_device(n).ok_or_else(|| unknown_device(cmd, n))?),
+        None => layout.as_ref().and_then(|pg| find_plot_device(&pg.device)),
     };
     let mut out = if p.is_object() { p.clone() } else { json!({}) };
     let (Some(dev), Some(o)) = (dev, out.as_object_mut()) else { return Ok(out) };
     o.remove("device");
-    let output = if cmd == "exportpdf" { PlotOutput::Pdf } else { dev.output };
+    let output = if cmd == "exportpdf" || dev.system_printer { PlotOutput::Pdf } else { dev.output };
     o.insert("output".into(), json!(output.as_str()));
     o.insert("resolution".into(), json!(dev.resolution));
+    if dev.system_printer && cmd != "exportpdf" {
+        o.insert("printer".into(), json!(dev.name));
+    }
     let paper = match str_param(p, "paper") {
         Some(name) => match device_paper(&dev, name) {
             Some(pp) => Some(pp),
@@ -304,7 +346,11 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
         None => None,
     };
     if let Some(pp) = paper {
-        o.remove("paper");
+        if dev.system_printer {
+            o.insert("paper".into(), json!(&pp.name));
+        } else {
+            o.remove("paper");
+        }
         o.insert("width".into(), json!(pp.width));
         o.insert("height".into(), json!(pp.height));
         o.insert("margins".into(), json!(pp.margins));

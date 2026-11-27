@@ -320,7 +320,7 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let tol = 0.5 / (px_per_paper_unit * est);
     let ropts = draftcraft_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },
-        min_dash: 0.0,
+        min_dash: if tol.is_finite() && tol > 0.0 { 2.0 / (px_per_paper_unit * est).max(1e-12) } else { 0.0 },
         text: true,
         fill: true,
         lineweights,

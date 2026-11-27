@@ -84,7 +84,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["File", "Print..."])
             .key("Cmd+P")
             .alias(&["print"])
-            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", device?: \"DraftCraft PDF\"|\"DraftCraft PNG\"|\"DraftCraft SVG\" | a plotter from PLOTTERMANAGER | \"None\" (default: a layout's page setup device; Model, or \"None\": no device, PDF; a device sets the output format and the papers), paper?: the device's paper (default: a layout keeps its page setup's; Model takes the device's default), landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
+            .params("{path? (else a system printer is sent to the print system, or the plot is returned as base64 `data`), layout?: current|\"Model\", device?: \"DraftCraft PDF\"|\"DraftCraft PNG\"|\"DraftCraft SVG\" | a plotter from PLOTTERMANAGER | a system printer | \"None\" (default: a layout's page setup device; Model, or \"None\": no device, PDF; a device sets the output format and the papers), paper?: the device's paper (default: a layout keeps its page setup's; Model takes the device's default), landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
             .noundo(),
         CommandSpec::new("exportpdf", "Export to PDF...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "exportpdf")?, "exportpdf"))
             .menu(&["File", "Export to PDF..."])
@@ -662,10 +662,13 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // Report every layout's page setup.
         let d = s.doc()?;
+        // Hint the drawing folder for provider listing.
+        let draw_dir = s.state().ok().and_then(|st| st.path.as_deref()).and_then(|p| std::path::Path::new(p).parent().map(|pp| pp.to_path_buf()));
+        super::plotstyles::set_current_drawing_dir(draw_dir.as_deref());
         return Ok(json!({
             "layouts": d.layouts.iter().map(|l| json!({"name": l.name, "page": serde_json::to_value(&l.page).unwrap_or(Value::Null)})).collect::<Vec<_>>(),
             "papers": draftcraft_render::PAPER_SIZES.iter().map(|p| p.name).collect::<Vec<_>>(),
-            "plotStyleTables": draftcraft_doc::BUILTIN_PLOT_STYLE_TABLES,
+            "plotStyleTables": draftcraft_doc::plot_style_table_names(d),
             "devices": super::plotters::device_names(),
         }));
     };
@@ -782,6 +785,9 @@ fn plot_sheets(cmd: &str, d: &draftcraft_doc::Drawing, v: &Value) -> Result<Vec<
 /// `layers?: bool` (drawing layers as PDF layers, default on), `offLayers?: bool` (layers that
 /// are off on hidden PDF layers), `links?: [{handle, url}]` (hyperlinks) and `title?`.
 fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
+    // Hint the drawing folder so external plot style lookups (provider) can resolve drawing-local tables.
+    let draw_dir = s.state().ok().and_then(|st| st.path.as_deref()).and_then(|p| std::path::Path::new(p).parent().map(|pp| pp.to_path_buf()));
+    super::plotstyles::set_current_drawing_dir(draw_dir.as_deref());
     let hook = io().and_then(|h| h.plot).ok_or_else(|| bad(cmd, "plotting is not available in this build"))?;
     // Checked here for a clear error; the plotter resolves the names the same way.
     let sheets = p.get("layouts").map(|v| plot_sheets(cmd, s.doc()?, v)).transpose()?;
@@ -834,6 +840,23 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         None => space.tab_name().to_string(),
     };
     let pages = sheets.as_ref().map_or(1, Vec::len);
+    // A system printer with no `path` (Plot to file not ticked) goes to the print system.
+    if cmd != "exportpdf"
+        && str_param(p, "path").is_none()
+        && let Some(queue) = str_param(p, "printer").filter(|n| !n.is_empty())
+    {
+        let paper = str_param(p, "paper").unwrap_or("A4");
+        let landscape = p.get("landscape").and_then(Value::as_bool).unwrap_or(false);
+        let copies = p.get("copies").and_then(Value::as_u64).map(|n| n as u32).unwrap_or(1);
+        let job = super::sysprint::submit(queue, paper, landscape, copies, &bytes).map_err(|e| bad(cmd, e))?;
+        return Ok(json!({
+            "printed": true,
+            "printer": job.queue,
+            "bytes": bytes.len(),
+            "layout": layout,
+            "pages": pages,
+        }));
+    }
     match str_param(p, "path") {
         Some(_path) => {
             #[cfg(not(target_arch = "wasm32"))]
