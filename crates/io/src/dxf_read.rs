@@ -86,6 +86,8 @@ struct Rx {
     block_arrays: HashMap<String, draftcraft_doc::ArrayParams>,
     /// LAYER record handle (upper case) → layer name (VIEWPORT group 331/341 frozen layers).
     layers: HashMap<String, String>,
+    /// Annotative entities' (xdictionary handle, AcadAnnotative flag) for resolving context data.
+    anno_links: HashMap<Handle, (Option<String>, Option<bool>)>,
 }
 
 /// Read a DXF file into a drawing.
