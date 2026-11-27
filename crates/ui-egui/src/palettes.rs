@@ -615,13 +615,18 @@ fn conics_only(d: &draftcraft_doc::Drawing, sel: &[draftcraft_doc::Handle]) -> b
 
 /// A drop-down of `items` showing `current`; returns the item clicked.
 fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
+    pick_menu_labeled(ui, current, items.into_iter().map(|it| (it.clone(), it)))
+}
+
+/// A drop-down whose button shows `current` and whose entries are `(value, label)`.
+fn pick_menu_labeled(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = (String, String)>) -> Option<String> {
     // Names are the drawing's own; only the ByLayer/ByBlock keywords are translated.
     let shown = |s: &str| if ["ByLayer", "ByBlock"].contains(&s) { crate::i18n::t(s).to_string() } else { s.to_string() };
     let mut out = None;
     ui.menu_button(shown(current), |ui| {
-        for it in items {
-            if ui.button(shown(&it)).clicked() {
-                out = Some(it);
+        for (value, label) in items {
+            if ui.button(shown(&label)).clicked() {
+                out = Some(value);
                 ui.close();
             }
         }
@@ -869,9 +874,8 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         match &layout {
             Some((name, current)) => prop_row(ui, "Plot style table", |ui| {
-                let shown = if current.trim().is_empty() { "None".to_string() } else { current.clone() };
-                let items = std::iter::once("None".to_string()).chain(draftcraft_doc::plot_style_table_names(d));
-                if let Some(n) = pick_menu(ui, &shown, items) {
+                let shown = draftcraft_doc::plot_style_table_label(d, current);
+                if let Some(n) = pick_menu_labeled(ui, &shown, draftcraft_doc::plot_style_table_menu(d, current)) {
                     act("pagesetup", json!({ "layout": name, "plotStyleTable": n }));
                 }
             }),

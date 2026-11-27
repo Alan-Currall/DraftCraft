@@ -42,7 +42,13 @@ pub const MAX_NAMED_STYLES: usize = 1024;
 pub const MAX_TABLE_FILE: usize = 4 << 20;
 /// Format marker and version of our table files.
 const FILE_MARKER: &str = "draftcraftPlotStyleTable";
+/// CADCraft writes the same JSON with this marker; we read it so a user folder from CADCraft works.
+const CADCRAFT_FILE_MARKER: &str = "cadcraftPlotStyleTable";
 const FILE_VERSION: u64 = 1;
+
+fn table_file_version(v: &serde_json::Value) -> Option<u64> {
+    v.get(FILE_MARKER).or_else(|| v.get(CADCRAFT_FILE_MARKER)).and_then(serde_json::Value::as_u64)
+}
 
 /// Number of styles in a colour-dependent table (one per index colour 1..=255).
 pub const CTB_STYLES: usize = 255;
@@ -385,7 +391,7 @@ impl PlotStyleTable {
             return Err("the plot style table file is too large".into());
         }
         let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a DraftCraft plot style table: {e}"))?;
-        match v.get(FILE_MARKER).and_then(serde_json::Value::as_u64) {
+        match table_file_version(&v) {
             Some(FILE_VERSION) => {}
             Some(n) => return Err(format!("plot style table format version {n} is newer than this DraftCraft reads")),
             None => return Err(format!("not a DraftCraft plot style table (no `{FILE_MARKER}`)")),
@@ -441,6 +447,32 @@ pub fn plot_style_table_names(d: &crate::Drawing) -> Vec<String> {
         }
     }
     v
+}
+
+/// The label shown for a page setup's plot style table. A name we cannot resolve is marked
+/// missing, as AutoCAD LT does.
+pub fn plot_style_table_label(d: &crate::Drawing, name: &str) -> String {
+    if no_plot_style_table(name) {
+        "None".into()
+    } else if plot_style_table(d, name).is_some() {
+        name.trim().to_string()
+    } else {
+        format!("{} (missing)", name.trim())
+    }
+}
+
+/// Entries for a plot style table picker: `(value, label)`. `None` first, then a current
+/// assignment that cannot be resolved (labelled missing), then the known tables.
+pub fn plot_style_table_menu(d: &crate::Drawing, current: &str) -> Vec<(String, String)> {
+    let mut out = vec![("None".into(), "None".into())];
+    let cur = current.trim();
+    if !no_plot_style_table(cur) && plot_style_table(d, cur).is_none() {
+        out.push((cur.to_string(), format!("{cur} (missing)")));
+    }
+    for n in plot_style_table_names(d) {
+        out.push((n.clone(), n));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -518,6 +550,20 @@ mod tests {
         assert!(PlotStyleTable::from_file_text("{}").is_err());
         assert!(PlotStyleTable::from_file_text("{\"draftcraftPlotStyleTable\": 9}").is_err());
         assert!(PlotStyleTable::from_file_text("not json").is_err());
+
+        let cadcraft = r#"{"cadcraftPlotStyleTable":1,"name":"office.ctb","kind":"colorDependent","styles":[]}"#;
+        let from_cadcraft = PlotStyleTable::from_file_text(cadcraft).unwrap();
+        assert_eq!(from_cadcraft.name, "office.ctb");
+        assert!(from_cadcraft.is_color_dependent());
+        assert_eq!(from_cadcraft.styles.len(), CTB_STYLES);
+        let d = crate::Drawing::default();
+        assert_eq!(plot_style_table_label(&d, ""), "None");
+        assert_eq!(plot_style_table_label(&d, "monochrome.ctb"), "monochrome.ctb");
+        assert_eq!(plot_style_table_label(&d, "Office 2015.ctb"), "Office 2015.ctb (missing)");
+        let menu = plot_style_table_menu(&d, "Office 2015.ctb");
+        assert_eq!(menu[0], ("None".into(), "None".into()));
+        assert_eq!(menu[1], ("Office 2015.ctb".into(), "Office 2015.ctb (missing)".into()));
+        assert!(menu.iter().any(|(v, _)| v == "monochrome.ctb"));
         let rgb: PlotStyle = serde_json::from_value(serde_json::json!({"name": "x", "color": [1, 2, 3]})).unwrap();
         assert_eq!(rgb.color, Some(Rgb(1, 2, 3)));
         assert!(serde_json::from_value::<PlotStyle>(serde_json::json!({"color": "#zz0000"})).is_err());

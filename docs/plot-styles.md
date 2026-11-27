@@ -109,6 +109,9 @@ object's" are omitted.
 - `fill` is one of `object`, `solid`, `checkerboard`, `crosshatch`, `diamonds`, `horizontalBars`,
   `slantLeft`, `slantRight`, `squareDots` or `verticalBars`.
 - `color` may also be written `[r, g, b]`.
+- Files written by CADCraft with `"cadcraftPlotStyleTable": 1` are read the same way. DraftCraft still writes `"draftcraftPlotStyleTable"`.
+
+A user plot styles folder (OPTIONS `PLOTSTYLEPATH`, default the settings directory's `plotstyles` subfolder) may hold `.ctb`, `.stb` or these JSON files. The list and a layout's table name use each file's table `name` (so `office.json` holding `"name": "office.ctb"` appears as `office.ctb`). A layout that still names a table whose file is gone is shown as missing, like AutoCAD LT; the assignment is not cleared.
 
 Reading fixes hostile values:
 

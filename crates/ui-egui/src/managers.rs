@@ -501,7 +501,6 @@ fn page_setup(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action 
         .or_else(|| layouts.first().map(|l| l.1.clone()))
         .unwrap_or_default();
     let mut action = None;
-    let choices = PageChoices::new(ctx, d);
     egui::Window::new("Page Setup Manager").open(open).default_size(vec2(560.0, 300.0)).resizable(true).show(ctx, |ui| {
         if layouts.is_empty() {
             ui.label("This drawing has no layouts.");
@@ -521,6 +520,7 @@ fn page_setup(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action 
             right.label(RichText::new(format!("Page setup of {name}")).strong());
             // Layout plotting always prints the whole sheet, so only that area is offered.
             let rows = PageRows { areas: &["layout"], scale: true, center: true };
+            let choices = PageChoices::new(ctx, d, &page.plot_style_table);
             egui::Grid::new("pagesetup_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
                 if let Some((k, v)) = page_rows(ui, egui::Id::unique(("pagesetup", name)), page, &rows, &choices, None) {
                     action = Some(("pagesetup", json!({ "layout": name, k: v })));
@@ -545,12 +545,12 @@ struct PageRows {
 /// The devices and plot style tables the page-setup rows offer.
 struct PageChoices {
     devices: std::sync::Arc<Vec<draftcraft_doc::PlotterConfig>>,
-    styles: Vec<String>,
+    styles: Vec<(String, String)>,
 }
 
 impl PageChoices {
-    fn new(ctx: &egui::Context, d: &draftcraft_doc::Drawing) -> Self {
-        PageChoices { devices: device_choices(ctx), styles: draftcraft_doc::plot_style_table_names(d) }
+    fn new(ctx: &egui::Context, d: &draftcraft_doc::Drawing, current: &str) -> Self {
+        PageChoices { devices: device_choices(ctx), styles: draftcraft_doc::plot_style_table_menu(d, current) }
     }
 }
 
@@ -574,9 +574,14 @@ fn device_label(page: &draftcraft_doc::PageSetup) -> &str {
     if page.device.trim().is_empty() { "None" } else { page.device.as_str() }
 }
 
-/// A page setup's plot style table, or `"None"`.
-fn style_label(page: &draftcraft_doc::PageSetup) -> &str {
-    if draftcraft_doc::no_plot_style_table(&page.plot_style_table) { "None" } else { page.plot_style_table.as_str() }
+/// A page setup's plot style table, or `"None"`. A name we cannot resolve is marked missing.
+fn style_label(page: &draftcraft_doc::PageSetup, choices: &PageChoices) -> String {
+    if draftcraft_doc::no_plot_style_table(&page.plot_style_table) {
+        "None".into()
+    } else {
+        let cur = page.plot_style_table.trim();
+        choices.styles.iter().find(|(v, _)| v.eq_ignore_ascii_case(cur)).map(|(_, l)| l.clone()).unwrap_or_else(|| cur.to_string())
+    }
 }
 
 fn area_label(a: &str) -> &str {
@@ -738,13 +743,17 @@ fn page_rows(
     }
     ui.end_row();
     ui.label("Plot style table");
-    craft_ui::ComboBox::from_id_salt(salt.with("styles")).selected_text(style_label(page)).width(190.0).show_ui(ui, |ui| {
-        if ui.selectable_label(style_label(page) == "None", "None").clicked() && style_label(page) != "None" {
+    let style_shown = style_label(page, choices);
+    craft_ui::ComboBox::from_id_salt(salt.with("styles")).selected_text(style_shown.as_str()).width(190.0).show_ui(ui, |ui| {
+        if ui.selectable_label(style_shown == "None", "None").clicked() && style_shown != "None" {
             change = Some(("plotStyleTable", json!("None")));
         }
-        for name in &choices.styles {
+        for (name, label) in &choices.styles {
+            if name == "None" {
+                continue;
+            }
             let on = name.eq_ignore_ascii_case(&page.plot_style_table);
-            if ui.selectable_label(on, name).clicked() && !on {
+            if ui.selectable_label(on, label).clicked() && !on {
                 change = Some(("plotStyleTable", json!(name)));
             }
         }
@@ -893,7 +902,7 @@ fn plot_params(st: &PlotState, preview_dpi: Option<f64>) -> Value {
                 o.insert("height".into(), json!(page.height_mm));
             }
         }
-        if style_label(page) != "None" {
+        if !draftcraft_doc::no_plot_style_table(&page.plot_style_table) {
             o.insert("plotStyleTable".into(), json!(page.plot_style_table));
         }
         if st.target == "Model" {
@@ -945,7 +954,7 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
         }
     });
     let model = st.target == "Model";
-    let choices = PageChoices::new(ctx, d);
+    let choices = PageChoices::new(ctx, d, &st.page.plot_style_table);
     let offset_supported =
         choices.devices.iter().find(|dev| dev.name.eq_ignore_ascii_case(&st.page.device)).is_none_or(|dev| dev.output.as_str() != "svg");
     // Print... in a preview opened from here plots with these settings.
