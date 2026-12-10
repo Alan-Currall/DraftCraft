@@ -146,7 +146,7 @@ pub struct CanvasState {
     vp: VpContent,
     /// The underlay view last seen (hash of zoom and window) and when it last changed: a
     /// visible-region re-render waits until the view has settled.
-    underlay_seen: Option<(u64, std::time::Instant)>,
+    underlay_seen: Option<(u64, web_time::Instant)>,
     /// The underlay view last sent with a `view` rectangle to `pdfunderlay.refresh`.
     underlay_done: Option<u64>,
     /// What a running command shows in place of the drawing (see [`OnlyList`]).
@@ -868,6 +868,18 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     // A 3D view of model space (VPOINT, 3DORBIT, VSCURRENT) draws and navigates on its own.
     #[cfg(feature = "solids")]
     if view3d::show(app, ui, rect, &resp) {
+        // The other viewports, and a click in one making it current, as in the plan view.
+        draw_tiles(app, ui, &tiles);
+        if ui.input(|i| i.pointer.primary_clicked())
+            && let Some(at) = ui.input(|i| i.pointer.interact_pos())
+            && !rect.contains(at)
+            && let Some(i) = tiles.iter().position(|(r, _)| r.contains(at))
+        {
+            if let Err(e) = app.session.click_tile(i) {
+                app.session.echo(e.to_string());
+            }
+            ui.ctx().request_repaint();
+        }
         return;
     }
     if app.canvas.zoom_pending {

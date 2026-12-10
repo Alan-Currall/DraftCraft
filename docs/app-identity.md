@@ -1,12 +1,14 @@
-# App identity: how DEV-family apps live side by side
+# App identity: how every app lives beside the others
 
-DraftCraft, CADCraft, SolidCraft and SteelCraft are separate programs that share an ancestry and are often
-installed on the same computer. The operating system tells installed apps apart by a handful of names. If two
+DraftCraft and SteelCraft are the DEV family, made by DraftCraft Engineering Ventures. CADCraft (ArtCraft) and
+SolidCraft (Tangency Labs) belong to other communities and are not DEV apps. The four programs share an ancestry
+and are often installed on the same computer. The operating system tells installed apps apart by a handful of names. If two
 apps use the same one, the second install replaces, blocks or breaks the first. This happened once: DraftCraft
 1.0.0 to 2.2.2 carried CADCraft's Windows installer identity, so installing either removed or refused the other
 (#35, fixed in 2.2.3).
 
-`packaging/dev-family.json` lists every identity value of every app in the family. `cargo xtask test`
+`packaging/dev-family.json` lists every identity value of every app, and says which apps are DEV apps (`devApps`) and which
+are not (`otherApps`). `cargo xtask test`
 (`xtask/src/packaging.rs`) fails when
 
 - two apps list the same value (any kind, case aside);
@@ -35,9 +37,18 @@ pull requests are reviewed.
 | macOS | bundle id (and the document type ids built from it); app name | `macBundleIds` |
 | Linux | desktop-file / Flatpak / Wayland app id; package name (also `/usr/bin/<name>`); MIME package file | `linuxAppIds`, `linuxPackages` |
 | Every system | per-user settings folder; control-channel token file; URL scheme | `settingsFolders`, `controlTokenPrefixes`, `urlSchemes` |
+| Every system | a port the app opens, or points AI agents at, when nobody names one; the server names its setup writes into AI clients' MCP settings | `defaultPorts`, `mcpServerNames` |
+
+DraftCraft and CADCraft open their control channel only on a port the user names (`--control`), so they list
+no `defaultPorts`, and neither writes MCP client settings. SolidCraft and SteelCraft open one by default and
+write `<name>` and `<name>-live` entries: if two apps shared a default port or an entry name, an agent set up
+for one would reach the other, or setting up one would overwrite the other's entry.
 
 Associating the same *file type* (`.dwg`, `.dxf`) with several apps is normal: each app registers its own ProgID
 and the user chooses. Sharing the *app's own name for itself* is not.
+An app's *own design format* (SolidCraft's `.sc`, SteelCraft's `.steel`) is between the two: another app may
+open it, but only as an alternative (Windows "Open with", macOS `LSHandlerRank` `Alternate`, and on Linux not
+in the `.desktop` entry's `MimeType`), so installing it never changes which app a double-click starts.
 
 ## When an app is forked or renamed
 

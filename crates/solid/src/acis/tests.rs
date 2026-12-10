@@ -41,6 +41,17 @@ fn a_box_with_a_hole_round_trips_through_acis() {
 }
 
 #[test]
+/// A cylinder cut at a slant has an elliptical edge. The reader took the ellipse's major axis from
+/// `ref_direction`, which cadmpeg-asm names `major_direction`, and refused every such solid: our
+/// own and AutoCAD's stayed unread on open.
+fn a_slanted_cut_with_an_elliptical_edge_round_trips_through_acis() {
+    let c = cylinder(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 10.0, 40.0).expect("cylinder");
+    let (below, _) = crate::body::slice(&c, Vec3::new(0.0, 0.0, 20.0), Vec3::new(1.0, 0.0, 1.0)).expect("slice");
+    let cut = below.expect("the part below the plane");
+    round_trip("cylinder cut at a slant", &cut);
+}
+
+#[test]
 /// SAT is save format 400, as AutoCAD writes it in DWG 2000: AutoCAD 2027 discards a 700 solid
 /// from a DWG 2000 to 2010 file (error 75003). Format 400 has no history fields after an entity's
 /// attribute, and no parameters or convexity on an edge; the header counts the records.
@@ -183,4 +194,51 @@ fn a_solid_of_separate_pieces_reads_as_one_body() {
         assert_eq!(one.solid_count().unwrap(), 2, "{form}");
         assert!((one.mass().unwrap().volume - 250_000.0).abs() < 1e-6, "{form}");
     }
+}
+
+#[test]
+/// A standalone `.sat` or `.sab` file holds several bodies: each written after the others, its
+/// references past theirs, and read back as separate bodies of the same size.
+fn several_bodies_round_trip_as_one_acis_file() {
+    let a = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 60.0, 40.0)).expect("box");
+    let b = cylinder(Vec3::new(200.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 25.0, 50.0).expect("cylinder");
+    let c = sphere(Vec3::new(400.0, 0.0, 30.0), 30.0).expect("sphere");
+    let bodies = [&a, &b, &c];
+    let sat = write_sat_bodies(&bodies).expect("SAT");
+    assert!(sat.starts_with("400 "), "{}", sat.lines().next().unwrap_or_default());
+    let sab = write_sab_bodies(&bodies).expect("SAB");
+    for (form, data) in [("SAT", sat.clone().into_bytes()), ("SAB", sab)] {
+        let (back, mm) = read_with_units(&data).unwrap_or_else(|e| panic!("read {form}: {e}"));
+        assert!((mm - 1.0).abs() < 1e-12, "{form}: {mm} mm a unit");
+        assert_eq!(back.len(), 3, "{form}");
+        let mut volumes: Vec<f64> = back.iter().map(|b| b.mass().expect("mass").volume).collect();
+        let mut want: Vec<f64> = bodies.iter().map(|b| b.mass().expect("mass").volume).collect();
+        volumes.sort_by(f64::total_cmp);
+        want.sort_by(f64::total_cmp);
+        for (v, w) in volumes.iter().zip(&want) {
+            assert!(close(*v, *w, 1e-5), "{form}: volume {w} → {v}");
+        }
+    }
+    assert!(write_sat_bodies(&[]).is_err());
+}
+
+#[test]
+/// A file in inches says so in its header (25.4 mm a unit): the bodies come back in the file's
+/// own units and the scale says what they are.
+fn an_acis_file_gives_its_unit() {
+    let a = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0)).expect("box");
+    let sat = write_sat_bodies(&[&a]).expect("SAT");
+    let mut lines: Vec<String> = sat.lines().map(str::to_string).collect();
+    let third = lines.get(2).cloned().unwrap_or_default();
+    let rest: Vec<&str> = third.split_whitespace().skip(1).collect();
+    lines[2] = format!("25.4 {} ", rest.join(" "));
+    let inch = lines.join("\n") + "\n";
+    let (back, mm) = read_with_units(inch.as_bytes()).expect("read");
+    assert!((mm - 25.4).abs() < 1e-9, "{mm}");
+    let v = back[0].mass().expect("mass").volume;
+    assert!(close(v, 8.0, 1e-5), "{v}");
+    // SAB says the same in its header's first double.
+    let sab = write_sab_bodies(&[&a]).expect("SAB");
+    let (_, mm) = read_with_units(&sab).expect("read SAB");
+    assert!((mm - 1.0).abs() < 1e-12, "{mm}");
 }

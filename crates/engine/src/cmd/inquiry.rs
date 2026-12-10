@@ -378,6 +378,31 @@ fn list_text(s: &Session, h: Handle) -> String {
             let d = l.b - l.a;
             t.push_str(&format!("\n          Delta X = {},  Delta Y = {},  Delta Z = {}", fmt_d(s, d.x), fmt_d(s, d.y), fmt_d(s, d.z)));
         }
+        EntityKind::Solid3d(so) => {
+            t.push_str(&format!(
+                "\n            {}\n              faces {}\n              edges {}\n             volume {}",
+                if so.body_entity { "ACIS body" } else { "3D solid" },
+                so.faces,
+                so.edges,
+                fmt_volume(s, so.volume)
+            ));
+            let (mut lo, mut hi) = (None::<draftcraft_geom::Vec3>, None::<draftcraft_geom::Vec3>);
+            for p in so.world_wires().flatten() {
+                lo = Some(lo.map_or(p, |l| draftcraft_geom::Vec3::new(l.x.min(p.x), l.y.min(p.y), l.z.min(p.z))));
+                hi = Some(hi.map_or(p, |h| draftcraft_geom::Vec3::new(h.x.max(p.x), h.y.max(p.y), h.z.max(p.z))));
+            }
+            if let (Some(lo), Some(hi)) = (lo, hi) {
+                t.push_str(&format!(
+                    "\n   bounding box, X={}  Y={}  Z={}\n                 X={}  Y={}  Z={}",
+                    fmt_d(s, lo.x),
+                    fmt_d(s, lo.y),
+                    fmt_d(s, lo.z),
+                    fmt_d(s, hi.x),
+                    fmt_d(s, hi.y),
+                    fmt_d(s, hi.z)
+                ));
+            }
+        }
         EntityKind::Circle(c) => {
             t.push_str(&format!(
                 "\n            center point, X={}  Y={}  Z={}\n            radius {}\n     circumference {}\n             area {}",
@@ -587,12 +612,17 @@ pub(crate) fn object_area(s: &Session, h: Handle) -> Result<(f64, f64)> {
             (draftcraft_geom::PI * a * b, arc.arc_length_from(0.0, draftcraft_geom::TAU))
         }
         EntityKind::Hatch(hh) => {
-            // Odd parity, as drawn: a loop nested inside an odd number of other loops is an unfilled island.
-            let geoms: Vec<Polyline> = hh.loops.iter().map(|l| Polyline { vertices: l.vertices.clone(), closed: true }).collect();
-            let polys: Vec<Vec<Vec2>> = geoms.iter().map(|g| g.tessellate(1e-3)).collect();
+            // Odd parity, as drawn: a loop nested inside an odd number of other loops is an unfilled
+            // island. The loops the fill keeps (a repeated loop once; an outer loop and an island
+            // that are the same boundary cancel), each measured exactly with its arcs.
+            let kept = draftcraft_render::hatch_fill_loop_indices(hh, 1e-3);
+            let geoms: Vec<Polyline> =
+                kept.iter().filter_map(|(i, _)| hh.loops.get(*i)).map(|l| Polyline { vertices: l.vertices.clone(), closed: true }).collect();
+            let polys: Vec<Vec<Vec2>> = kept.into_iter().map(|(_, p)| p).collect();
             let mut total = (0.0, 0.0);
             for (i, g) in geoms.iter().enumerate() {
-                let probe = polys.get(i).and_then(|p| p.first().copied());
+                // As the fill tests nesting: an edge's middle (a vertex may touch the loop around).
+                let probe = polys.get(i).and_then(|p| draftcraft_render::hatch_loop_probe(p));
                 let depth =
                     probe.map_or(0, |pt| polys.iter().enumerate().filter(|(j, q)| *j != i && draftcraft_geom::point_in_polygon(q, pt)).count());
                 total.0 += if depth % 2 == 0 { g.area().abs() } else { -g.area().abs() };

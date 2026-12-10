@@ -281,6 +281,13 @@
 	Drawings (DWG, DXF)	שרטוטים (DWG, DXF)
 	STEP models (STEP, STP)	מודלי STEP (STEP, STP)
 	STEP model (STEP)	מודל STEP (STEP)
+	ACIS File...	קובץ ACIS...
+	ACIS File	קובץ ACIS
+	Export ACIS...	ייצוא ACIS...
+	Export ACIS	ייצוא ACIS
+	ACIS models (SAT, SAB)	מודלים של ACIS (SAT, SAB)
+	ACIS model (SAB)	מודל ACIS (SAB)
+	ACIS model (SAT)	מודל ACIS (SAT)
 	Drawings with no file yet are saved in the default version. 0 minutes turns automatic save off.	שרטוטים שעדיין אין להם קובץ נשמרים בגרסת ברירת המחדל. 0 דקות מכבה את השמירה האוטומטית.
 	Dynamic	דינמי
 	Dynamic Dimensions	מידות דינמיות
@@ -373,6 +380,7 @@
 	First	ראשון
 	First commit	קומיט ראשון
 	Fit Points	נקודות התאמה
+	Fit to view	התאם לתצוגה
 	Fix	קיבוע
 	Flatten Objects	שיטוח אובייקטים
 	Format	עיצוב
@@ -1910,6 +1918,7 @@
 	Align sweep object perpendicular to path before sweep	ליישר את האובייקט בניצב למסלול לפני הסחיפה
 	Select cross sections in lofting order or	בחר חתכי רוחב לפי סדר הלופט או
 	No solid face or closed area there.	אין שם פאה של גוף מוצק או אזור סגור.
+	Look at it from the side to set the height with a click, or type the height.	הביטו מהצד כדי לקבוע את הגובה בלחיצה, או הקלידו את הגובה.
 	Export NC1 Plate (DSTV)...	ייצוא לוח NC1 (DSTV)...
 	NC1 Plate	לוח NC1
 	DSTV steel part (NC1)	חלק פלדה DSTV (NC1)
@@ -1979,3 +1988,28 @@
 	3D Mirror	שיקוף תלת-ממדי
 	3D Align	יישור תלת-ממדי
 	3D Array	מערך תלת-ממדי
+	Dynamic UCS	UCS דינמי
+	Dynamic UCS (F6)	UCS דינמי (F6)
+	Free Orbit	מסלול חופשי
+	Perspective	פרספקטיבה
+	Parallel Projection	היטל מקבילי
+	Perspective Projection	היטל פרספקטיבי
+	Lens Length	אורך מוקד
+	Move Gizmo	גיזמו הזזה
+	Rotate Gizmo	גיזמו סיבוב
+	Scale Gizmo	גיזמו קנה מידה
+	No Gizmo	ללא גיזמו
+	Gizmo	גיזמו
+	Move along {axis}	הזז לאורך {axis}
+	Move on the {plane} plane	הזז במישור {plane}
+	Move in the view plane	הזז במישור התצוגה
+	Rotate about {axis}	סובב סביב {axis}
+	Show ViewCube	הצג ViewCube
+	Show UCS Icon	הצג סמל UCS
+	Hide UCS Icon	הסתר סמל UCS
+	Backwards	הפוך
+	Upside down	הפוך למטה
+	A new drawing in meters	שרטוט חדש במטרים
+	A new drawing in feet	שרטוט חדש ברגל
+	Imperial (feet)	אימפריאלי (רגל)
+	Metric (metres)	מטרי (מטרים)

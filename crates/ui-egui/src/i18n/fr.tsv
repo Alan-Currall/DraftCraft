@@ -202,6 +202,13 @@
 	Drawings (DWG, DXF)	Dessins (DWG, DXF)
 	STEP models (STEP, STP)	Modèles STEP (STEP, STP)
 	STEP model (STEP)	Modèle STEP (STEP)
+	ACIS File...	Fichier ACIS...
+	ACIS File	Fichier ACIS
+	Export ACIS...	Exporter en ACIS...
+	Export ACIS	Exporter en ACIS
+	ACIS models (SAT, SAB)	Modèles ACIS (SAT, SAB)
+	ACIS model (SAB)	Modèle ACIS (SAB)
+	ACIS model (SAT)	Modèle ACIS (SAT)
 	Dynamic Dimensions	Cotations dynamiques
 	Dynamic Input	Saisie dynamique
 	Dynamic Input (F12)	Saisie dynamique (F12)
@@ -282,6 +289,7 @@
 	First	Premier
 	First commit	Première révision
 	Fit Points	Points d'ajustement
+	Fit to view	Ajuster à la vue
 	Fix	Fixation
 	Flatten Objects	Aplatir les objets
 	Format	Format
@@ -1657,6 +1665,7 @@
 	Align sweep object perpendicular to path before sweep	Aligner l'objet perpendiculairement à la trajectoire avant le balayage
 	Select cross sections in lofting order or	Sélectionnez les sections dans l'ordre du lissage ou
 	No solid face or closed area there.	Aucune face de solide ni zone fermée à cet endroit.
+	Look at it from the side to set the height with a click, or type the height.	Regardez de côté pour définir la hauteur d'un clic, ou saisissez la hauteur.
 	Export NC1 Plate (DSTV)...	Exporter une tôle NC1 (DSTV)...
 	NC1 Plate	Tôle NC1
 	DSTV steel part (NC1)	Pièce acier DSTV (NC1)
@@ -1733,3 +1742,31 @@
 	3D Mirror	Miroir 3D
 	3D Align	Aligner en 3D
 	3D Array	Réseau 3D
+	Dynamic UCS	SCU dynamique
+	Dynamic UCS (F6)	SCU dynamique (F6)
+	Free Orbit	Orbite libre
+	Perspective	Perspective
+	Parallel Projection	Projection parallèle
+	Perspective Projection	Projection en perspective
+	Lens Length	Longueur de focale
+	Move Gizmo	Gizmo de déplacement
+	Rotate Gizmo	Gizmo de rotation
+	Scale Gizmo	Gizmo de mise à l'échelle
+	No Gizmo	Aucun gizmo
+	Gizmo	Gizmo
+	Move along {axis}	Déplacer le long de {axis}
+	Move on the {plane} plane	Déplacer dans le plan {plane}
+	Move in the view plane	Déplacer dans le plan de vue
+	Rotate about {axis}	Faire pivoter autour de {axis}
+	Show ViewCube	Afficher le ViewCube
+	Show UCS Icon	Afficher l'icône du SCU
+	Hide UCS Icon	Masquer l'icône du SCU
+	Selection	Sélection
+	Backwards	Inversé
+	Upside down	Tête en bas
+	A new drawing in meters	Un nouveau dessin en mètres
+	A new drawing in feet	Un nouveau dessin en pieds
+	Imperial (feet)	Impérial (pieds)
+	Metric (metres)	Métrique (mètres)
+	Metric	Métrique
+	Imperial	Impérial

@@ -280,6 +280,13 @@
 	Drawings (DWG, DXF)	رسومات (DWG, DXF)
 	STEP models (STEP, STP)	نماذج STEP (STEP, STP)
 	STEP model (STEP)	نموذج STEP (STEP)
+	ACIS File...	ملف ACIS...
+	ACIS File	ملف ACIS
+	Export ACIS...	تصدير ACIS...
+	Export ACIS	تصدير ACIS
+	ACIS models (SAT, SAB)	نماذج ACIS (SAT، SAB)
+	ACIS model (SAB)	نموذج ACIS (SAB)
+	ACIS model (SAT)	نموذج ACIS (SAT)
 	Drawings with no file yet are saved in the default version. 0 minutes turns automatic save off.	تُحفظ الرسومات التي لا ملف لها بعد بالإصدار الافتراضي. 0 دقيقة تُوقف الحفظ التلقائي.
 	Dynamic	ديناميكي
 	Dynamic Dimensions	تأشيرات ديناميكية
@@ -372,6 +379,7 @@
 	First	الأول
 	First commit	أول إيداع
 	Fit Points	نقاط الملاءمة
+	Fit to view	ملاءمة للعرض
 	Fix	إصلاح
 	Flatten Objects	تسطيح الكائنات
 	Format	الصيغة
@@ -1710,6 +1718,7 @@ menu	View	عرض
 	Align sweep object perpendicular to path before sweep	محاذاة كائن الكنس عموديًا على المسار قبل الكنس
 	Select cross sections in lofting order or	حدد المقاطع العرضية بترتيب الرفع أو
 	No solid face or closed area there.	لا يوجد وجه صلب أو منطقة مغلقة هناك.
+	Look at it from the side to set the height with a click, or type the height.	انظر إليه من الجانب لتحديد الارتفاع بالنقر، أو اكتب الارتفاع.
 	Export NC1 Plate (DSTV)...	تصدير لوح NC1 (DSTV)...
 	NC1 Plate	لوح NC1
 	DSTV steel part (NC1)	قطعة فولاذية DSTV (NC1)
@@ -1786,3 +1795,30 @@ menu	View	عرض
 	3D Mirror	مرآة ثلاثية الأبعاد
 	3D Align	محاذاة ثلاثية الأبعاد
 	3D Array	صفيفة ثلاثية الأبعاد
+	Dynamic UCS	UCS ديناميكي
+	Dynamic UCS (F6)	UCS ديناميكي (F6)
+	Free Orbit	مدار حر
+	Perspective	منظور
+	Parallel Projection	إسقاط متوازٍ
+	Perspective Projection	إسقاط منظوري
+	Lens Length	البعد البؤري للعدسة
+	Move Gizmo	جيزمو التحريك
+	Rotate Gizmo	جيزمو التدوير
+	Scale Gizmo	جيزمو تغيير الحجم
+	No Gizmo	بلا جيزمو
+	Gizmo	الجيزمو
+	Move along {axis}	تحريك على امتداد {axis}
+	Move on the {plane} plane	تحريك في المستوى {plane}
+	Move in the view plane	تحريك في مستوى العرض
+	Rotate about {axis}	تدوير حول {axis}
+	Show ViewCube	إظهار ViewCube
+	Show UCS Icon	إظهار أيقونة UCS
+	Hide UCS Icon	إخفاء أيقونة UCS
+	Backwards	معكوس
+	Upside down	مقلوب
+	A new drawing in meters	رسم جديد بالأمتار
+	A new drawing in feet	رسم جديد بالأقدام
+	Imperial (feet)	إنجليزي (أقدام)
+	Metric (metres)	متري (أمتار)
+	Metric	متري
+	Imperial	إنجليزي

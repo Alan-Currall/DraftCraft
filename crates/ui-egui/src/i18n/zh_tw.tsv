@@ -207,6 +207,13 @@
 	Drawings (DWG, DXF)	圖形 (DWG, DXF)
 	STEP models (STEP, STP)	STEP 模型 (STEP, STP)
 	STEP model (STEP)	STEP 模型 (STEP)
+	ACIS File...	ACIS 檔案...
+	ACIS File	ACIS 檔案
+	Export ACIS...	輸出 ACIS...
+	Export ACIS	輸出 ACIS
+	ACIS models (SAT, SAB)	ACIS 模型 (SAT, SAB)
+	ACIS model (SAB)	ACIS 模型 (SAB)
+	ACIS model (SAT)	ACIS 模型 (SAT)
 	Dynamic Dimensions	動態標註
 	Dynamic Input	動態輸入
 	Dynamic Input (F12)	動態輸入 (F12)
@@ -287,6 +294,7 @@
 	First	第一
 	First commit	首次提交
 	Fit Points	擬合點
+	Fit to view	符合檢視
 	Fix	固定
 	Flatten Objects	展平物件
 	Format	格式
@@ -1871,6 +1879,7 @@ menu	CAD Standards	CAD 標準
 	Align sweep object perpendicular to path before sweep	掃掠前將掃掠物件垂直對齊路徑
 	Select cross sections in lofting order or	依放樣順序選取橫斷面或
 	No solid face or closed area there.	該處沒有實體面或封閉區域。
+	Look at it from the side to set the height with a click, or type the height.	請從側面觀察，以點擊指定高度，或直接輸入高度。
 	Export NC1 Plate (DSTV)...	輸出 NC1 板 (DSTV)...
 	NC1 Plate	NC1 板
 	DSTV steel part (NC1)	DSTV 鋼構件 (NC1)
@@ -1940,3 +1949,28 @@ menu	CAD Standards	CAD 標準
 	3D Mirror	三維鏡像
 	3D Align	三維對齊
 	3D Array	三維陣列
+	Dynamic UCS	動態 UCS
+	Dynamic UCS (F6)	動態 UCS (F6)
+	Free Orbit	自由動態觀察
+	Perspective	透視
+	Parallel Projection	平行投影
+	Perspective Projection	透視投影
+	Lens Length	鏡頭長度
+	Move Gizmo	移動控制項
+	Rotate Gizmo	旋轉控制項
+	Scale Gizmo	縮放控制項
+	No Gizmo	無控制項
+	Gizmo	控制項
+	Move along {axis}	沿 {axis} 移動
+	Move on the {plane} plane	在 {plane} 平面上移動
+	Move in the view plane	在視圖平面中移動
+	Rotate about {axis}	繞 {axis} 旋轉
+	Show ViewCube	顯示 ViewCube
+	Show UCS Icon	顯示 UCS 圖示
+	Hide UCS Icon	隱藏 UCS 圖示
+	Backwards	反向
+	Upside down	顛倒
+	A new drawing in meters	以公尺為單位的新圖形
+	A new drawing in feet	以英尺為單位的新圖形
+	Imperial (feet)	英制（英尺）
+	Metric (metres)	公制（公尺）

@@ -22,7 +22,7 @@ use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("properties", "Properties", run_get).menu(&["Modify", "Properties"]).alias(&["pr", "props", "ch"]).params("{handles?} → properties of the selection").noundo(),
-        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, thickness?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides); conic splines: rho (0 < rho < 1: under 0.5 an ellipse, 0.5 a parabola, over 0.5 a hyperbola)}"),
+        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, thickness?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; text: backwards?, upsideDown?; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides); conic splines: rho (0 < rho < 1: under 0.5 an ellipse, 0.5 a parabola, over 0.5 a hyperbola)}"),
         CommandSpec::new("chprop", "Change Properties", run_set)
             .params("as properties.set, leaving out objects on locked layers → {changed, locked} (the command line asks Color, LAyer, LType, ltScale, LWeight, Thickness and TRansparency in turn)")
             .interactive(|_| Ok(Box::new(chprop::ChpropM::new()))),
@@ -140,6 +140,11 @@ pub(super) fn entity_props(d: &draftcraft_doc::Drawing, e: &draftcraft_doc::Enti
                 if p.closed {
                     o.insert("area".into(), json!(pl.area().abs()));
                 }
+            }
+            EntityKind::Solid3d(so) => {
+                o.insert("faces".into(), json!(so.faces));
+                o.insert("edges".into(), json!(so.edges));
+                o.insert("volume".into(), json!(so.volume));
             }
             EntityKind::Spline(sp) => {
                 // A conic arc (CONIC's rational quadratic spline) shows its shape.
@@ -372,6 +377,13 @@ fn set_text_properties(t: &mut draftcraft_doc::Text, params: &Value, text_style:
     }
     if let Some(x) = num("widthFactor").filter(|x| *x > 0.0) {
         t.width_factor = x;
+    }
+    // The text's own Backwards and Upside down (DXF 71), whatever its style says.
+    if let Some(b) = params.get("backwards").and_then(Value::as_bool) {
+        t.backwards = b;
+    }
+    if let Some(b) = params.get("upsideDown").and_then(Value::as_bool) {
+        t.upside_down = b;
     }
     // The position is the point the text is placed by: moving it moves the text.
     if let Some(to) = params.get("position").and_then(point_value) {

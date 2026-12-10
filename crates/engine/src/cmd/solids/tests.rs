@@ -563,6 +563,26 @@ fn zoom_extents_fits_a_3d_view() {
     assert!((fresh.height - after.height).abs() < 1e-9 && (fresh.center - after.center).len() < 1e-9);
 }
 
+/// ZOOM Extents in a 3D view takes in objects off the XY plane where they are: a line drawn
+/// upright (on a tilted UCS) and a circle lifted to a height.
+#[test]
+fn zoom_extents_takes_in_objects_off_the_xy_plane() {
+    let mut s = Session::new();
+    s.viewport_px = (1600.0, 1000.0);
+    s.execute("box", &json!({"corner1": [0, 0], "corner2": [10, 10], "height": 1})).unwrap();
+    s.execute("line", &json!({"points": [[0, 0, 0], [0, 0, 100]]})).unwrap();
+    let c = s.execute("circle", &json!({"center": [5, 5], "radius": 2})).unwrap();
+    s.execute("3dmove", &json!({"handles": [h(&c)], "from": [0, 0, 0], "to": [0, 0, -50]})).unwrap();
+    s.execute("vpoint", &json!({"view": "front"})).unwrap();
+    s.execute("zoom", &json!({"mode": "extents"})).unwrap();
+    let v = s.view3d().unwrap();
+    // Seen from the front, the drawing stands from Z -50 to Z 100.
+    assert!(v.height >= 150.0 && v.height < 200.0, "{}", v.height);
+    let (_, y) = v.axes();
+    let mid = y * v.center.y;
+    assert!((mid.z - 25.0).abs() < 1e-6, "{mid:?}");
+}
+
 /// Sections that start at different places around their outlines are lined up before lofting:
 /// the kernel joins the sections' pieces in order, and starts far apart twist the solid into a
 /// waist.
@@ -680,4 +700,82 @@ fn presspull_areas_and_faces() {
     assert!(s.execute("presspull", &json!({"handle": bx, "facePoint": [5, 5, 8], "height": -1e9})).is_err());
     s.execute("line", &json!({"points": [[0, 0], [1, 1]]})).unwrap();
     assert!(s.execute("presspull", &json!({"handle": last(&s), "height": 1})).is_err(), "an open line");
+}
+
+#[test]
+fn presspull_height_from_a_click() {
+    use super::presspull::height_along;
+    use draftcraft_geom::Vec2;
+    // Looking down and along +y at 45 degrees: a point 4 above (5, 5, 5) is seen where the line
+    // of sight through it meets the floor, 9 further along y.
+    let dir = Vec3::new(0.0, 1.0, -1.0).normalized();
+    let up = height_along(Vec3::new(5.0, 14.0, 0.0), dir, Vec3::new(5.0, 5.0, 5.0), Vec3::Z).unwrap();
+    assert!(near(up, 4.0, 1e-9), "{up}");
+    // Pushing the face in to z = 1 is negative: the line of sight meets the floor at y = 6.
+    let down = height_along(Vec3::new(5.0, 6.0, 0.0), dir, Vec3::new(5.0, 5.0, 5.0), Vec3::Z).unwrap();
+    assert!(near(down, -4.0, 1e-9), "{down}");
+    // Looking straight down the normal, a click cannot say how far.
+    assert!(height_along(Vec3::new(5.0, 5.0, 0.0), -Vec3::Z, Vec3::new(5.0, 5.0, 5.0), Vec3::Z).is_none());
+
+    // In a view from the front and above: click the top of a box, then click where its top
+    // should end up.
+    let mut s = Session::new();
+    let r = s.execute("rectang", &json!({"p1": [0, 0], "p2": [10, 10]})).unwrap();
+    let out = s.execute("presspull", &json!({"handle": h(&r), "height": 5})).unwrap();
+    let bx = h(&out);
+    let v = crate::view3d::View3d::new(dir, Vec2::new(5.0, 5.0), 40.0, crate::view3d::VisualStyle::Wireframe).unwrap();
+    s.set_view3d(Some(v));
+    s.start("presspull").unwrap();
+    s.input(crate::Input::Point(Vec2::new(5.0, 10.0))).unwrap(); // the top face's middle, seen from the front
+    s.input(crate::Input::Point(Vec2::new(5.0, 13.0))).unwrap(); // 3 above it
+    assert!(near(solid(&s, &bx).volume, 800.0, 1e-6), "{}", solid(&s, &bx).volume);
+}
+
+#[test]
+fn list_and_properties_describe_a_solid() {
+    let mut s = Session::new();
+    let b = s.execute("box", &json!({"corner1": [10, 10], "corner2": [12, 13], "height": 4})).unwrap();
+    let handle = h(&b);
+    let l = s.execute("list", &json!({"handles": [handle.clone()]})).unwrap();
+    let text = l["message"].as_str().unwrap();
+    assert!(text.contains("3D solid") && text.contains("faces 6") && text.contains("edges 12"), "{text}");
+    assert!(text.contains("volume 24") && text.contains("bounding box"), "{text}");
+    let g = s.execute("properties", &json!({"handles": [handle]})).unwrap();
+    let o = &g["objects"][0];
+    assert_eq!(o["faces"], 6);
+    assert_eq!(o["edges"], 12);
+    assert!(near(o["volume"].as_f64().unwrap(), 24.0, 1e-9));
+}
+
+/// A sphere has no edges: the plan view shows its outline, and ZOOM Extents frames it.
+#[test]
+fn a_sphere_shows_and_counts_in_the_plan_view() {
+    let mut s = Session::new();
+    s.execute("sphere", &json!({"center": [30, 80, 20], "radius": 20})).unwrap();
+    let e = s.doc().unwrap().model.last().unwrap().clone();
+    let EntityKind::Solid3d(so) = &e.kind else { panic!("a solid") };
+    let segs = so.plan_segments();
+    assert!(segs.len() >= 8, "an outline");
+    // Round its centre, at its radius.
+    assert!(segs.iter().all(|(a, _)| near((a.x - 30.0).hypot(a.y - 80.0), 20.0, 0.5)), "{segs:?}");
+    s.execute("zoom", &json!({"option": "extents"})).unwrap();
+    let v = s.state().unwrap().view();
+    assert!(v.height >= 40.0 && (v.center.y - 80.0).abs() < 1.0, "{v:?}");
+}
+
+#[test]
+fn the_gizmo_sits_in_the_middle_of_what_is_selected_in_space() {
+    use draftcraft_doc::Handle;
+    let mut s = Session::new();
+    let a = Handle::parse_hex(&h(&s.execute("box", &json!({"corner1": [0, 0], "corner2": [10, 4], "height": 6})).unwrap())).unwrap();
+    let m = s.middle3d(&[a]).unwrap();
+    assert!((m - Vec3::new(5.0, 2.0, 3.0)).len() < 1e-6, "{m:?}");
+    // A line drawn up off the XY plane counts where it is in space.
+    let r = s.execute("line", &json!({"points": [[20, 0, 0], [20, 0, 10]]})).unwrap();
+    let l = Handle::parse_hex(r["handles"][0].as_str().unwrap()).unwrap();
+    let both = s.middle3d(&[a, l]).unwrap();
+    assert!((both - Vec3::new(10.0, 2.0, 5.0)).len() < 1e-6, "{both:?}");
+    // Nothing (or nothing that is there) has no middle.
+    assert!(s.middle3d(&[]).is_none());
+    assert!(s.middle3d(&[Handle(0xFFFF_FFF0)]).is_none());
 }

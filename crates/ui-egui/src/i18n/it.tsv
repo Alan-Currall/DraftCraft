@@ -270,6 +270,13 @@ menu	Modify	Edita
 	Drawings (DWG, DXF)	Disegni (DWG, DXF)
 	STEP models (STEP, STP)	Modelli STEP (STEP, STP)
 	STEP model (STEP)	Modello STEP (STEP)
+	ACIS File...	File ACIS...
+	ACIS File	File ACIS
+	Export ACIS...	Esporta ACIS...
+	Export ACIS	Esporta ACIS
+	ACIS models (SAT, SAB)	Modelli ACIS (SAT, SAB)
+	ACIS model (SAB)	Modello ACIS (SAB)
+	ACIS model (SAT)	Modello ACIS (SAT)
 	SVG drawings (SVG, SVGZ)	Disegni SVG (SVG, SVGZ)
 	Dynamic	Dinamico
 	Dynamic Dimensions	Quote dinamiche
@@ -364,6 +371,7 @@ menu	Modify	Edita
 	First	Primo
 	First commit	Primo commit
 	Fit Points	Punti di adattamento
+	Fit to view	Adatta alla vista
 	Fix	Fisso
 	Flatten Objects	Appiattisci oggetti
 	Format	Formato
@@ -1908,6 +1916,7 @@ menu	Workspaces	Aree di lavoro
 	Align sweep object perpendicular to path before sweep	Allineare l'oggetto perpendicolarmente al percorso prima dello sweep
 	Select cross sections in lofting order or	Selezionare le sezioni trasversali nell'ordine del loft o
 	No solid face or closed area there.	Nessuna faccia di solido o area chiusa in quel punto.
+	Look at it from the side to set the height with a click, or type the height.	Guardare di lato per impostare l'altezza con un clic, oppure digitare l'altezza.
 	Export NC1 Plate (DSTV)...	Esporta piastra NC1 (DSTV)...
 	NC1 Plate	Piastra NC1
 	DSTV steel part (NC1)	Pezzo in acciaio DSTV (NC1)
@@ -1928,3 +1937,28 @@ menu	Workspaces	Aree di lavoro
 	That name is already in use, redefine it?	Il nome è già in uso. Ridefinirlo?
 	Enter a dimension style name	Digitare il nome di uno stile di quota
 	Select dimension	Selezionare una quota
+	Dynamic UCS	UCS dinamico
+	Dynamic UCS (F6)	UCS dinamico (F6)
+	Free Orbit	Orbita libera
+	Perspective	Prospettiva
+	Parallel Projection	Proiezione parallela
+	Perspective Projection	Proiezione prospettica
+	Lens Length	Lunghezza focale
+	Move Gizmo	Gizmo di spostamento
+	Rotate Gizmo	Gizmo di rotazione
+	Scale Gizmo	Gizmo di scala
+	No Gizmo	Nessun gizmo
+	Gizmo	Gizmo
+	Move along {axis}	Sposta lungo {axis}
+	Move on the {plane} plane	Sposta nel piano {plane}
+	Move in the view plane	Sposta nel piano della vista
+	Rotate about {axis}	Ruota attorno a {axis}
+	Show ViewCube	Mostra ViewCube
+	Show UCS Icon	Mostra icona UCS
+	Hide UCS Icon	Nascondi icona UCS
+	Backwards	Speculare
+	Upside down	Capovolto
+	A new drawing in meters	Un nuovo disegno in metri
+	A new drawing in feet	Un nuovo disegno in piedi
+	Imperial (feet)	Imperiale (piedi)
+	Metric (metres)	Metrico (metri)

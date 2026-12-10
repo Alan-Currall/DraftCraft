@@ -281,6 +281,13 @@
 	Drawings (DWG, DXF)	Dibujos (DWG, DXF)
 	STEP models (STEP, STP)	Modelos STEP (STEP, STP)
 	STEP model (STEP)	Modelo STEP (STEP)
+	ACIS File...	Archivo ACIS...
+	ACIS File	Archivo ACIS
+	Export ACIS...	Exportar ACIS...
+	Export ACIS	Exportar ACIS
+	ACIS models (SAT, SAB)	Modelos ACIS (SAT, SAB)
+	ACIS model (SAB)	Modelo ACIS (SAB)
+	ACIS model (SAT)	Modelo ACIS (SAT)
 	Drawings with no file yet are saved in the default version. 0 minutes turns automatic save off.	Los dibujos que aún no tienen archivo se guardan en la versión predeterminada. Con 0 minutos se desactiva el guardado automático.
 	Dynamic	Dinámico
 	Dynamic Dimensions	Cotas dinámicas
@@ -373,6 +380,7 @@
 	First	Primero
 	First commit	Primer commit
 	Fit Points	Puntos de ajuste
+	Fit to view	Ajustar a la vista
 	Fix	Fija
 	Flatten Objects	Aplanar objetos
 	Format	Formato
@@ -1910,6 +1918,7 @@
 	Align sweep object perpendicular to path before sweep	Alinear el objeto perpendicular a la trayectoria antes del barrido
 	Select cross sections in lofting order or	Seleccione las secciones transversales en orden de solevación o
 	No solid face or closed area there.	No hay una cara de sólido ni un área cerrada ahí.
+	Look at it from the side to set the height with a click, or type the height.	Mírelo de lado para fijar la altura con un clic, o escriba la altura.
 	Export NC1 Plate (DSTV)...	Exportar placa NC1 (DSTV)...
 	NC1 Plate	Placa NC1
 	DSTV steel part (NC1)	Pieza de acero DSTV (NC1)
@@ -1979,3 +1988,28 @@
 	3D Mirror	Simetría 3D
 	3D Align	Alinear en 3D
 	3D Array	Matriz 3D
+	Dynamic UCS	SCP dinámico
+	Dynamic UCS (F6)	SCP dinámico (F6)
+	Free Orbit	Órbita libre
+	Perspective	Perspectiva
+	Parallel Projection	Proyección paralela
+	Perspective Projection	Proyección en perspectiva
+	Lens Length	Distancia focal
+	Move Gizmo	Manipulador de desplazamiento
+	Rotate Gizmo	Manipulador de rotación
+	Scale Gizmo	Manipulador de escala
+	No Gizmo	Sin manipulador
+	Gizmo	Manipulador
+	Move along {axis}	Mover a lo largo de {axis}
+	Move on the {plane} plane	Mover en el plano {plane}
+	Move in the view plane	Mover en el plano de la vista
+	Rotate about {axis}	Girar alrededor de {axis}
+	Show ViewCube	Mostrar ViewCube
+	Show UCS Icon	Mostrar ícono de UCS
+	Hide UCS Icon	Ocultar ícono de UCS
+	Backwards	Al revés
+	Upside down	De cabeza
+	A new drawing in meters	Un dibujo nuevo en metros
+	A new drawing in feet	Un dibujo nuevo en pies
+	Imperial (feet)	Imperial (pies)
+	Metric (metres)	Métrico (metros)

@@ -22,7 +22,15 @@ pub(super) fn tile_xf(r: Rect, tile: &draftcraft_engine::ModelTile) -> Xf {
 pub(super) fn draw_tiles(app: &CadApp, ui: &egui::Ui, tiles: &[(Rect, draftcraft_engine::ModelTile)]) {
     let t = Tokens::get();
     let bg = Rgb(t.canvas.r(), t.canvas.g(), t.canvas.b());
-    for (r, tile) in tiles.iter().filter(|(r, tile)| !tile.active && r.width() >= 1.0 && r.height() >= 1.0) {
+    for (i, (r, tile)) in tiles.iter().enumerate().filter(|(_, (r, tile))| !tile.active && r.width() >= 1.0 && r.height() >= 1.0) {
+        // A tile in a 3D view (VPOINT, 3DORBIT… while it was current) shows the model in it.
+        #[cfg(feature = "solids")]
+        if let Some(v) = &tile.view3d {
+            super::view3d::paint_tile(app, ui, *r, v, i);
+            continue;
+        }
+        #[cfg(not(feature = "solids"))]
+        let _ = i;
         let p = ui.painter_at(*r);
         let xf = tile_xf(*r, tile);
         p.rect_filled(*r, 0.0, t.canvas);
@@ -78,7 +86,24 @@ pub(super) fn viewport_label(p: &egui::Painter, rect: Rect) {
 pub(super) fn draw_viewcube(app: &mut CadApp, ui: &mut egui::Ui, rect: Rect) {
     let l = crate::viewcube::Layout::new(rect);
     let p = ui.painter_at(rect);
-    crate::viewcube::show(app, ui, &l);
+    // With 3D solids built in, the plan view shows the 3D cube turned to a top view, so a click
+    // or a drag on it enters a 3D view (the plan cube could only zoom to the extents).
+    #[cfg(feature = "solids")]
+    let cube3d = app.session.plan_as_view3d();
+    #[cfg(feature = "solids")]
+    let l = if cube3d.is_some() { l.moved(egui::vec2(-8.0, 18.0)) } else { l };
+    #[cfg(feature = "solids")]
+    if let Some(v) = &cube3d {
+        super::view3d_overlay::plan_cube(app, ui, rect, v, super::view3d::ORBIT_PER_POINT);
+        crate::viewcube::pill(app, ui, &l);
+    }
+    #[cfg(feature = "solids")]
+    let plain = cube3d.is_none();
+    #[cfg(not(feature = "solids"))]
+    let plain = true;
+    if plain {
+        crate::viewcube::show(app, ui, &l);
+    }
     // UCS pill: the current UCS's name and a down chevron, drawn as lines rather than a "⌄"
     // glyph that a UI font may lack (it showed as a box, #1541).
     let pill = l.pill;

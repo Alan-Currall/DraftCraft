@@ -191,7 +191,16 @@ fn write_bytes(s: &Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<Vec<
     }
     // A drawing file is the drawing outside the Block Editor; an image is what is shown.
     let d: &draftcraft_doc::Drawing = if is_drawing_file(path) { s.state()?.drawing() } else { s.doc()? };
-    let copy = (opts.portable_fonts && is_drawing_file(path)).then(|| Drawing { portable_fonts: true, ..d.clone() });
+    let mut copy: Option<Drawing> = None;
+    if is_drawing_file(path) {
+        if opts.portable_fonts {
+            copy.get_or_insert_with(|| d.clone()).portable_fonts = true;
+        }
+        // Each model viewport's 3D view as it is now.
+        if let Some(vports) = super::view::shown_vports(s.state()?, s.viewport_px, d) {
+            copy.get_or_insert_with(|| d.clone()).vports = vports;
+        }
+    }
     let d = copy.as_ref().unwrap_or(d);
     let r = if opts.version.is_none() && !opts.binary {
         (hooks.write)(d, path)
@@ -209,7 +218,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .key("Cmd+N")
             .alias(&["qnew"])
             .params(
-                "{units?: in|mm|cm, metric?: bool (default MEASUREINIT; metric is MEASUREINITUNITS, mm or cm), template?: path to a .dwt/.dxf template (\".\" for none; default QNEWTEMPLATE)}",
+                "{units?: in|ft|mm|cm|m, metric?: bool (default MEASUREINIT; the unit is MEASUREINITUNITS when it is in that system: in or ft, mm, cm or m), template?: path to a .dwt/.dxf template (\".\" for none; default QNEWTEMPLATE)}",
             )
             .enabled(always)
             .noundo(),
@@ -302,21 +311,27 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(r);
     }
     let insunits = match p.get("units") {
-        Some(v) => new_units(v).ok_or_else(|| bad("new", "`units` must be in, mm or cm"))?,
-        None if bool_or(p, "metric", s.settings.measureinit) => i64::from(s.settings.measureinit_units),
-        None => 1,
+        Some(v) => new_units(v).ok_or_else(|| bad("new", "`units` must be in, ft, mm, cm or m"))?,
+        None => match p.get("metric").and_then(Value::as_bool) {
+            // `metric` picks the system; its unit is the remembered one when that is in it.
+            Some(metric) => crate::Settings::new_units_in(metric, s.settings.measureinit_units),
+            None => s.settings.new_drawing_units(),
+        },
     };
     let i = s.new_drawing_in(insunits);
     Ok(json!({ "index": i, "title": s.docs.get(i).map(|d| d.title.clone()) }))
 }
 
-/// NEW's `units`: inches, millimetres or centimetres, by name or INSUNITS code (1, 4, 5).
+/// NEW's `units`: inches, feet, millimetres, centimetres or metres, by name or INSUNITS code
+/// (1, 2, 4, 5, 6).
 fn new_units(v: &Value) -> Option<i64> {
     if let Some(code) = v.as_i64() {
-        return [1, 4, 5].contains(&code).then_some(code);
+        return [1, 2, 4, 5, 6].contains(&code).then_some(code);
     }
     match v.as_str()?.trim().to_ascii_lowercase().as_str() {
         "in" | "inch" | "inches" => Some(1),
+        "ft" | "foot" | "feet" => Some(2),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(6),
         "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(4),
         "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(5),
         _ => None,

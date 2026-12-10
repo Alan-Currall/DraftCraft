@@ -80,6 +80,7 @@ AutoCAD keeps a 3D solid as a 3DSOLID entity whose shape is ACIS data: SAT text 
 - **Regions and bodies:** a REGION (a sheet body: flat, double-sided faces, each edge used once) opens as a DraftCraft region when its faces lie on the XY plane and its edges are lines and arcs (`acis::read_region`), and a region is saved as a REGION (`acis::write_region_sat`, `write_region_sab`): one lump per outer loop and its holes, a plane face on z = 0, outer loops counter-clockwise about +Z and holes clockwise. A BODY holding a solid opens as a solid that is saved as a BODY again (`Solid3d::body_entity`). Other REGIONs and BODYs are kept as saved, with a read note. Checked on 2026-11-15: AutoCAD 2027's own regions (`acad-solids/regions-*`, DXF 2000/2010/2018 and DWG 2000/2013/2018: rectangle, circle, plate with a hole, slot with an arc, two squares in one region) open with area, perimeter and centroid equal to AutoCAD's MASSPROP (`autocad_regions_open_as_regions_in_every_format`); DraftCraft's regions saved as DXF and DWG 2000, 2010, 2013 and 2018 open in AutoCAD 2027 as REGIONs with the same MASSPROP, AUDIT finds nothing and EXTRUDE takes them. Region MASSPROP is exact on arcs (each arc's circular segment), equal to AutoCAD's to four decimals, moments included.
 - **Several lumps and mirrors:** the lumps of one ACIS body open as one solid of several pieces (`to_bodies` joins them), and a body whose transform mirrors opens mirrored (the kernel body is transformed).
 - **Not yet:** Regions off the XY plane or with elliptical or spline edges are kept as saved, and so are regions with a mirrored transform.
+- **ACIS files (`.sat`, `.sab`):** the same translator reads and writes standalone ACIS files (`crates/io/src/acis_file.rs`). OPEN, IMPORT and ACISIN read one: every body becomes a solid, scaled from the file's unit (the header's scale, millimetres per unit; SAB's is in its header's first double, since the binary decoder's own factor is not the unit) to millimetres for OPEN, or to the drawing's units for IMPORT and ACISIN (`acis::read_with_units`). EXPORT and ACISOUT write one: SAT text in save format 400 or SAB in save format 700, chosen by the extension, the solids placed and scaled to millimetres, one ACIS body each, one after another in one stream (`acis::write_sat_bodies`, `write_sab_bodies`). ACISOUT writes the selected solids, else every solid in model space. The kernel's own body (`.smb`) stays the drawing's truth; ACIS is a file format in and out, as DWG is for the drawing.
 
 ### STEP files
 
@@ -173,6 +174,12 @@ The drawing area paints the 3D view on the CPU with egui's painter:
 - **Clicks:**
   - At a selection prompt, a click picks the front-most solid, or a 2D object within 5 points.
   - With no command running, a click toggles the selection.
+- **Gizmos** (`crates/ui-egui/src/canvas/view3d/gizmo.rs`). With objects selected and no command running, the gizmo DEFAULTGIZMO names (0 move, the default; 1 rotate; 2 scale; 3 none) sits in the middle of their box in space (`Session::middle3d`), lined up with the UCS and 80 points long however the view is zoomed.
+  - Move: an arrow per axis (X red, Y green, Z blue) moves along it, a square per plane moves in it, the middle moves in the view plane.
+  - Rotate: a ring per axis turns about it through the middle; the angle is read round the ring in its plane, or along the ring when it is seen edge on, in whole degrees and keeping to multiples of 15° within 2.5° of them.
+  - Scale: any part scales alike from the middle, by how far the pointer goes from it.
+  - Drag a part, or click it, move and click again. While it moves the objects' edges show where they go with the distance, angle or factor beside the pointer; Escape puts it down. Letting go runs `3dmove`, `3drotate` or `3dscale` with the selection's handles, so the change is one undo step, and the objects stay selected.
+  - Choose the gizmo with `defaultgizmo.move`, `defaultgizmo.rotate`, `defaultgizmo.scale` and `defaultgizmo.none` (the ribbon's Selection panel, the right-click menu's Gizmo submenu) or by setting DEFAULTGIZMO, which is kept with the user's profile.
   - At a point prompt, a click gives the point on the XY plane under the cursor. A view looking along that plane asks the user to type the point instead. Commands that pick an edge or a face (FILLETEDGE, CHAMFEREDGE, SOLIDEDIT Shell) take the line of sight through that point along the view, so they get what was clicked.
 
 ### The 3D Modeling workspace
@@ -182,10 +189,10 @@ The interface follows the structure of AutoCAD's 3D Modeling workspace on Window
 - **Workspaces.** With `solids` on, there are two built-in workspaces, *2D Drafting* and *3D Modeling*. You pick one from the workspace switch in the Quick Access Toolbar, from the Workspace Switching button in the status bar, or with WSCURRENT. Neither can be renamed, deleted or overwritten (`crates/ui-egui/src/workspaces.rs`).
 - **Ribbon in 3D Modeling** (`SOLID_TABS` in `crates/ui-egui/src/ribbon.rs`). Then come the shared tabs (Insert, Annotate, View, Manage, Output and so on).
   - **Home:** Modeling, Solid Editing, Draw, Modify, Section, View (visual style, preset views, orbit, plan) and Layers.
-  - **Solid:** Primitive, Solid, Boolean, Solid Editing and Section.
+  - **Solid:** Primitive, Solid, Boolean, Solid Editing, Modify (3D Move, 3D Rotate, 3D Scale, 3D Align, 3D Mirror, 3D Array), Selection (the gizmo, the one in use lit) and Section.
   - **Visualize:** Views (the ten preset views and the plan view) and Visual Styles.
   
-  In 2D Drafting the ribbon is the 2D one, as before.
+  In 2D Drafting the Home tab is the 2D one, and the Solid and Visualize tabs follow it.
 - **Preset commands.** The ribbon and the viewport controls run one command per preset (`crates/engine/src/cmd/solids/look.rs`), so scripts, the command line and MCP reach them too.
   - `vpoint.top`, `vpoint.bottom`, `vpoint.left`, `vpoint.right`, `vpoint.front`, `vpoint.back`, `vpoint.swiso`, `vpoint.seiso`, `vpoint.neiso`, `vpoint.nwiso`.
   - `vscurrent.2dwireframe` … `vscurrent.xray`.
@@ -200,9 +207,9 @@ The interface follows the structure of AutoCAD's 3D Modeling workspace on Window
   - The compass ring (N, S, E, W) lies on the XY plane under the cube.
   - The Home button goes to SE Isometric.
   - The right-click menu has Home, Plan View and Hide ViewCube.
-  - The cube follows the ViewCube setting (`ui.toggle.viewcube`), the same setting as in the plan view.
+  - The cube follows the ViewCube setting (`ui.toggle.viewcube`; View ▸ ViewCube ▸ On and Off are `ui.viewcube.on` and `ui.viewcube.off`), the same setting as in the plan view. The View tab's View Cube button is lit while the cube shows.
 - **Navigation bar.** On the right, under the ViewCube: Zoom Extents, Zoom In, Zoom Out and Orbit. Panning is the middle button, as in the plan view.
-- **Left out, for lack of commands.** These panels from AutoCAD are not there: Surface, Mesh, Coordinates, Model Viewports, Selection, Lights, Materials and Render. Pyramid, Sweep, Loft and Presspull are missing as well. The 3D view has no UCS of its own and belongs to model space, not to a viewport.
+- **Left out, for lack of commands.** These panels from AutoCAD are not there: Surface, Mesh, Coordinates, Model Viewports, Lights, Materials and Render. Pyramid, Sweep, Loft and Presspull are missing as well. The 3D view has no UCS of its own and belongs to model space, not to a viewport.
 
 Not done yet:
 - A view per tiled viewport and per layout viewport (the 3D view is model space's only).

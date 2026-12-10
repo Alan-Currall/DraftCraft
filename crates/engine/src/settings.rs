@@ -33,8 +33,9 @@ pub struct Settings {
     /// MEASUREINIT: the units of a new drawing made without a template (NEW, QNEW and the first
     /// drawing at startup): `false` (0, the default) imperial, `true` (1) metric.
     pub measureinit: bool,
-    /// MEASUREINITUNITS (DraftCraft's): the INSUNITS of such a drawing when it is metric, 4
-    /// millimetres (the default) or 5 centimetres (#34).
+    /// MEASUREINITUNITS (DraftCraft's): the INSUNITS of such a drawing within the system
+    /// MEASUREINIT picks: metric 4 millimetres (the default), 5 centimetres (#34) or 6 metres;
+    /// imperial 1 inches or 2 feet. A value of the other system gives that system's first.
     pub measureinit_units: u8,
     /// -VIEW sEttings > Layer snapshot: named views save the layer settings with them.
     pub view_layer_snapshot: bool,
@@ -70,6 +71,8 @@ pub struct Settings {
     /// 128 name).
     pub selectsimilarmode: u32,
     pub otrack: bool,
+    /// Dynamic UCS (F6, UCSDETECT): drawing commands draw on the solid face under the cursor.
+    pub ducs: bool,
     /// PICKBOX in pixels.
     pub pickbox: f64,
     /// APERTURE in pixels.
@@ -113,6 +116,9 @@ pub struct Settings {
     /// SELECTIONEFFECT: how selected objects are highlighted: 0 dashed, 1 redrawn in the
     /// selection colour.
     pub selectioneffect: u8,
+    /// DEFAULTGIZMO: the gizmo on objects selected in a 3D view, to move, turn or scale them
+    /// with the pointer: 0 move, 1 rotate, 2 scale, 3 none.
+    pub defaultgizmo: u8,
     /// SELECTIONPREVIEW bits: the object under the cursor is highlighted (1) when no command is
     /// active, (2) when a command asks for objects.
     pub selectionpreview: u8,
@@ -154,6 +160,24 @@ pub struct Settings {
     pub attreq: bool,
 }
 
+impl Settings {
+    /// The INSUNITS of a new drawing made without a template: MEASUREINIT's system, in
+    /// MEASUREINITUNITS when that is one of the system's units.
+    pub fn new_drawing_units(&self) -> i64 {
+        Settings::new_units_in(self.measureinit, self.measureinit_units)
+    }
+
+    /// [`Settings::new_drawing_units`] for MEASUREINIT `metric` and MEASUREINITUNITS `units`.
+    pub fn new_units_in(metric: bool, units: u8) -> i64 {
+        let units = i64::from(units);
+        match (metric, units) {
+            (true, 4..=6) | (false, 1 | 2) => units,
+            (true, _) => 4,
+            (false, _) => 1,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -185,6 +209,7 @@ impl Default for Settings {
             selection_cycling_display: 2,
             selectsimilarmode: 130,
             otrack: true,
+            ducs: true,
             pickbox: 3.0,
             aperture: 10.0,
             pickfirst: true,
@@ -207,6 +232,7 @@ impl Default for Settings {
             qpmode: false,
             highlight: true,
             selectioneffect: 1,
+            defaultgizmo: 0,
             selectionpreview: 3,
             previeweffect: 2,
             previewfilter: 3,

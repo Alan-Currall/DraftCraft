@@ -11,13 +11,89 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+### New
+- Multiline text keeps its background mask from DXF and DWG files and draws it: the text sits on a filled box, in its own colour or the drawing background's, that covers what is behind it, and the box is saved again in DXF and DWG.
+- Text and attribute definitions have their own Backwards and Upside down, as in AutoCAD: new text takes them from its text style, changing the style later leaves existing text as it is, and the Properties palette shows and sets them. Text read from DXF and DWG files with its own flags is drawn mirrored as saved.
+- New drawings can be in meters or feet, for construction and civil work: the Start page, Options and NEW offer them beside millimeters, centimeters and inches, with text, dimensions, hatches and linetypes sized to plot at 1:100 in meters and at 1" = 20' in feet.
+
 ### Fixed
 - Some STEP files with curved spline faces open again instead of being refused with "unordered knots".
+- HATCH by picking an internal point keeps the arcs of its boundary: a hatch in a circle is two half circles, not 100 short lines, so AREA and the pattern origin are exact. BOUNDARY keeps the arcs too, and an associative hatch keeps them when its objects move.
+- One hatch picked both inside a shape and around it fills both, and AREA on a hatch measures what is filled, also where an island touches the outer boundary.
+- SPLINE leaves out a second click on the same point, so the spline gets no kink there, and the preview no longer shows one with the cursor on the last point.
+- SPLINEDIT on a closed spline drawn through fit points: moving its first control point moves the closing point with it, and deleting a control point keeps the spline closed.
+- Splines with sharp corners (a knot repeated as many times as the degree, as in a rectangle drawn as one spline) are drawn with their corners sharp, no longer cut off or rounded.
+- DWG files open with their draw order: objects sent to the back or brought to the front with DRAWORDER are drawn in that order, as they already were from DXF.
+- DXF files whose lines end with a carriage return alone, as some programs write them, open instead of failing with "bad group code".
+- The note on what a DWG file left out no longer counts objects left over from deleted blocks and polylines, which no program shows, as something saving would lose.
+
+## 3.1.1
+
+### New
+- Gizmos in the 3D view: select objects in a 3D view and a move, rotate or scale gizmo appears in their middle, lined up with the UCS. Drag an arrow to move along an axis, a square to move in a plane, a ring to turn (whole degrees, keeping to 15° steps near them), or the scale gizmo to scale; or click a part, move the pointer and click again. The objects' edges show where they go, Escape puts the gizmo down, and each change is one undo step.
+- Choose the gizmo on the Selection panel of the Solid tab (and of the 3D Modeling Home tab), from the right-click menu in a 3D view (Gizmo), or with DEFAULTGIZMO: Move, Rotate, Scale or No Gizmo.
+- The Solid tab has a Modify panel with 3D Move, 3D Rotate, 3D Scale, 3D Align, 3D Mirror and 3D Array, so they are on the ribbon in 2D Drafting too. With objects selected in a 3D view, the right-click menu offers 3D Move, 3D Rotate and 3D Scale.
 
 ### Improved
-- More STEP files open: solids whose edges miss their corners by a few microns are healed instead of refused, and a file that can't be opened says why.
-- More STEP files open: solids with curved spline faces whose edges the file gives no surface curves for are no longer refused, and assemblies keep parts they used to leave out.
-- NC1 plates and other solids with many holes open several times faster: a plate with 120 holes takes a fifth of the time it did.
+- Ribbon buttons that show or hide something (View Cube, UCS Icon, Text Window, File Tabs, Status Bar, Command Line…) and the gizmo choices are lit while they are on, and the View Cube button shows a cube instead of the Orbit icon.
+
+### Fixed
+- View ▸ ViewCube ▸ On and View ▸ UCS Icon ▸ On no longer hide the ViewCube or the UCS icon when they already show: each menu has separate On and Off items.
+- MIRROR keeps showing the mirrored copy while it asks whether to erase the source objects, instead of hiding it after the second point of the mirror line.
+
+## 3.1.0
+
+### New
+- ACIS files: ACISIN (Insert ▸ ACIS File, or the ACIS File button on Insert ▸ Import) brings the solids of a .sat or .sab file into the drawing at its units, and ACISOUT (File ▸ Export ACIS, or Output ▸ Export ACIS) writes the selected 3D solids, or all of them, as a .sab (binary) or .sat (text) file. OPEN, IMPORT and EXPORT take .sat and .sab too.
+
+### Improved
+- In a 3D view with a tilted UCS, OFFSET, TRIM, EXTEND, FILLET, CHAMFER, STRETCH, BREAK, LENGTHEN and JOIN work on the objects in the UCS plane, with points picked on that plane; TRIM and EXTEND see edges parallel to it projected onto it, as AutoCAD does.
+- Each model viewport's 3D view (its direction, visual style, perspective and lens) is saved in the drawing, DXF and DWG, and shown again when the drawing is opened; a viewport configuration saved with VPORTS keeps its 3D views too.
+- UCS X, Y, ZAxis and Face tilt the UCS out of the XY plane (Face: click a solid's face). A tilted UCS can be saved, restored and moved with UCS Origin and 3 Point.
+- The 3D tools are on the ribbon in 2D Drafting too: the Solid and Visualize tabs sit right after Home, so you no longer have to switch to the 3D Modeling workspace to make a box or turn the view.
+- The 3D Modeling Home tab shows Sweep, Loft, Cone, Subtract, Intersect and Chamfer Edge as buttons instead of hiding them in drop-downs.
+- In a 3D view, double-clicking the middle button (wheel) fits the model in the window.
+- In a 3D view, the object under the cursor lights up before you click it, so you can see what a click will select.
+- In a 3D view, drag a rectangle from empty space to select: left to right takes what is entirely inside (window), right to left takes what the rectangle touches (crossing); hold Shift to add to the selection. It works for selection prompts too.
+- In a 3D view, clicking a point on a solid's face (with no snap) gives the point on that face, at its height, instead of a point on the XY plane under it, so you can start a line or a box on top of a solid.
+- The 3D view's navigation bar has a Pan hand like the plan view's: press it, drag with the left button to pan, press it again (or Escape) to put it down.
+- In a 3D view, a running command's rubber band and preview (the line being drawn, the box being sized) now follow the cursor, as they do in the plan view.
+- In a 3D view, the axes in the corner follow the current UCS, so a tilted UCS shows which way its X, Y and Z point; a W marks the World UCS.
+- PLAN now looks at the current UCS: with a tilted or turned UCS it shows the drawing from the UCS's +Z with its Y up the screen (PLAN World goes back to the usual plan view).
+- In a 3D view with a tilted UCS, LINE, CIRCLE, ARC, ELLIPSE, POINT, RECTANG and POLYGON draw on the UCS plane: clicks land on that plane, typed points are in the UCS (a third number is the height above it), and the rubber band follows. In the plan view they draw as before.
+- Dynamic UCS (F6, a button in the status bar, UCSDETECT): in a 3D view, while LINE, CIRCLE, ARC, ELLIPSE, POINT, RECTANG or POLYGON waits for its first point, the face of a solid under the cursor becomes the drawing plane, so you can draw straight onto a face; the corner icon shows the plane.
+- In a 3D view, the height prompt of BOX, WEDGE, CYLINDER and CONE follows the cursor: a line stands up from the base, the footprint is drawn at that height with the number beside it, and a click takes it. You can still type the height.
+- In a 3D view, FILLETEDGE and CHAMFEREDGE light up the solid edge under the cursor and take a click only on an edge; SOLIDEDIT's face removal, UCS Face and PRESSPULL light up the face under the cursor.
+- Free Orbit (3DFORBIT, View ▸ Orbit, or Shift+Ctrl with the middle button): turn the 3D view in any direction with no stop at the poles, so a model can be looked at from underneath or turned upside down.
+- Perspective (PERSPECTIVE, Visualize ▸ Views ▸ Perspective): the 3D view can show the model in perspective, near things bigger than far ones, and switch back to parallel. Orbit, pan, zoom, picking and Dynamic UCS work in it.
+- Lens Length (LENSLENGTH, Visualize ▸ Views): set a perspective view's lens in millimetres, as on a 35 mm camera: a short lens sees more and exaggerates depth, a long one sees less and flattens it (50 mm by default).
+- Lasso selection in the 3D view: press and drag round objects to select them, as in the plan view (a window lasso when you start rightwards, a crossing lasso when you start leftwards).
+- PLINE, MOVE, COPY, ROTATE, SCALE and MIRROR work on a tilted UCS in a 3D view: points are taken on the UCS plane, ROTATE turns about the UCS Z axis and MIRROR mirrors across a line in the UCS plane.
+- Several 3D viewports: with the model split into viewports (VPORTS), each keeps its own 3D view and visual style, or its plan view, and shows the model in it; click a viewport to make it current.
+- The ViewCube's shortcut menu (right-click it) switches the 3D view between Parallel Projection and Perspective Projection.
+- LIST shows a 3D solid's faces, edges, volume and bounding box, and the Properties data carries its faces, edges and volume.
+- Solids with free-form faces (such as AutoCAD's lofts and sweeps, once edited) are saved without the repeated knots that left their surfaces creased inside a face in the file; the surfaces stay exactly where they were.
+
+### Fixed
+- A 3D sphere (and any solid face without edges) shows its outline in the plan view, and ZOOM Extents includes it.
+- ZOOM Extents in a 3D view takes in objects off the XY plane where they are (drawn on a tilted UCS, or moved up or down), instead of framing them as if they lay at Z 0.
+- While a command works on a tilted UCS in a 3D view, the command line no longer says that typed points are read in the World UCS: they are read in the UCS.
+- In the Hidden and Conceptual visual styles, a sphere's outline is drawn whole instead of in dashes.
+- Free-form (NURBS) 3D solids saved by DraftCraft describe each edge on its faces the way ACIS requires (on the edge's own parameter), one of the reasons AutoCAD refused to open them.
+- Orbiting in a 3D view turns the model about its own middle. Before, it turned about the drawing's origin, so a model far from 0,0 (survey coordinates) swung out of the window.
+- In a 3D view the right button works again: it ends the running command like Enter (hold it for the command menu), and with nothing running it opens the shortcut menu.
+
+## 3.0.1
+
+### Improved
+- The ViewCube now also works in the plan view: click a face, edge or corner to enter that 3D view, or drag it to orbit out of the plan. Its top face still zooms to the extents.
+- PRESSPULL: after you click a face or a closed area, click where the new face should end (in a 3D view seen from the side) instead of typing the height; 3D snaps work for it, and typing a height still does.
+
+### Fixed
+- Attach Image puts the picture where you can see it: it fills most of the view, centred, instead of being one drawing unit wide at 0,0 (a dot in a plan drawn in millimetres). Untick Fit to view to give its place and size yourself.
+- Attach PDF Underlay can fit the page to the view the same way; Fit to view is on by default.
+- The web version opens again: since 2.2.5 it showed only a blank page.
+- In the web version, hovering with HATCH no longer stops the page.
 
 ## 3.0.0
 
@@ -37,11 +113,15 @@ How to write it (see AGENTS.md):
 ### Improved
 - A point typed with a height (`x,y,z`) now sets the height of a CIRCLE, ARC or PLINE, and COPY and MOVE carry the height difference between their two points. They used to drop it.
 - In the web version, the workspace menus show 3D Modeling greyed out, with a note that 3D solids are not available there yet.
+- More STEP files open: solids whose edges miss their corners by a few microns are healed instead of refused, and a file that can't be opened says why.
+- More STEP files open: solids with curved spline faces whose edges the file gives no surface curves for are no longer refused, and assemblies keep parts they used to leave out.
+- NC1 plates and other solids with many holes open several times faster: a plate with 120 holes takes a fifth of the time it did.
 
 ### Fixed
 - NEW typed at the command line, or a drawing opened by a script or an agent, now shows the drawing instead of leaving the Start page in front of it.
 - Long thin faces of 3D solids, such as a beam's web, are no longer drawn in streaks in the shaded visual styles.
 - MASSPROP gives a region's exact centroid and moments of inertia when it has arcs, the same as AutoCAD (they were measured on a fine polygon before).
+- 3D solids with an elliptical edge, such as a cylinder cut at a slant, now open from DWG and DXF files instead of being left as unreadable objects.
 
 ## 2.2.5
 

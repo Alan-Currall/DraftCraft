@@ -35,6 +35,7 @@ pub const PROFILE_VARS: &[&str] = &[
     "LWDISPLAY",
     "QPMODE",
     "SELECTIONEFFECT",
+    "DEFAULTGIZMO",
     "SELECTIONPREVIEW",
     "PREVIEWEFFECT",
     "PREVIEWFILTER",
@@ -130,6 +131,7 @@ pub fn reset(s: &mut Session) {
     st.osmode3d = d.osmode3d;
     st.polarmode = d.polarmode;
     st.otrack = d.otrack;
+    st.ducs = d.ducs;
     st.polar_flags = d.polar_flags;
     st.polarang = d.polarang;
     st.polaraddang = d.polaraddang;
