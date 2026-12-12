@@ -11,6 +11,8 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+## 3.3.0
+
 ### New
 - Connect AI (MCP), in the Tools menu and on the Add-ins tab: one switch lets AI apps such as Claude, ChatGPT and Cursor draw and edit in DraftCraft, with no command-line options, and one click adds DraftCraft to Claude Desktop, Cursor or Codex, or copies the setup for Claude Code and other apps. The AI app opens DraftCraft when it needs it, on macOS, Windows and Linux.
 
