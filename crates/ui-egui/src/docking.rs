@@ -499,6 +499,62 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         Some(RibbonDrag { window, edge: Some(edge), .. }) => snap_ribbon_window(app, window, edge),
         _ => {}
     }
+    fit_ribbon_windows(app, ui.ctx(), dock_area);
+}
+
+/// Make each floating torn-off ribbon panel's window big enough for its tools, so nothing is cut
+/// off or scrolls: as tall as they need at the window's width (it shrinks back when they need
+/// less) and wide enough for the widest column. Where that would pass the bottom or right edge of
+/// the window area, the window moves up or left instead; only a window bigger than the whole
+/// area is cut to it. A window of several joined panels grows by what each is short of. These
+/// windows are never OS windows (`allow_native` is false for them), so the layout rectangle is the
+/// whole story. The panels of docked cards get their room from `DockContent::limits` and
+/// `DockContent::dock_heights`.
+fn fit_ribbon_windows(app: &mut crate::CadApp, ctx: &egui::Context, area: egui::Rect) {
+    let fits: Vec<_> = app.ribbon_fit.iter().map(|(key, fit)| (*key, *fit)).collect();
+    app.ribbon_fit.retain(|_, fit| std::mem::take(&mut fit.seen));
+    let mut done: Vec<u64> = Vec::new();
+    for ((tab, panel), fit) in &fits {
+        if !fit.seen || fit.body < 20.0 {
+            continue;
+        }
+        let panel = Panel::Ribbon { tab, panel };
+        let Some(window) = app.ui.docking.layout.floating.iter().find(|w| w.panels().any(|p| *p == panel)) else { continue };
+        if window.minimized || done.contains(&window.id) {
+            continue;
+        }
+        done.push(window.id);
+        let measured: Vec<crate::ribbon::Fit> = window
+            .panels()
+            .filter_map(|p| match p {
+                Panel::Ribbon { tab, panel } => fits.iter().find(|(key, _)| *key == (*tab, *panel)).map(|(_, f)| *f),
+                _ => None,
+            })
+            .filter(|f| f.seen)
+            .collect();
+        // What shows of each body is what the window holds of it: the docking layer may draw a
+        // body larger than its window (its limits), and the rest is cut off.
+        let [x, y, w, h] = window.rect;
+        let (right, bottom) = (x + w, y + h);
+        let single = window.panels().count() == 1;
+        let short = |f: &crate::ribbon::Fit| f.needed - (f.rect.bottom().min(bottom) - f.rect.top()).max(0.0);
+        let taller: f32 = measured.iter().map(|f| if single { short(f) } else { short(f).max(0.0) }).sum();
+        let wider = measured.iter().map(|f| f.min_w.max(f.rect.width()) - (f.rect.right().min(right) - f.rect.left()).max(0.0)).fold(0.0, f32::max).max(0.0);
+        let width = (w + wider).min(area.width());
+        let height = (h + taller).max(70.0).min(area.height());
+        let left = x.min(area.right() - width).max(area.left());
+        let top = y.min(area.bottom() - height).max(area.top());
+        if [left - x, top - y, width - w, height - h].iter().all(|d| d.abs() < 1.0) {
+            continue;
+        }
+        let action = Action::MoveFloating { panel, rect: [left, top, width, height] };
+        match serde_json::to_value(action).map_err(|error| error.to_string()).and_then(|action| command(app, false, &json!({"action": action}))) {
+            Ok(_) => {}
+            Err(error) => app.set_status(format!("Panel size was not applied: {error}")),
+        }
+        // The new size is drawn next frame, whether or not anything else asks for one.
+        ctx.request_repaint();
+    }
 }
 
 /// How near (points) to the main window's left, right or bottom edge the pointer dragging a
@@ -780,11 +836,24 @@ impl DockContent<Panel> for Panels<'_> {
         permissions(panel)
     }
     fn limits(&self, panel: &Panel) -> PanelLimits {
-        panel_limits(panel)
+        let mut limits = panel_limits(panel);
+        // A torn-off ribbon panel is never smaller than its tools: a docked card or a window
+        // resized by hand keeps room for them all, and the widest column shows whole.
+        if let Panel::Ribbon { tab, panel } = panel
+            && let Some(fit) = self.app.ribbon_fit.get(&(*tab, *panel))
+        {
+            limits.min = egui::vec2(fit.min_w.clamp(limits.min.x.min(120.0), limits.max.x), fit.needed.clamp(60.0, 100_000.0));
+        }
+        limits
     }
     fn dock_heights(&self, panel: &Panel) -> Option<DockHeights> {
-        // Layers keeps its list's height above Properties, which takes the rest of the column.
-        (*panel == Panel::Layers).then(|| DockHeights::new(LAYERS_HEIGHT))
+        match panel {
+            // Layers keeps its list's height above Properties, which takes the rest of the column.
+            Panel::Layers => Some(DockHeights::new(LAYERS_HEIGHT)),
+            // A torn-off ribbon panel's card is as tall as its tools need.
+            Panel::Ribbon { tab, panel } => self.app.ribbon_fit.get(&(*tab, *panel)).filter(|f| f.needed > 0.0).map(|f| DockHeights::new(f.needed)),
+            _ => None,
+        }
     }
     fn paint_icon(&mut self, painter: &egui::Painter, rect: egui::Rect, panel: &Panel, _color: egui::Color32) -> bool {
         let Some(icon) = panel.icon() else { return false };

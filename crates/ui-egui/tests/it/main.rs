@@ -10,6 +10,7 @@ mod control_methods;
 mod dialog_dispatch;
 mod docking_workflows;
 mod ribbon_tearoff;
+mod ribbon_tearoff_fit;
 mod ribbon_native_drag;
 mod drafting_polar_increment;
 mod drafting_spacing;

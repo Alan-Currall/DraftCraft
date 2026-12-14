@@ -305,6 +305,8 @@ pub struct CadApp {
     /// A panel opened from a menu or command, whose floating window comes to the front on the
     /// next frame (craft-ui's `DockArea::raise_panel`).
     pub raise_panel: Option<docking::Panel>,
+    /// What each torn-off ribbon panel measured of itself last frame (see [`ribbon::Fit`]).
+    pub(crate) ribbon_fit: std::collections::BTreeMap<(&'static str, &'static str), ribbon::Fit>,
     /// One synthetic batch has been put into `RawInput` and is waiting for a real `App::ui` call.
     synthetic_injected: bool,
     /// Modifiers the control channel holds down (`ui.modifiers`): a synthetic move goes back to
@@ -396,6 +398,7 @@ impl CadApp {
             forwarded_modifiers: None,
             restore_modifiers: None,
             raise_panel: None,
+            ribbon_fit: Default::default(),
             synthetic_injected: false,
             synthetic_held: egui::Modifiers::NONE,
             ui_frames: 0,
@@ -599,6 +602,20 @@ impl CadApp {
         if on {
             self.ui.system_cursor = true;
         }
+    }
+
+    /// How many points the tools of a torn-off ribbon panel stand taller than its window or card
+    /// (the panel scrolls by that much); [`None`] while the panel is not shown. About 0 or less when
+    /// the panel is sized to its tools.
+    pub fn torn_off_overflow(&self, tab: &str, panel: &str) -> Option<f32> {
+        let fit = self.ribbon_fit.iter().find(|((t, p), _)| t.eq_ignore_ascii_case(tab) && p.eq_ignore_ascii_case(panel))?.1;
+        Some(fit.needed - fit.body)
+    }
+
+    /// Where the body of a torn-off ribbon panel is, as last drawn; None while it is not shown.
+    pub fn torn_off_rect(&self, tab: &str, panel: &str) -> Option<egui::Rect> {
+        let fit = self.ribbon_fit.iter().find(|((t, p), _)| t.eq_ignore_ascii_case(tab) && p.eq_ignore_ascii_case(panel))?.1;
+        Some(fit.rect)
     }
 
     pub fn set_status(&mut self, s: impl Into<String>) {
