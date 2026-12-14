@@ -148,6 +148,9 @@ pub struct UiState {
     pub qat: Option<Vec<String>>,
     /// Ribbon tabs the user hid (CUI).
     pub hidden_tabs: Vec<String>,
+    /// The tool each ribbon split button last ran from its list: the button's own command to the
+    /// picked command. The button shows (and runs) that tool; saved with the preferences.
+    pub ribbon_picks: ribbon::Picks,
     /// Saved workspaces (WORKSPACE); the built-in "2D Drafting" isn't among them.
     pub workspaces: Vec<workspaces::SavedWorkspace>,
     /// The current workspace's name; empty: the built-in one.
@@ -236,6 +239,7 @@ impl Default for UiState {
             last_lisp_dir: None,
             qat: None,
             hidden_tabs: Vec::new(),
+            ribbon_picks: ribbon::Picks::new(),
             workspaces: Vec::new(),
             current_workspace: String::new(),
         }
@@ -548,6 +552,9 @@ impl CadApp {
         if let Some(dir) = &self.ui.last_lisp_dir {
             prefs["lispDir"] = json!(dir);
         }
+        if !self.ui.ribbon_picks.is_empty() {
+            prefs["ribbonPicks"] = json!(self.ui.ribbon_picks);
+        }
         if !self.cmd.usage.is_empty() {
             prefs["cmdlineUsage"] = self.cmd.usage.to_json();
         }
@@ -583,6 +590,9 @@ impl CadApp {
         }
         if let Some(files) = v.get("recentFiles").and_then(Value::as_array) {
             self.ui.recent_files = files.iter().filter_map(Value::as_str).filter(|p| !p.is_empty()).take(RECENT_FILES).map(str::to_string).collect();
+        }
+        if let Some(picks) = v.get("ribbonPicks").and_then(Value::as_object) {
+            self.ui.ribbon_picks = picks.iter().filter_map(|(button, tool)| Some((button.clone(), tool.as_str()?.to_string()))).collect();
         }
         if let Some(dir) = v.get("lispDir").and_then(Value::as_str).filter(|d| !d.is_empty()) {
             self.ui.last_lisp_dir = Some(dir.to_string());
