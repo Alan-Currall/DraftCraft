@@ -1901,15 +1901,101 @@ fn layer_list(app: &CadApp, ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> Opti
     picked
 }
 
-/// Draw the body of one ribbon panel as a tear-off floating panel (inside a docking window).
+/// Margin around the tools of a torn-off panel.
+const TEAROFF_PAD: f32 = 5.0;
+/// Width kept free at the right of a torn-off panel's first row for its "return" arrow.
+const TEAROFF_RETURN: f32 = 22.0;
+/// Height of a row of tools in a torn-off panel: a large button, or three small ones stacked.
+const TEAROFF_ROW: f32 = 3.0 * (ROW + 1.0);
+
+/// Where the columns of a torn-off panel sit so that none is cut off: left to right while they
+/// fit in `avail` points, then onto a new row below. A column is never split, and the first of a
+/// row stays put however wide it is. The first row leaves room for the return arrow at its right.
+/// Returns each column's top-left corner and the size of the whole, from the panel's top left.
+pub(crate) fn tearoff_flow(widths: &[f32], avail: f32) -> (Vec<egui::Pos2>, egui::Vec2) {
+    let mut at = Vec::with_capacity(widths.len());
+    let (mut x, mut y, mut right, mut first_row) = (TEAROFF_PAD, 3.0, TEAROFF_PAD, true);
+    for &w in widths {
+        let limit = avail - TEAROFF_PAD - if first_row { TEAROFF_RETURN } else { 0.0 };
+        if x > TEAROFF_PAD && x + w > limit {
+            x = TEAROFF_PAD;
+            y += TEAROFF_ROW + 2.0;
+            first_row = false;
+        }
+        at.push(pos2(x, y));
+        x += w;
+        right = right.max(x);
+    }
+    (at, vec2(right + TEAROFF_PAD, y + TEAROFF_ROW + 3.0))
+}
+
+/// Draw the body of one ribbon panel as a tear-off floating panel (inside a docking window). The
+/// tools reflow to the window's width, wrapping onto new rows as it narrows and flowing back as it
+/// widens; where the rows are taller than the window, it scrolls, so every tool stays reachable.
 pub(crate) fn tearoff_panel_body(app: &mut CadApp, ui: &mut egui::Ui, tab: &str, title: &str) {
     let Some(tab) = TABS.iter().find(|t0| t0.name.eq_ignore_ascii_case(tab)) else { return };
     let Some(panel) = tab.panels.iter().find(|p| p.title.eq_ignore_ascii_case(title)) else { return };
     // No compaction in a tear-off: always show full labels.
-    let p = ui.painter().clone();
     let mut out = Out::default();
     let prect = ui.max_rect();
-    // Per-panel return button in the header area.
+    egui::ScrollArea::both()
+        .id_salt(("ribbon-tearoff-scroll", tab.name, panel.title))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let p = ui.painter().clone();
+            let widths: Vec<f32> = panel.cols.iter().map(|col| col_width(&p, col, false)).collect();
+            let (at, size) = tearoff_flow(&widths, ui.available_width());
+            let origin = ui.allocate_exact_size(size.max(vec2(ui.available_width(), 0.0)), Sense::hover()).0.min;
+            let body_h = TEAROFF_ROW;
+            for (ci, col) in panel.cols.iter().enumerate() {
+                let (cx, top) = (origin.x + at[ci].x, origin.y + at[ci].y);
+                let cw = widths[ci];
+                let id = ui.scope_id().with(("ribbon-tearoff", tab.name, panel.title, ci));
+                match col {
+                    Large(btn) => large_button(app, ui, &p, Rect::from_min_size(pos2(cx, top), vec2(cw - 3.0, body_h)), btn, id, &mut out),
+                    Small(btns) => {
+                        for (ri, btn) in btns.iter().enumerate().take(3) {
+                            let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(cw - 3.0, ROW));
+                            small_button(ui, &p, r, btn, true, id.with(ri), &mut out);
+                        }
+                    }
+                    Icons(btns) => {
+                        for (ri, btn) in btns.iter().enumerate().take(3) {
+                            let w = MINI + if btn.more.is_empty() { 0.0 } else { ARROW };
+                            let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(w, ROW));
+                            small_button(ui, &p, r, btn, false, id.with(ri), &mut out);
+                        }
+                    }
+                    Layers(rows, labelled) => {
+                        let lr = Rect::from_min_size(pos2(cx, top + 1.0), vec2(cw - 8.0, ROW - 1.0));
+                        match layer_list(app, ui, lr, id.with("list")) {
+                            Some(LayerPick::Layer(name)) => {
+                                out.prop = Some(Prop { key: "layer", value: json!(name), current: ("layer.current", json!({ "name": name })) });
+                            }
+                            Some(LayerPick::Toggle(params)) => out.run = Some(("layer.set", params)),
+                            None => {}
+                        }
+                        for (ri, (row, last)) in rows.iter().zip(labelled.iter()).enumerate() {
+                            let y = top + (ri as f32 + 1.0) * (ROW + 1.0);
+                            let mut bx = cx;
+                            for (k, btn) in row.iter().enumerate() {
+                                let r = Rect::from_min_size(pos2(bx, y), vec2(MINI, ROW));
+                                small_button(ui, &p, r, btn, false, id.with((ri, k)), &mut out);
+                                bx += MINI;
+                            }
+                            let r = Rect::from_min_max(pos2(bx + 2.0, y), pos2(cx + cw - 8.0, y + ROW));
+                            small_button(ui, &p, r, last, true, id.with((ri, "last")), &mut out);
+                        }
+                    }
+                    Props => {
+                        props_lists(app, ui, Rect::from_min_size(pos2(cx, top), vec2(cw - 6.0, body_h)), id, &mut out);
+                    }
+                }
+            }
+        });
+    // Per-panel return button in the header area, over the scrolled tools (the first row leaves
+    // room for it).
+    let p = ui.painter().clone();
     let t = Tokens::get();
     let btn = Rect::from_min_size(pos2(prect.right() - 20.0, prect.top() + 2.0), vec2(16.0, 16.0));
     let bresp = ui.interact(btn, ui.scope_id().with(("ribbon-tearoff-return", tab.name, panel.title)), Sense::click());
@@ -1922,54 +2008,6 @@ pub(crate) fn tearoff_panel_body(app: &mut CadApp, ui: &mut egui::Ui, tab: &str,
     if bresp.on_hover_text(crate::tl!("Return panel to ribbon")).clicked() {
         let id = format!("ribbon:{}:{}", tab.name, panel.title);
         let _ = crate::docking::command(app, false, &json!({"operation":"close","panel": id}));
-    }
-    let top = prect.top() + 3.0;
-    let body_h = (prect.height() - PANEL_TITLE).max(ROW * 3.0);
-    let mut cx = prect.left() + 5.0;
-    for (ci, col) in panel.cols.iter().enumerate() {
-        let cw = col_width(&p, col, false);
-        let id = ui.scope_id().with(("ribbon-tearoff", tab.name, panel.title, ci));
-        match col {
-            Large(btn) => large_button(app, ui, &p, Rect::from_min_size(pos2(cx, top), vec2(cw - 3.0, body_h)), btn, id, &mut out),
-            Small(btns) => {
-                for (ri, btn) in btns.iter().enumerate().take(3) {
-                    let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(cw - 3.0, ROW));
-                    small_button(ui, &p, r, btn, true, id.with(ri), &mut out);
-                }
-            }
-            Icons(btns) => {
-                for (ri, btn) in btns.iter().enumerate().take(3) {
-                    let w = MINI + if btn.more.is_empty() { 0.0 } else { ARROW };
-                    let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(w, ROW));
-                    small_button(ui, &p, r, btn, false, id.with(ri), &mut out);
-                }
-            }
-            Layers(rows, labelled) => {
-                let lr = Rect::from_min_size(pos2(cx, top + 1.0), vec2(cw - 8.0, ROW - 1.0));
-                match layer_list(app, ui, lr, id.with("list")) {
-                    Some(LayerPick::Layer(name)) => {
-                        out.prop = Some(Prop { key: "layer", value: json!(name), current: ("layer.current", json!({ "name": name })) });
-                    }
-                    Some(LayerPick::Toggle(params)) => out.run = Some(("layer.set", params)),
-                    None => {}
-                }
-                for (ri, (row, last)) in rows.iter().zip(labelled.iter()).enumerate() {
-                    let y = top + (ri as f32 + 1.0) * (ROW + 1.0);
-                    let mut bx = cx;
-                    for (k, btn) in row.iter().enumerate() {
-                        let r = Rect::from_min_size(pos2(bx, y), vec2(MINI, ROW));
-                        small_button(ui, &p, r, btn, false, id.with((ri, k)), &mut out);
-                        bx += MINI;
-                    }
-                    let r = Rect::from_min_max(pos2(bx + 2.0, y), pos2(cx + cw - 8.0, y + ROW));
-                    small_button(ui, &p, r, last, true, id.with((ri, "last")), &mut out);
-                }
-            }
-            Props => {
-                props_lists(app, ui, Rect::from_min_size(pos2(cx, top), vec2(cw - 6.0, body_h)), id, &mut out);
-            }
-        }
-        cx += cw;
     }
     if let Some(prop) = out.prop {
         set_property(app, prop);
@@ -1990,6 +2028,35 @@ pub(crate) fn tearoff_panel_body(app: &mut CadApp, ui: &mut egui::Ui, tab: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The columns of a torn-off panel stay on one row while they fit, wrap onto new rows as the
+    /// window narrows (every column whole, in order), flow back as it widens, and never sit
+    /// under the return arrow at the first row's right.
+    #[test]
+    fn tearoff_columns_wrap_to_the_width_and_flow_back() {
+        let widths = [50.0, 55.0, 50.0, 50.0, 40.0, 40.0];
+        let total: f32 = widths.iter().sum();
+        // Wide: one row.
+        let (at, size) = tearoff_flow(&widths, total + 100.0);
+        assert!(at.iter().all(|p| p.y == at[0].y), "{at:?}");
+        assert!(size.x <= total + 100.0);
+        // Narrow: more than one row, in order, each row inside the width, none taller than the rows.
+        for avail in [220.0, 180.0, 120.0, 80.0] {
+            let (at, size) = tearoff_flow(&widths, avail);
+            assert!(at.windows(2).all(|w| w[1].y > w[0].y || w[1].x > w[0].x), "{avail}: in reading order {at:?}");
+            assert!(at.iter().zip(&widths).all(|(p, w)| p.x + w <= avail - TEAROFF_PAD || p.x == TEAROFF_PAD), "{avail}: {at:?}");
+            let last = at.last().unwrap();
+            assert!(size.y >= last.y + TEAROFF_ROW, "{avail}: the content is as tall as its last row");
+            // The first row leaves room for the return arrow.
+            assert!(at.iter().zip(&widths).filter(|(p, _)| p.y == at[0].y).all(|(p, w)| p.x + w <= avail - TEAROFF_RETURN - TEAROFF_PAD || p.x == TEAROFF_PAD));
+        }
+        // Narrower never makes the content shorter, so growing the window flows the tools back up.
+        let heights: Vec<f32> = [400.0, 300.0, 220.0, 150.0, 90.0].iter().map(|w| tearoff_flow(&widths, *w).1.y).collect();
+        assert!(heights.windows(2).all(|h| h[1] >= h[0]), "{heights:?}");
+        assert!(heights[4] > heights[0]);
+        // Nothing to lay out: still a valid size.
+        assert_eq!(tearoff_flow(&[], 200.0).0.len(), 0);
+    }
 
     fn layer_of(app: &CadApp, h: draftcraft_engine::doc::Handle) -> String {
         app.session.doc().unwrap().entity(h).unwrap().common.layer.clone()

@@ -141,3 +141,46 @@ fn dragging_a_tearoff_title_to_an_edge_docks_it() {
         assert_eq!(floating, edge == "middle", "{edge}: {:?}", layout.floating.iter().map(|w| w.rect).collect::<Vec<_>>());
     }
 }
+
+/// Narrowing a torn-off panel's window wraps its tools onto new rows instead of cutting them off
+/// at the right, and widening it flows them back: at any width every tool of the Draw panel
+/// sits inside the window.
+#[test]
+fn tearoff_tools_reflow_inside_the_window_at_any_width() {
+    use draftcraft_ui_egui::docking::Panel;
+    use egui::{Rect, pos2, vec2};
+    use egui_kittest::kittest::Queryable;
+    let draw = Panel::Ribbon { tab: "Home", panel: "Draw" };
+    let tools = ["Line", "Polyline", "Circle", "Arc", "Rectangle", "Ellipse", "Hatch", "Spline Fit", "Conic"];
+    let mut tops = Vec::new();
+    for width in [220.0_f32, 250.0, 280.0, 330.0, 420.0, 640.0] {
+        let mut s = draftcraft_engine::Session::new();
+        s.open_drawing(draftcraft_engine::doc::Drawing::new_metric(), "T", None);
+        let mut app = CadApp::new(s, Services::default());
+        draftcraft_ui_egui::docking::command(&mut app, false, &json!({"operation":"open","panel":"ribbon:Home:Draw"})).unwrap();
+        draftcraft_ui_egui::docking::command(&mut app, false, &json!({"operation":"float","panel":"ribbon:Home:Draw","rect":[500.0, 300.0, width, 260.0]})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).with_accessibility_check(false).build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run();
+        let r = h.state().ui.docking.layout.floating.iter().find(|w| w.panels().any(|p| *p == draw)).expect("floats").rect;
+        let win = Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3]));
+        let mut top_of = std::collections::HashMap::new();
+        for tool in tools {
+            let node = h
+                .get_all_by_label(tool)
+                .map(|n| n.rect())
+                .find(|n| win.contains_rect(*n))
+                .unwrap_or_else(|| panic!("{tool} at width {width}: not inside the window {win:?}"));
+            top_of.insert(tool, node.top());
+        }
+        tops.push((width, top_of["Spline Fit"] - top_of["Line"]));
+    }
+    // The small-button columns sit below the large buttons when narrow, beside them when wide.
+    assert!(tops[0].1 > 20.0, "{tops:?}");
+    assert!(tops.last().unwrap().1 < 20.0, "{tops:?}");
+}
