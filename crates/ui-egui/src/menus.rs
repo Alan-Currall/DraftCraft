@@ -515,7 +515,9 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             let (menu, theme, interface_language, save_format) = (app.ui.in_window_menu, app.ui.theme, app.ui.interface_language, app.ui.save_format);
             let (animations, save_version) = (app.ui.animations, std::mem::take(&mut app.ui.save_version));
             let system_cursor = app.system_cursor_default;
+            let ribbon_picks = std::mem::take(&mut app.ui.ribbon_picks);
             app.ui = crate::UiState {
+                ribbon_picks,
                 in_window_menu: menu,
                 theme,
                 animations,
