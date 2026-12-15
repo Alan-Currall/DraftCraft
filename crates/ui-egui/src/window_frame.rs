@@ -46,7 +46,10 @@ pub fn draws_own_frame_here() -> bool {
 pub fn sync_os_title(app: &CadApp, ctx: &egui::Context) {
     let title = crate::chrome::window_title(app);
     let id = egui::Id::unique("draftcraft_os_window_title");
-    if ctx.data(|d| d.get_temp::<String>(id)).as_deref() != Some(title.as_str()) {
+    // Right after launch the window system may not have shown the window yet and drop a title
+    // sent then: send it again with each frame of the first two seconds.
+    let starting = ctx.input(|i| i.time) < 2.0;
+    if starting || ctx.data(|d| d.get_temp::<String>(id)).as_deref() != Some(title.as_str()) {
         ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
         ctx.data_mut(|d| d.insert_temp(id, title));
     }

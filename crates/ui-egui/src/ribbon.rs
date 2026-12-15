@@ -830,6 +830,12 @@ pub(crate) fn icon_for(cmd: &str) -> Option<Icon> {
     TABS.iter().flat_map(|t| t.panels.iter()).flat_map(all_tools).find(|(_, c, _)| c.eq_ignore_ascii_case(cmd)).map(|(icon, _, _)| icon)
 }
 
+/// The icon to show for a tear-off ribbon panel, by tab and panel title.
+pub(crate) fn panel_icon(tab: &str, title: &str) -> Option<Icon> {
+    let tab = TABS.iter().find(|t| t.name.eq_ignore_ascii_case(tab))?;
+    let panel = tab.panels.iter().find(|p| p.title.eq_ignore_ascii_case(title))?;
+    Some(first_icon(panel))
+}
 fn all_tools(panel: &RibbonPanel) -> Vec<Tool> {
     let mut out: Vec<Tool> = Vec::new();
     let mut push = |b: &Btn| {
@@ -1464,7 +1470,7 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
             continue;
         }
         // Panel title with its expand arrow; the title opens the panel's full command list.
-        let tresp = ui.interact(title_r, title_id, Sense::click());
+        let tresp = ui.interact(title_r, title_id, Sense::click_and_drag());
         if tresp.hovered() {
             clip.rect_filled(title_r.shrink2(vec2(2.0, 1.0)), 2.0, t.control_hover.gamma_multiply(0.45));
         }
@@ -1473,6 +1479,21 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
         clip.text(pos2(title_r.center().x - 6.0, title_r.center().y), Align2::CENTER_CENTER, title, label_font(), t.text_dim);
         arrow(&clip, pos2(title_r.center().x - 6.0 + tw / 2.0 + 9.0, title_r.center().y), t.text_dim);
         icons::describe_control(ui, &tresp, &panel_name(panel.title), None, false);
+        // Dragging the title tears the panel off; near the bottom edge, dock it along the bottom.
+        if tresp.drag_started() {
+            if let Some(pos) = ui.ctx().pointer_interact_pos() {
+                let width = panel_width(&p, panel, false).clamp(220.0, 900.0);
+                let rect = [pos.x - width / 2.0, pos.y - 40.0, width, 180.0];
+                let id = format!("ribbon:{}:{}", tab.name, panel.title);
+                let _ = crate::docking::command(app, false, &json!({ "operation": "open", "panel": id }));
+                let area = app.canvas.rect.unwrap_or(ui.max_rect());
+                if pos.y > area.bottom() - 24.0 {
+                    let _ = crate::docking::command(app, false, &json!({ "operation": "move", "panel": id, "target": "canvas", "zone": "bottom" }));
+                } else {
+                    let _ = crate::docking::command(app, false, &json!({ "operation": "float", "panel": id, "rect": rect }));
+                }
+            }
+        }
         // The title opens the panel's slide-out, or for a panel without one, its commands.
         let more = slide_out(tab.name, panel.title);
         egui::Popup::menu(&tresp).show(|ui| {
@@ -1880,9 +1901,199 @@ fn layer_list(app: &CadApp, ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> Opti
     picked
 }
 
+/// What a torn-off panel last measured of itself, for the docking layer to size its window or
+/// card to (see [`tearoff_panel_body`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fit {
+    /// The body height that shows every tool without scrolling, at the width it has now.
+    pub needed: f32,
+    /// The body height it has now.
+    pub body: f32,
+    /// Where the body is.
+    pub rect: Rect,
+    /// The least body width that shows its widest column whole.
+    pub min_w: f32,
+    /// The panel was drawn this frame (entries of panels that are gone are dropped).
+    pub seen: bool,
+}
+
+impl Default for Fit {
+    fn default() -> Self {
+        Fit { needed: 0.0, body: 0.0, rect: Rect::ZERO, min_w: 0.0, seen: false }
+    }
+}
+
+/// A torn-off panel's column width: the Icons columns show their tools' names there, as the
+/// Small columns do: with room to spare, no tool is left without its name.
+fn tearoff_col_width(p: &egui::Painter, col: &Col) -> f32 {
+    match col {
+        Icons(btns) => col_width(p, &Small(btns), false),
+        _ => col_width(p, col, false),
+    }
+}
+
+/// Margin around the tools of a torn-off panel.
+const TEAROFF_PAD: f32 = 5.0;
+/// Width kept free at the right of a torn-off panel's first row for its "return" arrow.
+const TEAROFF_RETURN: f32 = 22.0;
+/// Height of a row of tools in a torn-off panel: a large button, or three small ones stacked.
+const TEAROFF_ROW: f32 = 3.0 * (ROW + 1.0);
+
+/// Where the columns of a torn-off panel sit so that none is cut off: left to right while they
+/// fit in `avail` points, then onto a new row below. A column is never split, and the first of a
+/// row stays put however wide it is. The first row leaves room for the return arrow at its right.
+/// Returns each column's top-left corner and the size of the whole, from the panel's top left.
+pub(crate) fn tearoff_flow(widths: &[f32], avail: f32) -> (Vec<egui::Pos2>, egui::Vec2) {
+    let mut at = Vec::with_capacity(widths.len());
+    let (mut x, mut y, mut right, mut first_row) = (TEAROFF_PAD, 3.0, TEAROFF_PAD, true);
+    for &w in widths {
+        let limit = avail - TEAROFF_PAD - if first_row { TEAROFF_RETURN } else { 0.0 };
+        if x > TEAROFF_PAD && x + w > limit {
+            x = TEAROFF_PAD;
+            y += TEAROFF_ROW + 2.0;
+            first_row = false;
+        }
+        at.push(pos2(x, y));
+        x += w;
+        right = right.max(x);
+    }
+    (at, vec2(right + TEAROFF_PAD, y + TEAROFF_ROW + 3.0))
+}
+
+/// Draw the body of one ribbon panel as a tear-off floating panel (inside a docking window). The
+/// tools reflow to the window's width, wrapping onto new rows as it narrows and flowing back as it
+/// widens. It never scrolls: the panel reports the size its tools need ([`Fit`]), and the docking
+/// layer makes the window or card at least that big.
+pub(crate) fn tearoff_panel_body(app: &mut CadApp, ui: &mut egui::Ui, tab: &str, title: &str) {
+    let Some(tab) = TABS.iter().find(|t0| t0.name.eq_ignore_ascii_case(tab)) else { return };
+    let Some(panel) = tab.panels.iter().find(|p| p.title.eq_ignore_ascii_case(title)) else { return };
+    // No compaction in a tear-off: always show full labels.
+    let mut out = Out::default();
+    let prect = ui.max_rect();
+    {
+        let widths: Vec<f32> = panel.cols.iter().map(|col| tearoff_col_width(ui.painter(), col)).collect();
+        let needed = tearoff_flow(&widths, prect.width()).1.y;
+        let widest = widths.iter().copied().fold(0.0, f32::max);
+        let min_w = widest + 2.0 * TEAROFF_PAD + TEAROFF_RETURN;
+        let fit = app.ribbon_fit.entry((tab.name, panel.title)).or_default();
+        if (fit.needed - needed).abs() > 0.5 || (fit.min_w - min_w).abs() > 0.5 {
+            ui.ctx().request_repaint();
+        }
+        *fit = Fit { needed, body: prect.height(), rect: prect, min_w, seen: true };
+    }
+    // No scroll area: the window or card is made as big as the tools need (see [`Fit`]).
+    {
+        {
+            let p = ui.painter().clone();
+            let widths: Vec<f32> = panel.cols.iter().map(|col| tearoff_col_width(&p, col)).collect();
+            let (at, size) = tearoff_flow(&widths, ui.available_width());
+            let origin = ui.allocate_exact_size(size.max(vec2(ui.available_width(), 0.0)), Sense::hover()).0.min;
+            let body_h = TEAROFF_ROW;
+            for (ci, col) in panel.cols.iter().enumerate() {
+                let (cx, top) = (origin.x + at[ci].x, origin.y + at[ci].y);
+                let cw = widths[ci];
+                let id = ui.scope_id().with(("ribbon-tearoff", tab.name, panel.title, ci));
+                match col {
+                    Large(btn) => large_button(app, ui, &p, Rect::from_min_size(pos2(cx, top), vec2(cw - 3.0, body_h)), btn, id, &mut out),
+                    // The Icons columns carry their names here too.
+                    Small(btns) | Icons(btns) => {
+                        for (ri, btn) in btns.iter().enumerate().take(3) {
+                            let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(cw - 3.0, ROW));
+                            small_button(ui, &p, r, btn, true, id.with(ri), &mut out);
+                        }
+                    }
+                    Layers(rows, labelled) => {
+                        let lr = Rect::from_min_size(pos2(cx, top + 1.0), vec2(cw - 8.0, ROW - 1.0));
+                        match layer_list(app, ui, lr, id.with("list")) {
+                            Some(LayerPick::Layer(name)) => {
+                                out.prop = Some(Prop { key: "layer", value: json!(name), current: ("layer.current", json!({ "name": name })) });
+                            }
+                            Some(LayerPick::Toggle(params)) => out.run = Some(("layer.set", params)),
+                            None => {}
+                        }
+                        for (ri, (row, last)) in rows.iter().zip(labelled.iter()).enumerate() {
+                            let y = top + (ri as f32 + 1.0) * (ROW + 1.0);
+                            let mut bx = cx;
+                            for (k, btn) in row.iter().enumerate() {
+                                let r = Rect::from_min_size(pos2(bx, y), vec2(MINI, ROW));
+                                small_button(ui, &p, r, btn, false, id.with((ri, k)), &mut out);
+                                bx += MINI;
+                            }
+                            let r = Rect::from_min_max(pos2(bx + 2.0, y), pos2(cx + cw - 8.0, y + ROW));
+                            small_button(ui, &p, r, last, true, id.with((ri, "last")), &mut out);
+                        }
+                    }
+                    Props => {
+                        props_lists(app, ui, Rect::from_min_size(pos2(cx, top), vec2(cw - 6.0, body_h)), id, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    // Per-panel return button in the header area, over the tools (the first row leaves room for
+    // it).
+    let p = ui.painter().clone();
+    let t = Tokens::get();
+    let btn = Rect::from_min_size(pos2(prect.right() - 20.0, prect.top() + 2.0), vec2(16.0, 16.0));
+    let bresp = ui.interact(btn, ui.scope_id().with(("ribbon-tearoff-return", tab.name, panel.title)), Sense::click());
+    if bresp.hovered() {
+        p.rect_filled(btn.expand(2.0), 2.0, t.control_hover.gamma_multiply(0.6));
+    }
+    // Use a simple arrow icon.
+    arrow(&p, btn.center(), t.text);
+    icons::describe_control(ui, &bresp, "Return panel to ribbon", None, false);
+    if bresp.on_hover_text(crate::tl!("Return panel to ribbon")).clicked() {
+        let id = format!("ribbon:{}:{}", tab.name, panel.title);
+        let _ = crate::docking::command(app, false, &json!({"operation":"close","panel": id}));
+    }
+    if let Some(prop) = out.prop {
+        set_property(app, prop);
+    }
+    if let Some((cmd, params)) = out.run
+        && let Err(e) = app.run(cmd, params)
+    {
+        app.set_status(e);
+    }
+    if let Some(text) = out.typed {
+        app.cmdline(&text);
+    }
+    if let Some(cmd) = out.command {
+        app.start(cmd);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The columns of a torn-off panel stay on one row while they fit, wrap onto new rows as the
+    /// window narrows (every column whole, in order), flow back as it widens, and never sit
+    /// under the return arrow at the first row's right.
+    #[test]
+    fn tearoff_columns_wrap_to_the_width_and_flow_back() {
+        let widths = [50.0, 55.0, 50.0, 50.0, 40.0, 40.0];
+        let total: f32 = widths.iter().sum();
+        // Wide: one row.
+        let (at, size) = tearoff_flow(&widths, total + 100.0);
+        assert!(at.iter().all(|p| p.y == at[0].y), "{at:?}");
+        assert!(size.x <= total + 100.0);
+        // Narrow: more than one row, in order, each row inside the width, none taller than the rows.
+        for avail in [220.0, 180.0, 120.0, 80.0] {
+            let (at, size) = tearoff_flow(&widths, avail);
+            assert!(at.windows(2).all(|w| w[1].y > w[0].y || w[1].x > w[0].x), "{avail}: in reading order {at:?}");
+            assert!(at.iter().zip(&widths).all(|(p, w)| p.x + w <= avail - TEAROFF_PAD || p.x == TEAROFF_PAD), "{avail}: {at:?}");
+            let last = at.last().unwrap();
+            assert!(size.y >= last.y + TEAROFF_ROW, "{avail}: the content is as tall as its last row");
+            // The first row leaves room for the return arrow.
+            assert!(at.iter().zip(&widths).filter(|(p, _)| p.y == at[0].y).all(|(p, w)| p.x + w <= avail - TEAROFF_RETURN - TEAROFF_PAD || p.x == TEAROFF_PAD));
+        }
+        // Narrower never makes the content shorter, so growing the window flows the tools back up.
+        let heights: Vec<f32> = [400.0, 300.0, 220.0, 150.0, 90.0].iter().map(|w| tearoff_flow(&widths, *w).1.y).collect();
+        assert!(heights.windows(2).all(|h| h[1] >= h[0]), "{heights:?}");
+        assert!(heights[4] > heights[0]);
+        // Nothing to lay out: still a valid size.
+        assert_eq!(tearoff_flow(&[], 200.0).0.len(), 0);
+    }
 
     fn layer_of(app: &CadApp, h: draftcraft_engine::doc::Handle) -> String {
         app.session.doc().unwrap().entity(h).unwrap().common.layer.clone()
