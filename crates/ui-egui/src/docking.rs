@@ -451,6 +451,9 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     }
     // Existing panel close buttons and commands still own their visibility switches.
     let rendered = workspace;
+    // Where each floating window was drawn this frame: its panels measured themselves there,
+    // before this frame's moves (a title-bar drag moves the window from next frame on).
+    let drawn: Vec<(u64, [f32; 4], Vec<Panel>)> = rendered.layout.floating.iter().map(|w| (w.id, w.rect, w.panels().cloned().collect())).collect();
     let mut workspace = app.ui.docking.clone();
     let _ = sync(&mut workspace, app);
     let stale = workspace != rendered;
@@ -499,7 +502,7 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         Some(RibbonDrag { window, edge: Some(edge), .. }) => snap_ribbon_window(app, window, edge),
         _ => {}
     }
-    fit_ribbon_windows(app, ui.ctx(), dock_area);
+    fit_ribbon_windows(app, ui.ctx(), dock_area, &drawn);
 }
 
 /// Make each floating torn-off ribbon panel's window big enough for its tools, so nothing is cut
@@ -510,7 +513,7 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
 /// windows are never OS windows (`allow_native` is false for them), so the layout rectangle is the
 /// whole story. The panels of docked cards get their room from `DockContent::limits` and
 /// `DockContent::dock_heights`.
-fn fit_ribbon_windows(app: &mut crate::CadApp, ctx: &egui::Context, area: egui::Rect) {
+fn fit_ribbon_windows(app: &mut crate::CadApp, ctx: &egui::Context, area: egui::Rect, drawn: &[(u64, [f32; 4], Vec<Panel>)]) {
     let fits: Vec<_> = app.ribbon_fit.iter().map(|(key, fit)| (*key, *fit)).collect();
     app.ribbon_fit.retain(|_, fit| std::mem::take(&mut fit.seen));
     let mut done: Vec<u64> = Vec::new();
@@ -532,22 +535,13 @@ fn fit_ribbon_windows(app: &mut crate::CadApp, ctx: &egui::Context, area: egui::
             })
             .filter(|f| f.seen)
             .collect();
-        // What shows of each body is what the window holds of it: the docking layer may draw a
-        // body larger than its window (its limits), and the rest is cut off.
-        let [x, y, w, h] = window.rect;
-        let (right, bottom) = (x + w, y + h);
-        let single = window.panels().count() == 1;
-        let short = |f: &crate::ribbon::Fit| f.needed - (f.rect.bottom().min(bottom) - f.rect.top()).max(0.0);
-        let taller: f32 = measured.iter().map(|f| if single { short(f) } else { short(f).max(0.0) }).sum();
-        let wider = measured.iter().map(|f| f.min_w.max(f.rect.width()) - (f.rect.right().min(right) - f.rect.left()).max(0.0)).fold(0.0, f32::max).max(0.0);
-        let width = (w + wider).min(area.width());
-        let height = (h + taller).max(70.0).min(area.height());
-        let left = x.min(area.right() - width).max(area.left());
-        let top = y.min(area.bottom() - height).max(area.top());
-        if [left - x, top - y, width - w, height - h].iter().all(|d| d.abs() < 1.0) {
-            continue;
-        }
-        let action = Action::MoveFloating { panel, rect: [left, top, width, height] };
+        // The bodies measured themselves where the window was drawn; a window that was not drawn
+        // as it is now (just made or joined) is fitted next frame, once they have.
+        let members: Vec<Panel> = window.panels().cloned().collect();
+        let Some((_, at, _)) = drawn.iter().find(|(id, _, panels)| *id == window.id && *panels == members) else { continue };
+        let single = members.len() == 1;
+        let Some(rect) = fitted_ribbon_rect(*at, window.rect, &measured, single, area) else { continue };
+        let action = Action::MoveFloating { panel, rect };
         match serde_json::to_value(action).map_err(|error| error.to_string()).and_then(|action| command(app, false, &json!({"action": action}))) {
             Ok(_) => {}
             Err(error) => app.set_status(format!("Panel size was not applied: {error}")),
@@ -555,6 +549,33 @@ fn fit_ribbon_windows(app: &mut crate::CadApp, ctx: &egui::Context, area: egui::
         // The new size is drawn next frame, whether or not anything else asks for one.
         ctx.request_repaint();
     }
+}
+
+/// The rect a floating torn-off ribbon window needs so its panels show whole, or None when it
+/// has it already. measured is what its panels measured of themselves while the window was
+/// drawn at drawn; now is the window's rect after this frame's moves and resizes. What shows of
+/// each body is what the drawn window held of it (the docking layer may draw a body larger than
+/// its window, and the rest is cut off), so the shortfall is taken there and added to the size
+/// the window has now: a window dragged by its title bar keeps its size wherever it goes.
+/// Comparing the bodies with the moved rect instead counted every step of a drag to the left (or
+/// up) as missing width (or height), so the window grew by the drag with its right edge fixed.
+/// Where the fitted window would pass the bottom or right edge of area it moves up or left; only
+/// a window bigger than the whole area is cut to it.
+fn fitted_ribbon_rect(drawn: [f32; 4], now: [f32; 4], measured: &[crate::ribbon::Fit], single: bool, area: egui::Rect) -> Option<[f32; 4]> {
+    let [dx, dy, dw, dh] = drawn;
+    let (right, bottom) = (dx + dw, dy + dh);
+    let short = |f: &crate::ribbon::Fit| f.needed - (f.rect.bottom().min(bottom) - f.rect.top()).max(0.0);
+    let taller: f32 = measured.iter().map(|f| if single { short(f) } else { short(f).max(0.0) }).sum();
+    let wider = measured.iter().map(|f| f.min_w.max(f.rect.width()) - (f.rect.right().min(right) - f.rect.left()).max(0.0)).fold(0.0, f32::max).max(0.0);
+    let [x, y, w, h] = now;
+    let width = (w + wider).min(area.width());
+    let height = (h + taller).max(70.0).min(area.height());
+    let left = x.min(area.right() - width).max(area.left());
+    let top = y.min(area.bottom() - height).max(area.top());
+    if [left - x, top - y, width - w, height - h].iter().all(|d| d.abs() < 1.0) {
+        return None;
+    }
+    Some([left, top, width, height])
 }
 
 /// How near (points) to the main window's left, right or bottom edge the pointer dragging a
@@ -920,5 +941,57 @@ pub fn close_ribbon_panels(app: &mut crate::CadApp) {
     ws.hidden.retain(|(p, _)| !matches!(p, Panel::Ribbon { .. }));
     if validate(&ws).is_ok() {
         app.ui.docking = ws;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A torn-off panel's body as drawn in a window at rect: inset by a border, under a title bar.
+    fn body_fit(rect: [f32; 4], needed: f32, min_w: f32) -> crate::ribbon::Fit {
+        let [x, y, w, h] = rect;
+        let body = egui::Rect::from_min_max(egui::pos2(x + 1.0, y + 30.0), egui::pos2(x + w - 1.0, y + h - 1.0));
+        crate::ribbon::Fit { needed, body: body.height(), rect: body, min_w, seen: true }
+    }
+
+    /// Dragging a torn-off panel's window by its title bar moves it at the same size, left and up
+    /// as well as right and down. It used to grow by every step of a drag to the left, its right
+    /// edge staying put, and to keep that width (joined panels then took it on too).
+    #[test]
+    fn a_torn_off_panel_dragged_left_keeps_its_width() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 200.0), egui::vec2(1800.0, 900.0));
+        let start = [900.0, 400.0, 260.0, 120.0];
+        let fit = body_fit(start, 89.0, 200.0);
+        assert_eq!(fitted_ribbon_rect(start, start, &[fit], true, area), None, "it fits as it is");
+        for (dx, dy) in [(-40.0, 0.0), (-300.0, 0.0), (40.0, 0.0), (0.0, -50.0), (-25.0, -25.0), (0.0, 30.0)] {
+            let moved = [start[0] + dx, start[1] + dy, start[2], start[3]];
+            assert_eq!(fitted_ribbon_rect(start, moved, &[fit], true, area), None, "moved by ({dx}, {dy}): no resize");
+        }
+        // A stack of three joined panels dragged left keeps its size too.
+        let stack = [900.0, 400.0, 300.0, 400.0];
+        let bodies: Vec<_> = (0..3)
+            .map(|i| {
+                let mut f = body_fit(stack, 89.0, 220.0);
+                f.rect = egui::Rect::from_min_size(egui::pos2(901.0, 430.0 + 125.0 * i as f32), egui::vec2(298.0, 95.0));
+                f
+            })
+            .collect();
+        let moved = [700.0, 380.0, 300.0, 400.0];
+        assert_eq!(fitted_ribbon_rect(stack, moved, &bodies, false, area), None);
+    }
+
+    /// A window too narrow for its widest column, or too short for its tools, still grows to fit,
+    /// wherever it has just been moved.
+    #[test]
+    fn a_torn_off_panel_still_grows_to_fit_its_tools() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 200.0), egui::vec2(1800.0, 900.0));
+        let drawn = [900.0, 400.0, 150.0, 120.0];
+        let fit = body_fit(drawn, 150.0, 200.0);
+        let moved = [800.0, 400.0, 150.0, 120.0];
+        let r = fitted_ribbon_rect(drawn, moved, &[fit], true, area).expect("a bigger window");
+        assert_eq!((r[0], r[1]), (800.0, 400.0), "where it was moved to");
+        assert!((r[2] - (200.0 + 2.0)).abs() < 1.0, "as wide as its widest column: {r:?}");
+        assert!((r[3] - (120.0 + 150.0 - 89.0)).abs() < 1.0, "as tall as its tools: {r:?}");
     }
 }
