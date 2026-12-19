@@ -1475,6 +1475,7 @@
 	Maximize	Maximizar
 	Restore Down	Restaurar
 	DraftCraft and the DraftCraft logo are trademarks of DraftCraft Engineering Ventures.	DraftCraft y el logotipo de DraftCraft son marcas comerciales de DraftCraft Engineering Ventures.
+	Copyright (c) 2026 DraftCraft Engineering Ventures, founded by SkryxDev and WithShalom Studios.	Copyright (c) 2026 DraftCraft Engineering Ventures, fundada por SkryxDev y WithShalom Studios.
 	Conic	Cónica
 	Spline Fit	Spline por ajuste
 	Spline CV	Spline por vértices de control
@@ -2013,3 +2014,50 @@
 	A new drawing in feet	Un dibujo nuevo en pies
 	Imperial (feet)	Imperial (pies)
 	Metric (metres)	Métrico (metros)
+	Not saved	No se guardó
+	Connect AI (MCP)...	Conectar IA (MCP)...
+	Connect AI (MCP)	Conectar IA (MCP)
+	Connect AI	Conectar IA
+	AI	IA
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	Las apps de IA como Claude, ChatGPT y Cursor pueden dibujar y editar en DraftCraft mediante MCP.
+	Allow AI apps to connect	Permitir que las apps de IA se conecten
+	On: AI apps reach DraftCraft at {address}.	Activado: las apps de IA llegan a DraftCraft en {address}.
+	Off: AI apps can't reach DraftCraft.	Desactivado: las apps de IA no pueden llegar a DraftCraft.
+	Add DraftCraft to an AI app	Agregar DraftCraft a una app de IA
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	Un clic agrega DraftCraft a la configuración MCP de la app. Después reinicia la app: abrirá DraftCraft cuando lo necesite.
+	Copy Claude Code command	Copiar comando de Claude Code
+	Copy MCP settings	Copiar configuración MCP
+	DraftCraft can't listen for AI apps: {error}	DraftCraft no puede escuchar a las apps de IA: {error}
+	Added to {app}. Restart {app} to use DraftCraft.	Agregado a {app}. Reinicia {app} para usar DraftCraft.
+	Couldn't add DraftCraft to {app}: {error}	No se pudo agregar DraftCraft a {app}: {error}
+	Copied. Paste it in a terminal and press Return.	Copiado. Pégalo en una terminal y presiona Enter.
+	Copied. Paste it into your AI app's MCP settings.	Copiado. Pégalo en la configuración MCP de tu app de IA.
+	Grid	Rejilla
+	Polar Angle Settings	Parámetros de ángulo polar
+	Clear All	Borrar todo
+	Object snap modes	Modos de referencia a objetos
+	Show in Finder	Mostrar en Finder
+	Show in Explorer	Mostrar en el Explorador
+	Open Containing Folder	Abrir carpeta contenedora
+	Open Read-Only	Abrir como solo lectura
+	Unpin from List	Desanclar de la lista
+	Pin to List	Anclar a la lista
+	Copy Full Path	Copiar ruta completa
+	Remove from List	Quitar de la lista
+	Just now	Justo ahora
+	{n} min ago	hace {n} min
+	{n} h ago	hace {n} h
+	Yesterday	Ayer
+	{n} days ago	hace {n} días
+	DWG drawing	Dibujo DWG
+	DXF drawing	Dibujo DXF
+	{ext} file	Archivo {ext}
+	Previews	Vistas previas
+	{name} was not found: it was moved, renamed or deleted.	No se encontró {name}: se movió, se cambió de nombre o se eliminó.
+	Path copied.	Ruta copiada.
+	More	Más
+	File not found	Archivo no encontrado
+	{name} Properties	Propiedades de {name}
+	Size	Tamaño
+	Modified	Modificado
+	Created	Creado

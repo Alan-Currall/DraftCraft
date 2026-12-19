@@ -11,12 +11,58 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+## 3.3.1
+
+### New
+- The Start page shows a preview of each recent drawing, as cards or as a list with the date and size; pinned drawings stay at the top.
+- Right-click a recent drawing on the Start page, or click its "⋯" button, to open it, open it read-only, pin it, copy its full path, show it in Finder or Explorer, see its properties, or remove it from the list. A drawing that was moved or deleted says so.
+- A drawing opened read-only is never saved over its file: Save asks for a new name, and the tab and title bar say "Read-only".
+
+### Improved
+- Drafting Settings has tabs: Snap and Grid, Polar Tracking, Object Snap and Dynamic Input, with switches, and each object snap mode shows the symbol it is marked with; Select All and Clear All set every mode at once.
+- Connect AI and the "Save changes?" box have a clearer layout, and the "Save changes?" box is fully translated.
+- Every window has a darker title bar, rounder corners and a soft shadow, and buttons, fields and menus are a little roomier.
+
+## 3.3.0
+
+### New
+- Connect AI (MCP), in the Tools menu and on the Add-ins tab: one switch lets AI apps such as Claude, ChatGPT and Cursor draw and edit in DraftCraft, with no command-line options, and one click adds DraftCraft to Claude Desktop, Cursor or Codex, or copies the setup for Claude Code and other apps. The AI app opens DraftCraft when it needs it, on macOS, Windows and Linux.
+
+### Fixed
+- SWEEP along a path with sharp corners (a polyline or 3D polyline with corners) makes the solid, mitered at each corner, instead of failing.
+- A ball cut by two or more flat faces (a sphere intersected with a box, for example) opens again from DWG and DXF files, and is saved without its seam so it reads back whatever side the cuts are on.
+- Solids with round edges that are not plain cylinders, such as a tapered extrusion, an extruded arc, a partial revolve, a filleted box or a sweep round a corner, open in AutoCAD again from DWG and DXF files saved by DraftCraft, instead of being dropped as damaged.
+- DWG 2007 files with many objects open in AutoCAD without errors or recovery: AutoCAD looked for some objects in the wrong storage page, which in 3D drawings could lose every solid.
+- DXF 2000 files saved from a drawing that came from a newer AutoCAD open in AutoCAD again, instead of being refused with an error in the drawing header.
+- 3DSCALE, SCALE, MOVE and the other transforms refuse to make a solid larger than 10,000,000 or smaller than 0.000001 units, which couldn't be saved exactly, instead of making one that came back from the file as a mesh.
+
+## 3.2.1
+
+### Improved
+- DraftCraft now names DraftCraft Engineering Ventures as its maker in its installers, packages and About window, with SkryxDev and WithShalom Studios credited as its founders; your settings carry over.
+
+## 3.2.0
+
 ### New
 - Multiline text keeps its background mask from DXF and DWG files and draws it: the text sits on a filled box, in its own colour or the drawing background's, that covers what is behind it, and the box is saved again in DXF and DWG.
 - Text and attribute definitions have their own Backwards and Upside down, as in AutoCAD: new text takes them from its text style, changing the style later leaves existing text as it is, and the Properties palette shows and sets them. Text read from DXF and DWG files with its own flags is drawn mirrored as saved.
 - New drawings can be in meters or feet, for construction and civil work: the Start page, Options and NEW offer them beside millimeters, centimeters and inches, with text, dimensions, hatches and linetypes sized to plot at 1:100 in meters and at 1" = 20' in feet.
+- DWG files from AutoCAD Release 11 and 12 open, with their layers, linetypes, text styles, blocks, lines, arcs, circles, text, attributes, polylines, solids, block references, dimensions and extended data; their drawing settings take DraftCraft's defaults, and the note on opening names anything left out.
+
+### Improved
+- Drawings are saved as DWG by default, also for those updating from an earlier version; Options ▸ Open and Save or File ▸ Default Save Format switches back to DXF, and that choice is kept.
 
 ### Fixed
+- DWG files from AutoCAD Release 11 and 12 open with their linetypes' real dash patterns; every linetype read with twelve wrong dashes before.
+- Page setups are kept when a DWG is saved at another DWG version, for example a 2000 drawing saved as 2018.
+- Fields are kept intact when a 2007 or later drawing is saved as a 2000 or 2004 DWG, and a DWG no longer lists fields it doesn't hold.
+- A material's self-illumination is kept when a DWG is saved again.
+- After renaming a text style or a block, a saved drawing no longer names the old one as its dimension text style or arrowhead, and the separate-arrowheads setting follows the current dimension style.
+- Justified text is placed again when its text style's font changes, not left where the old font put it.
+- Save As from the warning that a DWG save would leave things out now suggests DXF, which keeps them.
+- Tool Palettes, QuickCalc, DesignCenter, the Sheet Set Manager and Help open beside the ViewCube and the navigation bar instead of on top of them, so the ViewCube no longer seems to vanish when one of them opens; a palette left over the ViewCube is moved aside when it is opened again.
+- Each layout keeps its own UCS when a DWG is opened, and a saved drawing's paper space UCS is the current layout's, so AutoCAD no longer opens a layout in a UCS it was changed from; an orthographic UCS (Top, Front…) is no longer named after the UCS was turned away from it.
+- Save As no longer seems to do nothing for STEP, ACIS or NC1: it offers STEP and ACIS only for drawings with 3D solids, no longer lists other commands' file types, and says in a message why a chosen type can't be saved.
 - Some STEP files with curved spline faces open again instead of being refused with "unordered knots".
 - HATCH by picking an internal point keeps the arcs of its boundary: a hatch in a circle is two half circles, not 100 short lines, so AREA and the pattern origin are exact. BOUNDARY keeps the arcs too, and an associative hatch keeps them when its objects move.
 - One hatch picked both inside a shape and around it fills both, and AREA on a hatch measures what is filled, also where an island touches the outer boundary.
@@ -26,6 +72,29 @@ How to write it (see AGENTS.md):
 - DWG files open with their draw order: objects sent to the back or brought to the front with DRAWORDER are drawn in that order, as they already were from DXF.
 - DXF files whose lines end with a carriage return alone, as some programs write them, open instead of failing with "bad group code".
 - The note on what a DWG file left out no longer counts objects left over from deleted blocks and polylines, which no program shows, as something saving would lose.
+- Circles, arcs, polylines, solids and block references drawn in a side or tilted plane keep that plane when the drawing is saved as DXF or DWG, instead of being laid flat in the XY plane.
+- Dimensions not changed since the file was opened keep their text position and measured value when saved again.
+- Settings DraftCraft doesn't use itself, such as ISOLINES, the plot style table, XCLIPFRAME and the paper limits, are saved back as the file had them instead of being reset.
+- A drawing saved while a layout is shown opens in other programs on that layout, as AutoCAD saves it.
+- An attribute on layer 0 in a block reference on another layer stays on layer 0 when the drawing is saved.
+- A table inside a block, such as a title block's, takes its table style's text height from DXF and DWG files, and keeps it when saved.
+- Annotative text and other annotative objects inside blocks keep their annotation scales when the drawing is saved.
+- The current multiline style and the Continuous linetype keep the spelling the file gave them when the drawing is saved again.
+- Materials with colours, maps or other settings of their own are read from DWG files and kept when the drawing is saved, together with the layers that use them and the current material; a DXF's materials are kept when it is saved as DWG.
+- DWG files keep their sun settings, render presets and page setups (with the view each page setup plots) when the drawing is saved as DWG or DXF, and a DXF's are kept when it is saved as DWG.
+- Fields in DWG files (text that shows a drawing property, the date or the sheet number) are kept when the drawing is saved as DWG or DXF, and a DXF's fields are kept when it is saved as DWG.
+- Image definitions no image uses, which AutoCAD lists as unreferenced in External References, are kept when a DWG or DXF drawing is saved.
+- The note on what a DWG file left out no longer counts the annotative setting of objects, which is read.
+- 3D solids AutoCAD saved without isolines open from DWG 2013 and later instead of being left out, and every solid keeps its identifier when the drawing is saved.
+- Saving as DWG keeps the link between each raster image and its image definition (the image definition reactor), which was left out.
+- Data other programs keep with a layout (its extension dictionary, such as a page setup) is kept when a DWG or DXF drawing is saved; it was left out.
+- Plot style names that no layer or object uses are kept when a DWG or DXF drawing is saved, in the file's order; only the names in use were saved.
+- Centred, right-aligned and other justified text, attribute definitions and attributes in DWG and DXF files no longer move when the drawing is saved without changing them; some moved because AutoCAD's fonts are wider or narrower than DraftCraft's.
+- References to annotation scales that DraftCraft keeps without modelling, such as the scale lists of annotative objects from AutoCAD, still name their scales after saving as DWG or DXF; they were cleared.
+- Visual styles in DXF files of AutoCAD 2010 from some other programs are kept when the drawing is saved as DWG; they were left out.
+- Dimension settings a drawing overrides without saving them in its dimension style (in AutoCAD, the style shown as "<style overrides>") are kept when the drawing is saved as DWG or DXF, so AutoCAD draws new dimensions at the same size as before; the style's own values were saved instead. Editing the style in DraftCraft still makes its values current.
+- More of a drawing's settings are kept when a DWG or DXF drawing is saved as DXF, among them paper space's UCS, the orthographic UCS origins, text quality and stacking, limit checking and some dimension settings; they were reset to their defaults.
+- Saving a DWG or DXF keeps the linetypes the drawing's dimension settings name for new dimension and extension lines.
 
 ## 3.1.1
 

@@ -1475,6 +1475,7 @@
 	Maximize	הגדלה
 	Restore Down	שחזור גודל
 	DraftCraft and the DraftCraft logo are trademarks of DraftCraft Engineering Ventures.	DraftCraft והלוגו של DraftCraft הם סימנים מסחריים של DraftCraft Engineering Ventures.
+	Copyright (c) 2026 DraftCraft Engineering Ventures, founded by SkryxDev and WithShalom Studios.	זכויות יוצרים (c) 2026 DraftCraft Engineering Ventures, שנוסדה על ידי SkryxDev ו-WithShalom Studios.
 	Conic	חתך חרוט
 	Spline Fit	ספליין התאמה
 	Spline CV	ספליין קודקודי בקרה
@@ -2013,3 +2014,50 @@
 	A new drawing in feet	שרטוט חדש ברגל
 	Imperial (feet)	אימפריאלי (רגל)
 	Metric (metres)	מטרי (מטרים)
+	Not saved	לא נשמר
+	Connect AI (MCP)...	חיבור בינה מלאכותית (MCP)...
+	Connect AI (MCP)	חיבור בינה מלאכותית (MCP)
+	Connect AI	חיבור בינה מלאכותית
+	AI	בינה מלאכותית
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	יישומי בינה מלאכותית כמו Claude,‏ ChatGPT ו-Cursor יכולים לשרטט ולערוך ב-DraftCraft באמצעות MCP.
+	Allow AI apps to connect	לאפשר ליישומי בינה מלאכותית להתחבר
+	On: AI apps reach DraftCraft at {address}.	פועל: יישומי בינה מלאכותית מגיעים ל-DraftCraft בכתובת {address}.
+	Off: AI apps can't reach DraftCraft.	כבוי: יישומי בינה מלאכותית אינם יכולים להגיע ל-DraftCraft.
+	Add DraftCraft to an AI app	הוספת DraftCraft ליישום בינה מלאכותית
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	לחיצה אחת מוסיפה את DraftCraft להגדרות ה-MCP של היישום. לאחר מכן יש להפעיל מחדש את היישום: הוא יפתח את DraftCraft כשיצטרך.
+	Copy Claude Code command	העתקת הפקודה ל-Claude Code
+	Copy MCP settings	העתקת הגדרות MCP
+	DraftCraft can't listen for AI apps: {error}	DraftCraft אינו יכול להאזין ליישומי בינה מלאכותית: {error}
+	Added to {app}. Restart {app} to use DraftCraft.	נוסף ל-{app}. יש להפעיל מחדש את {app} כדי להשתמש ב-DraftCraft.
+	Couldn't add DraftCraft to {app}: {error}	לא ניתן להוסיף את DraftCraft ל-{app}: {error}
+	Copied. Paste it in a terminal and press Return.	הועתק. יש להדביק במסוף וללחוץ Return.
+	Copied. Paste it into your AI app's MCP settings.	הועתק. יש להדביק בהגדרות ה-MCP של יישום הבינה המלאכותית.
+	Grid	רשת
+	Polar Angle Settings	הגדרות זווית קוטבית
+	Clear All	נקה הכול
+	Object snap modes	מצבי הצמדה לאובייקטים
+	Show in Finder	הצג ב-Finder
+	Show in Explorer	הצג בסייר הקבצים
+	Open Containing Folder	פתח את התיקייה
+	Open Read-Only	פתח לקריאה בלבד
+	Unpin from List	בטל הצמדה לרשימה
+	Pin to List	הצמד לרשימה
+	Copy Full Path	העתק נתיב מלא
+	Remove from List	הסר מהרשימה
+	Just now	הרגע
+	{n} min ago	לפני {n} דק׳
+	{n} h ago	לפני {n} שע׳
+	Yesterday	אתמול
+	{n} days ago	לפני {n} ימים
+	DWG drawing	שרטוט DWG
+	DXF drawing	שרטוט DXF
+	{ext} file	קובץ {ext}
+	Previews	תצוגות מקדימות
+	{name} was not found: it was moved, renamed or deleted.	{name} לא נמצא: הוא הועבר, שונה שמו או נמחק.
+	Path copied.	הנתיב הועתק.
+	More	עוד
+	File not found	הקובץ לא נמצא
+	{name} Properties	מאפייני {name}
+	Size	גודל
+	Modified	שונה
+	Created	נוצר

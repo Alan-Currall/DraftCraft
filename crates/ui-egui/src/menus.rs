@@ -18,6 +18,8 @@ const RECENT_CLEAR: &str = "ui.recent.clear";
 /// UI-only commands: (id, label, menu path, shortcut).
 pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.spacemouse", "3D Mouse...", &["Tools", "3D Mouse..."], None),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("ui.dialog.agents", "Connect AI (MCP)...", &["Tools", "Connect AI (MCP)..."], None),
     ("ui.spacemouse.calibrate", "Calibrate 3D Mouse", &[], None),
     ("ui.spacemouse.navigate", "3D Mouse Navigation", &[], None),
     ("ui.dock", "Arrange Panel", &[], None),
@@ -446,7 +448,8 @@ fn should_pick_file_path(id: &str, params: &Value) -> bool {
 /// content asks first. `None` lets the engine save. JSON calls carry params and never get here;
 /// they report the loss in their result instead.
 fn user_qsave(app: &mut CadApp) -> Option<Result<Value, String>> {
-    if app.session.state().is_ok_and(|s| s.path.is_none()) {
+    // No file yet, or opened read-only: Save asks where to save, as Save As does.
+    if app.session.state().is_ok_and(|s| s.path.is_none() || s.read_only) {
         return run_ui_command(app, "ui.saveas", &Value::Null);
     }
     app.hold_lossy_save().then_some(Ok(Value::Null))
@@ -579,14 +582,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             }
             Ok(Value::Null)
         }
-        "ui.saveas" | "saveas" if no_path => {
-            let title = app.session.state().map(|s| s.title.clone()).ok();
-            let name = app.ui.save_format.suggested_name(title.as_deref());
-            if let Some(p) = app.services.pick_save.as_ref().and_then(|f| f(&name)) {
-                return Some(app.session.execute("saveas", &saveas_params(&app.ui, &app.session, &p)).map_err(|e| e.to_string()));
-            }
-            Ok(Value::Null)
-        }
+        "ui.saveas" | "saveas" if no_path => return user_saveas(app, params),
         "qsave" if no_path => return user_qsave(app),
         // EXPORTPDF from the menu or typed: ask where to save the PDF (PLOT and PRINT open the Plot
         // dialog, `managers::route`). JSON calls (scripts, control channel, MCP) always carry
@@ -663,6 +659,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         | "ui.dialog.blocks"
         | "ui.dialog.dsettings"
         | "ui.dialog.about"
+        | "ui.dialog.agents"
         | "ui.dialog.commands"
         | "ui.dialog.qselect"
         | "ui.dialog.parameters"
@@ -744,6 +741,43 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
 
 /// SAVEAS parameters for a path picked in the Save dialog: a drawing that has no file yet is saved
 /// in the default save version; one opened from a file keeps that file's version.
+/// Save As from the menu or typed: the file dialog with the types this drawing can be saved as,
+/// then SAVEAS. A refusal is shown in a message box ([`crate::save_loss::refused`]) as well as on
+/// the command line. `params` may carry `format` ("dxf" or "dwg"), which the dialog suggests in
+/// place of the default save format: the save-loss warning's Save As... asks for DXF, the format
+/// it says keeps what the save would remove.
+fn user_saveas(app: &mut CadApp, params: &Value) -> Option<Result<Value, String>> {
+    let format = params.get("format").and_then(Value::as_str).and_then(crate::SaveFormat::parse).unwrap_or(app.ui.save_format);
+    let title = app.session.state().map(|s| s.title.clone()).ok();
+    let types = app.session.state().map(|st| draftcraft_engine::cmd::file::save_as_types(st.drawing())).unwrap_or_default();
+    let (name, types) = save_as_offer(format, title.as_deref(), types);
+    let picked = match (&app.services.pick_save_as, &app.services.pick_save) {
+        (Some(f), _) => f(&name, &types),
+        (None, Some(f)) => f(&name),
+        (None, None) => None,
+    };
+    let Some(p) = picked else { return Some(Ok(Value::Null)) };
+    let r = app.session.execute("saveas", &saveas_params(&app.ui, &app.session, &p)).map_err(|e| e.to_string());
+    if let Err(e) = &r {
+        app.save_refused = Some(e.strip_prefix("invalid parameters for `saveas`: ").unwrap_or(e).to_string());
+    }
+    Some(r)
+}
+
+/// What the Save As dialog offers for `format`: the suggested name and the file types, with
+/// `format`'s type moved first (the dialog's selected filter); the others keep their order.
+fn save_as_offer(
+    format: crate::SaveFormat,
+    title: Option<&str>,
+    mut types: Vec<(&'static str, &'static str)>,
+) -> (String, Vec<(&'static str, &'static str)>) {
+    if let Some(i) = types.iter().position(|(_, e)| e.eq_ignore_ascii_case(format.as_str())) {
+        let t = types.remove(i);
+        types.insert(0, t);
+    }
+    (format.suggested_name(title), types)
+}
+
 fn saveas_params(ui: &crate::UiState, session: &draftcraft_engine::Session, path: &str) -> Value {
     let untitled = session.state().is_ok_and(|s| s.path.is_none());
     match crate::SaveVersion::parse(&ui.save_version) {
@@ -1219,6 +1253,22 @@ mod tests {
             }
         }
         Some(egui::KeyboardShortcut::new(m, egui::Key::from_name(key)?))
+    }
+
+    /// Save As puts the asked-for format's type first and names the file in it; the rest keep
+    /// their order.
+    #[test]
+    fn save_as_offer_puts_the_asked_for_format_first() {
+        use crate::SaveFormat;
+        let types = vec![("Drawing (DWG)", "dwg"), ("Drawing (DXF)", "dxf"), ("SVG", "svg")];
+        let (name, offered) = super::save_as_offer(SaveFormat::Dxf, Some("plan.dwg"), types.clone());
+        assert_eq!(name, "plan.dxf");
+        assert_eq!(offered, vec![("Drawing (DXF)", "dxf"), ("Drawing (DWG)", "dwg"), ("SVG", "svg")]);
+        let (name, offered) = super::save_as_offer(SaveFormat::Dwg, Some("plan.dxf"), types.clone());
+        assert_eq!(name, "plan.dwg");
+        assert_eq!(offered, types);
+        let (_, offered) = super::save_as_offer(SaveFormat::Dxf, None, vec![("PNG", "png")]);
+        assert_eq!(offered, vec![("PNG", "png")], "a format not offered changes nothing");
     }
 
     #[test]

@@ -1246,6 +1246,7 @@
 	Dimension Objects Only	Только размерные объекты
 	Discard	Отменить изменения
 	DraftCraft and the DraftCraft logo are trademarks of DraftCraft Engineering Ventures.	DraftCraft и логотип DraftCraft являются товарными знаками DraftCraft Engineering Ventures.
+	Copyright (c) 2026 DraftCraft Engineering Ventures, founded by SkryxDev and WithShalom Studios.	© 2026 DraftCraft Engineering Ventures, основатели — SkryxDev и WithShalom Studios.
 	DraftCraft keeps these preferences, object snap modes and drafting toggles for your user account and restores them when it starts.	DraftCraft хранит эти настройки, режимы объектной привязки и переключатели рисования для вашей учетной записи и восстанавливает их при запуске.
 	Drag Dynamic Grip	Перетащить динамическую ручку
 	Drawing Recovery Manager...	Диспетчер восстановления чертежей...
@@ -1770,3 +1771,54 @@
 	Metric (metres)	Метрическая (метры)
 	Metric	Метрическая
 	Imperial	Британская
+	Not saved	Не сохранено
+	Connect AI (MCP)...	Подключить ИИ (MCP)...
+	Connect AI (MCP)	Подключить ИИ (MCP)
+	Connect AI	Подключить ИИ
+	AI	ИИ
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	ИИ-приложения, такие как Claude, ChatGPT и Cursor, могут чертить и редактировать в DraftCraft через MCP.
+	Allow AI apps to connect	Разрешить подключение ИИ-приложений
+	On: AI apps reach DraftCraft at {address}.	Включено: ИИ-приложения подключаются к DraftCraft по адресу {address}.
+	Off: AI apps can't reach DraftCraft.	Выключено: ИИ-приложения не могут подключиться к DraftCraft.
+	Add DraftCraft to an AI app	Добавить DraftCraft в ИИ-приложение
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	Один щелчок добавляет DraftCraft в настройки MCP приложения. Затем перезапустите приложение: оно само откроет DraftCraft, когда понадобится.
+	Copy Claude Code command	Копировать команду для Claude Code
+	Copy MCP settings	Копировать настройки MCP
+	DraftCraft can't listen for AI apps: {error}	DraftCraft не может принимать подключения ИИ-приложений: {error}
+	Added to {app}. Restart {app} to use DraftCraft.	Добавлено в {app}. Перезапустите {app}, чтобы использовать DraftCraft.
+	Couldn't add DraftCraft to {app}: {error}	Не удалось добавить DraftCraft в {app}: {error}
+	Copied. Paste it in a terminal and press Return.	Скопировано. Вставьте в терминал и нажмите Return.
+	Copied. Paste it into your AI app's MCP settings.	Скопировано. Вставьте в настройки MCP вашего ИИ-приложения.
+	Y	Y
+	Grid	Сетка
+	Polar Angle Settings	Настройки полярных углов
+	Clear All	Очистить все
+	Object snap modes	Режимы объектной привязки
+	Show in Finder	Показать в Finder
+	Show in Explorer	Показать в проводнике
+	Open Containing Folder	Открыть папку с файлом
+	Open Read-Only	Открыть только для чтения
+	Unpin from List	Открепить от списка
+	Pin to List	Закрепить в списке
+	Copy Full Path	Копировать полный путь
+	Remove from List	Удалить из списка
+	Just now	Только что
+	{n} min ago	{n} мин назад
+	{n} h ago	{n} ч назад
+	Yesterday	Вчера
+	{n} days ago	{n} дн. назад
+	DWG drawing	Чертеж DWG
+	DXF drawing	Чертеж DXF
+	{ext} file	Файл {ext}
+	Previews	Миниатюры
+	{name} was not found: it was moved, renamed or deleted.	{name} не найден: файл перемещен, переименован или удален.
+	Path copied.	Путь скопирован.
+	More	Еще
+	File not found	Файл не найден
+	{name} Properties	Свойства: {name}
+	Size	Размер
+	Modified	Изменен
+	Created	Создан
+	Save changes to {name}?	Сохранить изменения в {name}?
+	Your changes will be lost if you don't save them.	Если не сохранить изменения, они будут потеряны.
+	Don't Save	Не сохранять

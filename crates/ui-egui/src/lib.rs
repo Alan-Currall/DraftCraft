@@ -12,12 +12,14 @@
 /// newest release [`updates_ui`] offers, with its 128 px icon and accent colour.
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/dev.skryx.draftcraft.png")),
+    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/dev.draftcraft.draftcraft.png")),
     accent: Some([0x3e, 0xa6, 0xe8]),
-    developer: "SkryxDev",
+    developer: "DraftCraft Engineering Ventures",
     ..craft_update::app::App::new("draftcraft", "DraftCraft", "Computer-aided design and drafting", "DraftCraft-DEV/DraftCraft")
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agents;
 pub mod aliasdlg;
 pub mod animation;
 pub mod autosave;
@@ -73,7 +75,9 @@ pub mod save_loss;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod self_update;
 pub mod shortcut_menus;
+pub mod start_recent;
 pub mod theme;
+pub mod ui_kit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
 pub mod viewcube;
@@ -97,6 +101,10 @@ pub use control::{ControlRequest, ControlResponse, PendingReply};
 
 /// The host storage key for [`CadApp::prefs_json`].
 pub const PREFS_KEY: &str = "draftcraft.prefs";
+
+/// Marks stored settings whose `saveFormat` is the user's own. Settings without it come from builds
+/// that stored the old DXF default for everyone, and get DWG once ([`CadApp::load_prefs`]).
+const SAVE_FORMAT_SET: u64 = 2;
 
 /// How many recently opened drawings are kept (AutoCAD's default for its file history).
 pub const RECENT_FILES: usize = 9;
@@ -150,11 +158,18 @@ pub struct UiState {
     pub animations: animation::AnimationPref,
     /// The format Save As suggests: "dxf" or "dwg", for new drawings and opened files alike.
     pub save_format: SaveFormat,
+    /// Connect AI (MCP): AI apps may reach DraftCraft (its control channel opens at every start).
+    pub agents: bool,
     /// The version Save As writes for a drawing that has no file yet ("2000" … "2018"); a
     /// drawing opened from a file keeps that file's version.
     pub save_version: String,
     /// Drawings opened from a path, newest first (File ▸ Open Recent and the Start page).
     pub recent_files: Vec<String>,
+    /// Drawings pinned to the top of the Start page's list; they stay when newer files push
+    /// them off the recent ones.
+    pub pinned_files: Vec<String>,
+    /// The Start page lists recent drawings as rows instead of preview cards.
+    pub start_list_view: bool,
     /// The folder the last APPLOAD file came from: the next pick starts there.
     pub last_lisp_dir: Option<String>,
     /// The Quick Access Toolbar's commands (CUI); `None`: the standard ones.
@@ -177,9 +192,10 @@ pub use draftcraft_engine::cmd::file::Version as SaveVersion;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SaveFormat {
-    /// DraftCraft's native format, and the default.
-    #[default]
     Dxf,
+    /// The default: AutoCAD's own format, which DraftCraft reads and writes with as little loss
+    /// as DXF (see `docs/dwg-fidelity.md`).
+    #[default]
     Dwg,
 }
 
@@ -247,8 +263,11 @@ impl Default for UiState {
             theme: theme::ThemePref::default(),
             animations: animation::AnimationPref::default(),
             save_format: SaveFormat::default(),
+            agents: false,
             save_version: SaveVersion::default().year().to_string(),
             recent_files: Vec::new(),
+            pinned_files: Vec::new(),
+            start_list_view: false,
             last_lisp_dir: None,
             qat: None,
             hidden_tabs: Vec::new(),
@@ -264,6 +283,11 @@ impl Default for UiState {
 pub struct Services {
     pub pick_open: Option<Box<dyn Fn() -> Option<String>>>,
     pub pick_save: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    /// Save As's file dialog: the suggested name and the file types to offer, as (label,
+    /// extension) (`draftcraft_engine::cmd::file::save_as_types`). `None` falls back to
+    /// [`Self::pick_save`].
+    #[allow(clippy::type_complexity)]
+    pub pick_save_as: Option<Box<dyn Fn(&str, &[(&'static str, &'static str)]) -> Option<String>>>,
     /// Pick a `.lsp` file for APPLOAD, starting in the given folder (empty for the default one).
     /// `None` where there is no native file dialog: the desktop without one asks for the name,
     /// and the web (no file system) says to drop the file (`no_file_system`).
@@ -306,10 +330,15 @@ pub struct CadApp {
     pub objscale_dlg: Option<crate::objscale::State>,
     /// Drawings being read on worker threads ([`opening`]).
     pub opening: opening::Opening,
+    /// The Start page's previews of recent drawings and its Properties window ([`start_recent`]).
+    pub start_recent: start_recent::Recent,
     pub integrated_titlebar: bool,
     /// DraftCraft draws the window's title bar, with the menu bar in it ([`window_frame`]): Windows.
     pub own_window_frame: bool,
     control_rx: Option<Receiver<ControlRequest>>,
+    /// Connect AI (MCP): the control channel opened from the app ([`agents`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub agents: agents::State,
     /// Fresh surface and identity snapshot (see [`capture`]).
     pub(crate) capture_geometry: Option<capture::CaptureGeometry>,
     /// Monotonic surface epoch, bumped whenever the window/viewport geometry changes.
@@ -333,6 +362,9 @@ pub struct CadApp {
     /// A panel opened from a menu or command, whose floating window comes to the front on the
     /// next frame (craft-ui's `DockArea::raise_panel`).
     pub raise_panel: Option<docking::Panel>,
+    /// The on-demand palettes opened this session; one saved over the ViewCube is moved aside
+    /// only the first time (`docking::open_on_demand`).
+    pub(crate) palettes_placed: Vec<docking::Panel>,
     /// An on-demand palette whose tab/title × was clicked this frame, closed after the dock is drawn.
     pub(crate) pending_palette_close: Option<docking::Panel>,
     /// One synthetic batch has been put into `RawInput` and is waiting for a real `App::ui` call.
@@ -372,6 +404,8 @@ pub struct CadApp {
     pub closing: Option<closing::Closing>,
     /// A save waiting for an answer about the content the file can't keep ([`save_loss`]).
     pub save_loss: Option<save_loss::Pending>,
+    /// Why the last Save As from a dialog wrote nothing, shown until dismissed ([`save_loss::refused`]).
+    pub save_refused: Option<String>,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
     pub save_loss_accepted: Option<save_loss::Accepted>,
     /// Autosave (desktop; `None` until [`Self::enable_autosave`]).
@@ -428,9 +462,12 @@ impl CadApp {
             status: None,
             objscale_dlg: None,
             opening: opening::Opening::default(),
+            start_recent: start_recent::Recent::default(),
             integrated_titlebar: false,
             own_window_frame: false,
             control_rx: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: agents::State::default(),
             capture_geometry: None,
             capture_epoch: 0,
             capture_identity_epoch: 0,
@@ -441,6 +478,7 @@ impl CadApp {
             forwarded_modifiers: None,
             restore_modifiers: None,
             raise_panel: None,
+            palettes_placed: Vec::new(),
             pending_palette_close: None,
             synthetic_injected: false,
             synthetic_held: egui::Modifiers::NONE,
@@ -460,6 +498,7 @@ impl CadApp {
             quit_confirmed: false,
             closing: None,
             save_loss: None,
+            save_refused: None,
             save_loss_accepted: None,
             autosave: None,
             recovery: autosave::Recovery::default(),
@@ -507,6 +546,11 @@ impl CadApp {
 
     pub fn with_control(mut self, rx: Receiver<ControlRequest>) -> Self {
         self.control_rx = Some(rx);
+        // Opened by the host (`--control`): it answers whatever the Connect AI switch says.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.agents.from_flag = true;
+        }
         self
     }
 
@@ -613,17 +657,25 @@ impl CadApp {
             "interfaceLanguage": self.ui.interface_language.code(),
             "interfaceFallback": self.ui.interface_fallback,
             "saveFormat": self.ui.save_format.as_str(),
+            "saveFormatSet": SAVE_FORMAT_SET,
             "saveVersion": self.ui.save_version,
             "quickcalc": self.quickcalc.prefs(),
             "toolPalettes": self.side_palettes.tool_palettes.prefs(),
             "blocksPalette": self.side_palettes.blocks.prefs(),
             "blocksExplode": self.ui.blocks_explode,
+            "agents": self.ui.agents,
         });
         if self.spacemouse.settings != spacemouse::Settings::default() {
             prefs["spacemouse"] = json!(self.spacemouse.settings);
         }
         if !self.ui.recent_files.is_empty() {
             prefs["recentFiles"] = json!(self.ui.recent_files);
+        }
+        if !self.ui.pinned_files.is_empty() {
+            prefs["pinnedFiles"] = json!(self.ui.pinned_files);
+        }
+        if self.ui.start_list_view {
+            prefs["startListView"] = json!(true);
         }
         if let Some(dir) = &self.ui.last_lisp_dir {
             prefs["lispDir"] = json!(dir);
@@ -645,6 +697,9 @@ impl CadApp {
         }
         if let Some(bp) = v.get("blocksPalette") {
             self.side_palettes.blocks.load_prefs(bp);
+        }
+        if let Some(on) = v.get("agents").and_then(Value::as_bool) {
+            self.ui.agents = on;
         }
         if let Some(be) = v.get("blocksExplode").and_then(Value::as_bool) {
             self.ui.blocks_explode = be;
@@ -671,7 +726,11 @@ impl CadApp {
                 }
             }
         }
-        if let Some(f) = v.get("saveFormat").and_then(Value::as_str).and_then(SaveFormat::parse) {
+        // Settings written before DWG became the default stored DXF for everyone, chosen or not, so
+        // they switch to DWG once; from then on the stored format is the user's own.
+        if let Some(f) = v.get("saveFormat").and_then(Value::as_str).and_then(SaveFormat::parse)
+            && v.get("saveFormatSet").and_then(Value::as_u64).is_some_and(|n| n >= SAVE_FORMAT_SET)
+        {
             self.ui.save_format = f;
         }
         if let Some(v) = v.get("saveVersion").and_then(Value::as_str).and_then(SaveVersion::parse) {
@@ -679,6 +738,13 @@ impl CadApp {
         }
         if let Some(files) = v.get("recentFiles").and_then(Value::as_array) {
             self.ui.recent_files = files.iter().filter_map(Value::as_str).filter(|p| !p.is_empty()).take(RECENT_FILES).map(str::to_string).collect();
+        }
+        if let Some(files) = v.get("pinnedFiles").and_then(Value::as_array) {
+            self.ui.pinned_files =
+                files.iter().filter_map(Value::as_str).filter(|p| !p.is_empty()).take(start_recent::MAX_PINNED).map(str::to_string).collect();
+        }
+        if let Some(list) = v.get("startListView").and_then(Value::as_bool) {
+            self.ui.start_list_view = list;
         }
         if let Some(dir) = v.get("lispDir").and_then(Value::as_str).filter(|d| !d.is_empty()) {
             self.ui.last_lisp_dir = Some(dir.to_string());
@@ -732,6 +798,23 @@ impl CadApp {
         }
     }
 
+    /// Open `path` read-only: it is never saved over (Open Read-Only on the Start page).
+    pub fn open_path_read_only(&mut self, path: &Path) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.start_recent.mark_read_only(path);
+            self.opening.start(path);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let r = match path.to_str() {
+                Some(text) => self.run("open", json!({ "path": text, "readOnly": true })),
+                None => Err(format!("open: {}: the path is not valid Unicode", path.display())),
+            };
+            self.opened(r);
+        }
+    }
+
     /// Add the files whose background read has finished; report the ones that failed as a failed
     /// OPEN is reported. Called every frame.
     pub fn finish_opening(&mut self) {
@@ -742,10 +825,22 @@ impl CadApp {
                 let path = path.to_string_lossy();
                 self.ui.recent_files.retain(|p| *p != path);
             }
+            let read_only = self.start_recent.take_read_only(&path);
             let r = match outcome {
                 Ok(f) => self.session.finish_open(f).map_err(|e| e.to_string()),
                 Err(e) => Err(e),
             };
+            // Open Read-Only on the Start page: the drawing is never saved over its file.
+            if read_only
+                && let Some(st) = r
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v.get("index"))
+                    .and_then(Value::as_u64)
+                    .and_then(|i| self.session.docs.get_mut(usize::try_from(i).ok()?))
+            {
+                st.read_only = true;
+            }
             if let Err(e) = &r {
                 self.session.echo(e.clone());
             }
@@ -1152,6 +1247,7 @@ impl CadApp {
         palettes::patterns::prompt_picker(self, ui.ctx());
         closing::prompt(self, ui.ctx());
         save_loss::prompt(self, ui.ctx());
+        save_loss::refused(self, ui.ctx());
         autosave::show(self, ui.ctx());
         autosave::gpu_notice(self, ui.ctx());
         autosave::failure_notice(self, ui.ctx());
@@ -1171,6 +1267,12 @@ impl CadApp {
                 continue;
             }
             let reply = req.reply.clone();
+            // Opened from Connect AI and switched off since: AI apps are told so.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !agents::answering(self) {
+                let _ = reply.send(json!({"ok": false, "error": agents::OFF}));
+                continue;
+            }
             match control::handle(self, ctx, &req) {
                 control::Outcome::Done(v) => {
                     let _ = reply.send(v);
@@ -1415,22 +1517,38 @@ mod tests {
     #[test]
     fn default_save_format_persists_and_names_new_drawings() {
         let mut a = app();
-        assert_eq!(a.ui.save_format, SaveFormat::Dxf, "default keeps DXF, DraftCraft's native format");
-        assert!(a.run("ui.saveformat", json!({ "format": "pdf" })).is_err());
-        assert_eq!(a.run("ui.saveformat", json!({ "format": "DWG" })).ok(), Some(json!({ "saveFormat": "dwg" })));
+        assert_eq!(a.ui.save_format, SaveFormat::Dwg, "new drawings save as DWG by default");
         assert_eq!(a.run("ui.saveformat", json!({})).ok(), Some(json!({ "saveFormat": "dwg" })), "no format: report it");
-        // Saved and restored by the host; bad values are ignored.
+        assert!(a.run("ui.saveformat", json!({ "format": "pdf" })).is_err());
+        assert_eq!(a.run("ui.saveformat", json!({ "format": "DXF" })).ok(), Some(json!({ "saveFormat": "dxf" })));
+        // Saved and restored by the host; bad values are ignored. A user who chose DXF keeps it.
         let mut b = app();
         b.load_prefs(&a.prefs_json());
-        assert_eq!(b.ui.save_format, SaveFormat::Dwg);
-        b.load_prefs(r#"{"saveFormat": "svg"}"#);
-        assert_eq!(b.ui.save_format, SaveFormat::Dwg);
-        // The menu items reach the same setting, and resetting the palettes keeps it.
-        b.start("ui.saveformat.dxf");
         assert_eq!(b.ui.save_format, SaveFormat::Dxf);
+        b.load_prefs(r#"{"saveFormat": "svg"}"#);
+        assert_eq!(b.ui.save_format, SaveFormat::Dxf);
+        // The menu items reach the same setting, and resetting the palettes keeps it.
         b.start("ui.saveformat.dwg");
-        b.start("ui.resetpalettes");
         assert_eq!(b.ui.save_format, SaveFormat::Dwg);
+        b.start("ui.saveformat.dxf");
+        b.start("ui.resetpalettes");
+        assert_eq!(b.ui.save_format, SaveFormat::Dxf);
+        // Settings with no save format (older or fresh) get the default.
+        let mut c = app();
+        c.load_prefs("{}");
+        assert_eq!(c.ui.save_format, SaveFormat::Dwg);
+        // Settings from before DWG was the default stored DXF for everyone: they switch to DWG once,
+        // and a later choice of DXF is kept from then on.
+        let mut d = app();
+        d.load_prefs(r#"{"saveFormat": "dxf", "saveVersion": "2018"}"#);
+        assert_eq!(d.ui.save_format, SaveFormat::Dwg, "an upgrade switches to DWG once");
+        d.start("ui.saveformat.dxf");
+        let mut e = app();
+        e.load_prefs(&d.prefs_json());
+        assert_eq!(e.ui.save_format, SaveFormat::Dxf, "the user's own choice after the switch is kept");
+        let mut f = app();
+        f.load_prefs(&e.prefs_json());
+        assert_eq!(f.ui.save_format, SaveFormat::Dxf, "and on every start after that");
         // Untitled drawings get the format's extension, and so do opened drawings (#2199).
         assert_eq!(SaveFormat::Dwg.suggested_name(Some("Drawing1")), "Drawing1.dwg");
         assert_eq!(SaveFormat::Dxf.suggested_name(Some("Drawing1")), "Drawing1.dxf");
