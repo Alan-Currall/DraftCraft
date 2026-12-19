@@ -9,7 +9,7 @@ every 3D pull request**: add the PR to the log, move finished items out of "Left
   works is `docs/solids.md`; the rules are `AGENTS.md` (they outrank both).
 - **Each pull request carries this file updated as if it were merged**, so every PR replaces the same
   document and the newest merged one is the record.
-- Last updated: 10 Dec 2026, with PR #108.
+- Last updated: 10 Dec 2026, with PR #197.
 
 ## Where we are
 
@@ -63,7 +63,7 @@ every 3D pull request**: add the PR to the log, move finished items out of "Left
 | #105 | STEP: pcurves traced for spline edges on spline faces (75 → 92 files open) |
 | #106 | STEP: solids healed when the kernel's healing build refuses them; errors say why (92 → 118) |
 | #107 | This roadmap; the older 3D handoffs folded into it and removed |
-| #108 | STEP: traced pcurves end exactly at their edge's end, so their knots stay in order (118 → 122) |
+| #197 | STEP: traced pcurves end exactly at their edge's end, so their knots stay in order (118 → 122) |
 | #112, #113, #115 | PRESSPULL height by click; ViewCube works from the plan view; 3.0.1 |
 | next | 3D interface plan, step 1: the Solid and Visualize tabs in 2D Drafting |
 | next | 3D interface plan, step 2: Home tab shows Sweep, Loft, Cone, Subtract, Intersect, Chamfer Edge |
@@ -111,7 +111,7 @@ In order of priority. Letters refer to Appendix B.
   pcurves as periodic, check the SAB tail. Needs an AutoCAD check.
 - **STEP files still refused (41 of 159):**
   - 27: the kernel's heal changes the topology and the gaps are wider than 0.01 mm, or the check fails.
-  - 12: a given pcurve's knots end up out of order. #108 fixes one cause: the tracer's last knot could round
+  - 12: a given pcurve's knots end up out of order. #197 fixes one cause: the tracer's last knot could round
     past the interval's end (4 files opened in its own run; count to be measured again on main).
   - 2: other pcurve failures.
 - **Move SolidCore forward** from `ffcd96e` to the latest, validated on the NC1 and STEP sets. The
