@@ -5,6 +5,7 @@ use draftcraft_ui_egui::{CadApp, Services};
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use serde_json::json;
 
 fn harness(app: CadApp) -> Harness<'static, CadApp> {
     let mut h = Harness::builder().with_size(vec2(1400.0, 900.0)).with_accessibility_check(false).build_ui_state(
@@ -87,6 +88,44 @@ fn dimension_keeps_running_dim_after_a_pick_from_its_list() {
     main.click();
     h.run();
     assert_eq!(running(&h), "dim", "the button still runs DIM");
+}
+
+/// The picks belong to the ribbon: Classic and Command Line, which show no ribbon, leave them as
+/// they are, and the modes with the ribbon show them again: 3D Modeling (built with solids), whose
+/// Home tab has the same Draw panel, and 2D Drafting.
+#[test]
+fn the_picks_come_back_with_the_ribbon_after_the_other_modes() {
+    let mut app = new_app();
+    app.ui.ribbon_picks.insert("circle".into(), "circle.2p".into());
+    let mut h = harness(app);
+    assert!(has(&h, "2-Point"));
+    for mode in ["Classic", "Command Line"] {
+        h.state_mut().run("workspace", json!({ "name": mode })).unwrap();
+        h.run();
+        assert!(!has(&h, "2-Point"), "{mode} shows no ribbon");
+        assert_eq!(h.state().ui.ribbon_picks.get("circle").map(String::as_str), Some("circle.2p"), "{mode} keeps the pick");
+    }
+    let with_ribbon: &[&str] = if cfg!(feature = "solids") { &["3D Modeling", "2D Drafting"] } else { &["2D Drafting"] };
+    for mode in with_ribbon {
+        h.state_mut().run("workspace", json!({ "name": mode })).unwrap();
+        h.run();
+        assert!(has(&h, "2-Point"), "{mode} shows the pick again");
+    }
+}
+
+/// Reset Palettes, and Reset Panel Layout, put the palettes and bars back, not the tools the split
+/// buttons show: those are the user's choice, as the Quick Access Toolbar is.
+#[test]
+fn reset_palettes_keeps_the_picks() {
+    let mut app = new_app();
+    app.ui.ribbon_picks.insert("circle".into(), "circle.2p".into());
+    let mut h = harness(app);
+    for reset in ["ui.resetpalettes", "ui.dock.reset"] {
+        h.state_mut().run(reset, json!({})).unwrap();
+        h.run();
+        assert_eq!(h.state().ui.ribbon_picks.get("circle").map(String::as_str), Some("circle.2p"), "{reset} keeps the pick");
+        assert!(has(&h, "2-Point"), "{reset}: the button still shows it");
+    }
 }
 
 #[test]
