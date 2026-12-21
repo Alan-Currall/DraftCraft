@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::file::base64_decode;
 use super::{CommandSpec, bad, f64_or, point_param, str_param};
-use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
+use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most image files loaded per drawing.
 const MAX_IMAGE_FILES: usize = 1000;
@@ -33,9 +33,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["iat"])
             .menu(&["Insert", "Raster Image Reference..."])
             .params(
-                "{path: PNG/JPEG/BMP/TIFF file (saved as given; a relative path is relative to this drawing's folder), pathType?: \"full\"|\"relative\"|\"none\", data?: base64 file contents \
-             (instead of reading `path`), at?: [x,y] lower-left corner, scale?: number (1: the image is one drawing unit wide), width?: \
-             width in drawing units (instead of `scale`), fit?: true (the default when neither `scale` nor `width` is given: the image \
+                "{path: PNG/JPEG/BMP/TIFF file (a relative path is relative to this drawing's folder), pathType?: \"full\" | \"relative\" | \
+             \"none\" (the path saved: the whole path, the way from this drawing's folder, or the file name; default: as given), data?: \
+             base64 file contents (instead of reading `path`), at?: [x,y] lower-left corner, scale?: number (1: the image is one \
+             drawing unit wide), width?: width in drawing units (instead of `scale`), fit?: true (the default when neither `scale` nor `width` is given: the image \
              fills most of the current view, centred in it unless `at` is given), rotation? (degrees), name? (default: the file name)} \
              → {name, handle, path, pixels: [w, h], size: [w, h]}",
             )
@@ -247,61 +248,99 @@ fn def_name(d: &Drawing, path: &str, wanted: &str) -> String {
 
 const ID: &str = "imageattach";
 
-fn to_saved_path(s: &Session, raw: &str, path_type: Option<&str>) -> String {
-    let Some(t) = path_type else {
-        return raw.to_string();
+/// The path saved with a file attached from `raw` (the path as picked or typed), by the `pathType`
+/// of `p`: `"full"` the whole path, `"relative"` the way to the file from the drawing's folder,
+/// `"none"` the file name alone (found next to the drawing). A relative `raw` is taken from the
+/// drawing's folder, where the file is read from. Without `pathType`, or when there is no way to
+/// tell (a relative path in a drawing not saved yet, a file on another drive than the drawing),
+/// the path is saved as given or whole. `cmd` names the command in an error.
+pub(crate) fn saved_path(s: &Session, cmd: &str, raw: &str, p: &Value) -> Result<String> {
+    let kind = match p.get("pathType") {
+        None | Some(Value::Null) => return Ok(raw.to_string()),
+        Some(v) => v.as_str().map(|k| k.trim().to_ascii_lowercase()),
     };
-    if t.eq_ignore_ascii_case("none") {
-        return std::path::Path::new(raw).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| raw.to_string());
-    }
-    if t.eq_ignore_ascii_case("relative") {
-        let host = s.state().ok().and_then(|st| st.path.clone());
-        if let Some(h) = host
-            && let Ok(abs_file) = std::path::absolute(raw)
-            && let Ok(abs_base) = std::path::absolute(&h)
-        {
-            return relative_path(&abs_file, &abs_base).unwrap_or_else(|| raw.to_string());
+    let host = s.state()?.path.clone();
+    let whole = || whole_path(raw, host.as_deref());
+    match kind.as_deref() {
+        Some("none") => Ok(raw.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(raw).to_string()),
+        Some("full") => Ok(whole().map_or_else(|| raw.to_string(), |f| f.to_string_lossy().into_owned())),
+        Some("relative") => {
+            let folder = host.as_deref().and_then(|h| std::path::absolute(h).ok()).and_then(|h| h.parent().map(lexical));
+            Ok(match (whole(), folder) {
+                (Some(file), Some(folder)) => relative_path(&file, &folder).unwrap_or_else(|| file.to_string_lossy().into_owned()),
+                (Some(file), None) => file.to_string_lossy().into_owned(),
+                (None, _) => raw.to_string(),
+            })
         }
-    }
-    // full: as absolute when possible, else as given; unknown: keep as given
-    if t.eq_ignore_ascii_case("full") {
-        std::path::absolute(raw).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| raw.to_string())
-    } else {
-        raw.to_string()
+        _ => Err(bad(cmd, "`pathType` must be \"full\", \"relative\" or \"none\"")),
     }
 }
 
-pub(crate) fn relative_path(file: &std::path::Path, base: &std::path::Path) -> Option<String> {
-    let mut file_components: Vec<_> = file.components().collect();
-    let mut base_components: Vec<_> = base.components().collect();
-    // On Windows, different prefixes (drive letters/UNC) cannot be relativized.
-    if cfg!(windows) {
-        use std::path::Component;
-        let f_root = file_components.first().and_then(|c| match c { Component::Prefix(p) => Some(*p), _ => None });
-        let b_root = base_components.first().and_then(|c| match c { Component::Prefix(p) => Some(*p), _ => None });
-        if f_root != b_root {
-            return None;
+/// The whole path of the file `raw` names in the drawing saved at `host`: `raw` itself when it is
+/// whole, else the file it is read from (beside the drawing), else where it would be. `None` when
+/// a relative path has no drawing folder to start from.
+fn whole_path(raw: &str, host: Option<&str>) -> Option<std::path::PathBuf> {
+    let given = std::path::Path::new(raw);
+    if given.is_absolute() {
+        return Some(given.to_path_buf());
+    }
+    let found = super::blocks::xref::find_file(raw, host).and_then(|f| std::path::absolute(f).ok());
+    found.or_else(|| crate::doc_path::resolve(raw, host.map(std::path::Path::new)).ok()).map(|f| lexical(&f))
+}
+
+/// `p` with each `.` left out and each `..` taking away the folder before it, as written (links
+/// are not followed).
+fn lexical(p: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            // Above the root is the root.
+            Component::ParentDir if out.has_root() => {}
+            other => out.push(other.as_os_str()),
         }
     }
-    // Drop common prefix
-    while !file_components.is_empty() && !base_components.is_empty() && file_components.first() == base_components.first() {
-        file_components.remove(0);
-        base_components.remove(0);
+    out
+}
+
+/// The way from `folder` to `file`, both whole paths, as AutoCAD writes a relative path: `.\` for
+/// the folder itself, `..\` for the one above it. `None` when they are on different drives or
+/// shares.
+fn relative_path(file: &std::path::Path, folder: &std::path::Path) -> Option<String> {
+    use std::path::Component;
+    let (file, folder) = (lexical(file), lexical(folder));
+    let f: Vec<Component> = file.components().collect();
+    let d: Vec<Component> = folder.components().collect();
+    // Windows names files without regard to case.
+    let same = |a: &Component, b: &Component| {
+        if cfg!(windows) { a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase() } else { a == b }
+    };
+    let root = |c: &[Component]| c.iter().take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir)).count();
+    let roots = root(&f);
+    if roots == 0 || roots != root(&d) || !f.iter().zip(&d).take(roots).all(|(a, b)| same(a, b)) {
+        return None;
     }
-    let mut rel = std::path::PathBuf::new();
-    for _ in 0..base_components.len() {
-        rel.push("..");
+    let common = f.iter().zip(&d).take_while(|(a, b)| same(a, b)).count();
+    let mut out = std::path::PathBuf::from(if common == d.len() { "." } else { "" });
+    for _ in common..d.len() {
+        out.push("..");
     }
-    for c in file_components {
-        rel.push(c.as_os_str());
+    for c in f.get(common..)? {
+        out.push(c.as_os_str());
     }
-    Some(rel.to_string_lossy().into_owned())
+    Some(out.to_string_lossy().into_owned())
 }
 
 pub(crate) fn run_imageattach(s: &mut Session, p: &Value) -> Result<Value> {
     let raw_path = str_param(p, "path").map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| bad(ID, "`path` is required"))?;
-    let saved_path = to_saved_path(s, raw_path, str_param(p, "pathType"));
-    let path = saved_path;
+    if raw_path.len() > MAX_PATH {
+        return Err(bad(ID, "`path` is too long"));
+    }
+    let path = saved_path(s, ID, raw_path, p)?;
     if path.len() > MAX_PATH {
         return Err(bad(ID, "`path` is too long"));
     }
@@ -461,13 +500,102 @@ fn describe(d: &Drawing, path: &str, host: Option<&str>) -> Value {
 
 // ---------------- interactive IMAGEATTACH ----------------
 
+/// The answers to the attach commands' path type prompt, and the `pathType` each stands for.
+const PATH_TYPES: [(&str, &str); 3] = [("Full", "full"), ("Relative", "relative"), ("None", "none")];
+
+/// An input that is not a valid answer: the command line says why and asks again.
+pub(crate) fn refused(why: impl Into<String>) -> EngineError {
+    EngineError::Other(why.into())
+}
+
+/// The file path typed at an attach command's first prompt, without the quotes a path copied from
+/// a file manager has. `None` for anything else.
+pub(crate) fn typed_path(i: &Input) -> Option<String> {
+    match i {
+        Input::Text(t) | Input::Keyword(t) => Some(t.trim().trim_matches('"').trim().to_string()).filter(|t| !t.is_empty()),
+        _ => None,
+    }
+}
+
+/// The attach commands' "Path type" prompt: how the file's path is saved (Enter: the whole path).
+pub(crate) fn path_type_prompt() -> Prompt {
+    Prompt::new("Path type", Accept::TEXT).kw(&PATH_TYPES.map(|(k, _)| k)).default("Full")
+}
+
+/// The `pathType` an answer to [`path_type_prompt`] chooses (`None`: no answer, such as a point).
+pub(crate) fn path_type_input(i: &Input) -> Result<Option<&'static str>> {
+    let word = match i {
+        Input::Enter => return Ok(Some("full")),
+        Input::Keyword(w) | Input::Text(w) => w.trim(),
+        _ => return Ok(None),
+    };
+    match PATH_TYPES.iter().find(|(k, _)| k.eq_ignore_ascii_case(word)) {
+        Some((_, t)) => Ok(Some(*t)),
+        None => Err(refused("Invalid option keyword.")),
+    }
+}
+
+/// A size typed, or shown by a point that far from `at`; `default` for Enter. `None`: no answer.
+pub(crate) fn size_input(at: Vec2, default: f64, i: &Input) -> Result<Option<f64>> {
+    let size = match i {
+        Input::Enter => default,
+        Input::Point(p) => p.dist(at),
+        Input::Text(t) => crate::units::parse_distance(t).unwrap_or(f64::NAN),
+        _ => return Ok(None),
+    };
+    if size.is_finite() && size > 0.0 { Ok(Some(size)) } else { Err(refused("Requires a positive number.")) }
+}
+
+/// A rotation in degrees: typed (in the drawing's angle units, as other commands read an angle),
+/// or the direction of a point from `at`; 0 for Enter. `None`: no answer.
+pub(crate) fn rotation_input(s: &Session, at: Vec2, i: &Input) -> Result<Option<f64>> {
+    match i {
+        Input::Enter => Ok(Some(0.0)),
+        Input::Point(p) => {
+            let d = *p - at;
+            Ok(Some(d.y.atan2(d.x).to_degrees()))
+        }
+        Input::Text(t) => {
+            s.angle_settings().direction(t).filter(|a| a.is_finite()).map(|a| Some(a.to_degrees())).ok_or_else(|| refused("Requires an angle."))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// IMAGEATTACH's prompts (-IMAGEATTACH typed, a script, or the Attach Image dialog's "Specify on
+/// screen", which answers the others itself): the file, how its path is saved, the insertion
+/// point, the width (a number, or a point that far from the insertion point) and the rotation (an
+/// angle, or a point in that direction). The image is attached at the last answer, in one undo
+/// step: Esc before it leaves the drawing as it was.
 #[derive(Default)]
 struct ImageAttachM {
     path: Option<String>,
-    path_type: Option<String>, // "full" | "relative" | "none"
+    /// `pathType`.
+    path_type: Option<&'static str>,
     at: Option<Vec2>,
+    /// In drawing units.
     width: Option<f64>,
-    rotation_deg: Option<f64>,
+}
+
+impl ImageAttachM {
+    /// Attach the image turned `rotation` degrees: the command's body, not `execute`, so that the
+    /// command's end records the one undo step. A refusal (a file that is not an image) is said
+    /// and ends the command with nothing attached.
+    fn attach(&self, s: &mut Session, rotation: f64) -> Result<Step> {
+        let (Some(path), Some(at), Some(width)) = (&self.path, self.at, self.width) else { return Ok(Step::Continue) };
+        let p = json!({ "path": path, "pathType": self.path_type.unwrap_or("full"), "at": [at.x, at.y], "width": width, "rotation": rotation });
+        if let Err(e) = run_imageattach(s, &p) {
+            s.echo(e.to_string());
+        }
+        Ok(Step::Done)
+    }
+}
+
+/// Whether IMAGEATTACH can read `path`: its pixels are loaded already, or the file is there.
+fn image_found(s: &Session, path: &str) -> bool {
+    path.len() <= MAX_PATH
+        && (s.doc().is_ok_and(|d| d.rasters.get(path).is_some())
+            || s.state().is_ok_and(|st| super::blocks::xref::find_file(path, st.path.as_deref()).is_some()))
 }
 
 impl Interactive for ImageAttachM {
@@ -475,101 +603,42 @@ impl Interactive for ImageAttachM {
         "IMAGEATTACH"
     }
     fn prompt(&self, _s: &Session) -> Prompt {
-        match (&self.path, &self.path_type, &self.at, self.width, self.rotation_deg) {
+        match (&self.path, self.path_type, self.at, self.width) {
             (None, ..) => Prompt::new("Enter image file path", Accept::TEXT),
-            (Some(_), None, ..) => Prompt::new("Path type [Full/Relative/None]", Accept::TEXT).kw(&["Full", "Relative", "None"]),
-            (Some(_), Some(_), None, ..) => Prompt::new("Specify insertion point", Accept::POINT),
-            (Some(_), Some(_), Some(at), None, ..) => {
-                // Width in drawing units; a point gives a distance from insertion.
-                Prompt::new("Specify width", Accept::POINT_OR_NUMBER).base(*at).distance()
-            }
-            (Some(_), Some(_), Some(_), Some(_), None, ..) => {
-                Prompt::new("Specify rotation (degrees)", Accept::POINT_OR_NUMBER)
-            }
-            _ => Prompt::new("Press Enter to place", Accept::TEXT),
+            (Some(_), None, ..) => path_type_prompt(),
+            (Some(_), Some(_), None, _) => Prompt::new("Specify insertion point", Accept::POINT),
+            (Some(_), Some(_), Some(at), None) => Prompt::new("Specify width", Accept::POINT_OR_NUMBER).default("1").base(at).distance(),
+            (Some(_), Some(_), Some(at), Some(_)) => Prompt::new("Specify rotation angle", Accept::POINT_OR_NUMBER).default("0").base(at),
         }
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
-        match (&self.path, &self.path_type, &self.at, self.width, self.rotation_deg, i) {
-            (None, .., Input::Text(t)) => {
-                let p = t.trim();
-                if p.is_empty() {
-                    return Ok(Step::Done);
+        if self.path.is_none() {
+            // Enter at the file prompt ends the command.
+            if i == Input::Enter {
+                return Ok(Step::Done);
+            }
+            if let Some(path) = typed_path(&i) {
+                if !image_found(s, &path) {
+                    return Err(refused(format!("{path}: file not found")));
                 }
-                self.path = Some(p.to_string());
-                Ok(Step::Continue)
+                self.path = Some(path);
             }
-            (Some(_), None, .., Input::Keyword(k)) => {
-                let v = if k.eq_ignore_ascii_case("full") {
-                    "full"
-                } else if k.eq_ignore_ascii_case("relative") {
-                    "relative"
-                } else if k.eq_ignore_ascii_case("none") {
-                    "none"
-                } else {
-                    return Ok(Step::Continue);
-                };
-                self.path_type = Some(v.to_string());
-                Ok(Step::Continue)
+        } else if self.path_type.is_none() {
+            self.path_type = path_type_input(&i)?;
+        } else if let Some(at) = self.at {
+            if self.width.is_none() {
+                self.width = size_input(at, 1.0, &i)?;
+            } else if let Some(rotation) = rotation_input(s, at, &i)? {
+                return self.attach(s, rotation);
             }
-            (Some(_), None, .., Input::Text(t)) => {
-                let norm = t.trim().to_ascii_lowercase();
-                if ["full", "relative", "none"].contains(&norm.as_str()) {
-                    self.path_type = Some(norm);
-                }
-                Ok(Step::Continue)
+        } else {
+            match i {
+                Input::Point(p) => self.at = Some(p),
+                // No point: the command ends with nothing attached.
+                Input::Enter => return Ok(Step::Done),
+                _ => return Err(refused("Requires a point.")),
             }
-            (Some(_), Some(_), None, .., Input::Point(p)) => {
-                self.at = Some(p);
-                Ok(Step::Continue)
-            }
-            (Some(_), Some(_), Some(at), None, .., Input::Point(p)) => {
-                self.width = Some(p.dist(*at));
-                Ok(Step::Continue)
-            }
-            (Some(_), Some(_), Some(_), None, .., Input::Text(t)) => {
-                if let Ok(w) = t.trim().parse::<f64>() {
-                    if w.is_finite() && w > 0.0 {
-                        self.width = Some(w);
-                    }
-                }
-                Ok(Step::Continue)
-            }
-            (Some(_), Some(_), Some(at), Some(_), None, .., Input::Point(p)) => {
-                let v = p - *at;
-                self.rotation_deg = Some(v.y.atan2(v.x).to_degrees());
-                // All set: place.
-                let mut p = json!({ "path": self.path.clone().unwrap(), "at": [at.x, at.y], "width": self.width.unwrap_or(1.0), "rotation": self.rotation_deg.unwrap() });
-                if let Some(t) = &self.path_type { p["pathType"] = json!(t); }
-                let _ = s.execute("imageattach", &p)?;
-                Ok(Step::Done)
-            }
-            (Some(_), Some(_), Some(_), Some(_), None, .., Input::Text(t)) => {
-                if let Ok(a) = t.trim().parse::<f64>() {
-                    if a.is_finite() {
-                        self.rotation_deg = Some(a);
-                        // All set: place.
-                        let at = self.at.unwrap_or(Vec2::ZERO);
-                        let mut p = json!({ "path": self.path.clone().unwrap(), "at": [at.x, at.y], "width": self.width.unwrap_or(1.0), "rotation": a });
-                        if let Some(t) = &self.path_type { p["pathType"] = json!(t); }
-                        let _ = s.execute("imageattach", &p)?;
-                        return Ok(Step::Done);
-                    }
-                }
-                Ok(Step::Continue)
-            }
-            (_, _, _, _, _, Input::Enter) => {
-                if let (Some(path), Some(pt), Some(at), Some(w)) = (&self.path, &self.path_type, &self.at, self.width) {
-                    let mut p = json!({ "path": path, "at": [at.x, at.y], "width": w, "rotation": self.rotation_deg.unwrap_or(0.0) });
-                    p["pathType"] = json!(pt);
-                    let _ = s.execute("imageattach", &p)?;
-                }
-                Ok(Step::Done)
-            }
-            _ => Ok(Step::Continue),
         }
-    }
-    fn preview(&self, _s: &Session, _c: Vec2) -> Vec<draftcraft_doc::EntityKind> {
-        Vec::new()
+        Ok(Step::Continue)
     }
 }

@@ -11,6 +11,9 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+### New
+- -IMAGEATTACH and -PDFATTACH at the command line, and IMAGEATTACH and PDFATTACH in scripts, ask for the file, the path type, the page of a PDF, the insertion point, the size and the rotation; Esc before the last answer attaches nothing, and Undo takes the whole attachment back in one step.
+
 ## 3.3.2
 
 ### Improved

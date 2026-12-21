@@ -37,8 +37,9 @@ const MAX_PAGES_LOADED: usize = 200;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("pdfattach", "PDF Underlay...", run_pdfattach).alias(&["pdfat"]).menu(&["Insert", "PDF Underlay..."]).params(
-            "{path: PDF file (saved as given; a relative path is relative to this drawing's folder), pathType?: \"full\"|\"relative\"|\"none\", data?: base64 file contents (instead of \
-             reading `path`), page?: number from 1 (default 1), at?: [x,y] lower-left corner (default 0,0), scale?: drawing units per inch \
+            "{path: PDF file (a relative path is relative to this drawing's folder), pathType?: \"full\" | \"relative\" | \"none\" (the \
+             path saved: the whole path, the way from this drawing's folder, or the file name; default: as given), data?: base64 file \
+             contents (instead of reading `path`), page?: number from 1 (default 1), at?: [x,y] lower-left corner (default 0,0), scale?: drawing units per inch \
              (default: the drawing's insertion units, 25.4 for millimetres), fit?: true (instead of `scale`: the page fills most of the \
              current view, centred in it unless `at` is given), rotation? (degrees), name?} → {name, handle, path, page, pages, size: [w, h] \
              in drawing units}",
@@ -168,33 +169,13 @@ fn stem(path: &str) -> String {
 
 const ATTACH: &str = "pdfattach";
 
-fn to_saved_path(s: &Session, raw: &str, path_type: Option<&str>) -> String {
-    let Some(t) = path_type else {
-        return raw.to_string();
-    };
-    if t.eq_ignore_ascii_case("none") {
-        return std::path::Path::new(raw).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| raw.to_string());
-    }
-    if t.eq_ignore_ascii_case("relative") {
-        let host = s.state().ok().and_then(|st| st.path.clone());
-        if let Some(h) = host
-            && let Ok(abs_file) = std::path::absolute(raw)
-            && let Ok(abs_base) = std::path::absolute(&h)
-        {
-            return super::image::relative_path(&abs_file, &abs_base).unwrap_or_else(|| raw.to_string());
-        }
-    }
-    if t.eq_ignore_ascii_case("full") {
-        std::path::absolute(raw).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| raw.to_string())
-    } else {
-        raw.to_string()
-    }
-}
-
 pub(crate) fn run_pdfattach(s: &mut Session, p: &Value) -> Result<Value> {
     let hooks = pdf_hooks().ok_or_else(|| bad(ATTACH, "PDF files can't be read in this build"))?;
     let raw_path = path_param(ATTACH, p)?;
-    let path = to_saved_path(s, &raw_path, str_param(p, "pathType"));
+    let path = super::image::saved_path(s, ATTACH, &raw_path, p)?;
+    if path.len() > MAX_PATH {
+        return Err(bad(ATTACH, "`path` is too long"));
+    }
     let index = page_param(ATTACH, p)?;
     let (at, rotation, scale) = placement(s, ATTACH, p)?;
     // Read the file where it was picked; the path saved with it follows `pathType`. The bytes are
@@ -529,9 +510,10 @@ fn run_thumb(s: &mut Session, p: &Value) -> Result<Value> {
     let bytes = file_bytes(s, "pdfunderlay.thumb", p, &path)?;
     let pages = (hooks.pages)(&bytes).map_err(|e| bad("pdfunderlay.thumb", format!("{path}: {e}")))?;
     let &(w_pt, h_pt) = pages.get(index).ok_or_else(|| bad("pdfunderlay.thumb", format!("{path} has {} page(s)", pages.len())))?;
-    // Desired DPI to fit max_side pixels across the longer side.
+    // Desired DPI to fit max_side pixels across the longer side (a large page too: the Attach PDF
+    // Underlay dialog shows hundreds of pages this way).
     let want_ppp = if w_pt > h_pt { max_side / w_pt } else { max_side / h_pt }; // pixels per point
-    let want_dpi = (want_ppp * POINTS_PER_INCH).clamp(36.0, UNDERLAY_MAX_DPI);
+    let want_dpi = (want_ppp * POINTS_PER_INCH).clamp(1.0, UNDERLAY_MAX_DPI);
     let raster = (hooks.rasterize)(&bytes, index, want_dpi).map_err(|e| bad("pdfunderlay.thumb", format!("{path}: {e}")))?;
     Ok(json!({ "rgba": base64_encode(raster.rgba()), "width": raster.width(), "height": raster.height() }))
 }
@@ -541,6 +523,7 @@ fn frame(u: Vec2, v: Vec2, origin: Vec2) -> Mat3 {
     Mat3 { a: u.x, b: u.y, c: v.x, d: v.y, e: origin.x, f: origin.y }
 }
 
+/// How many pages a PDF file has (the Attach PDF Underlay dialog lists them).
 fn run_pages(s: &mut Session, p: &Value) -> Result<Value> {
     let hooks = pdf_hooks().ok_or_else(|| bad("pdfunderlay.pages", "PDF files can't be read in this build"))?;
     let path = path_param("pdfunderlay.pages", p)?;
@@ -654,137 +637,122 @@ fn run_pdfimport(s: &mut Session, p: &Value) -> Result<Value> {
 
 // ---------------- interactive PDFATTACH ----------------
 
+/// PDFATTACH's prompts (-PDFATTACH typed, a script, or the Attach PDF Underlay dialog's "Specify
+/// on screen", which answers the others itself): the file, how its path is saved, the page, the
+/// insertion point, the scale (drawing units per inch: a number, or a point that far from the
+/// insertion point) and the rotation (an angle, or a point in that direction). The page is
+/// attached at the last answer, in one undo step: Esc before it leaves the drawing as it was.
 #[derive(Default)]
 struct PdfAttachM {
     path: Option<String>,
-    path_type: Option<String>,
+    /// How many pages the file has.
+    pages: usize,
+    /// `pathType`.
+    path_type: Option<&'static str>,
+    /// From 1.
     page: Option<usize>,
     at: Option<Vec2>,
-    scale: Option<f64>,       // drawing units per inch
-    rotation_deg: Option<f64>,
+    /// Drawing units per inch.
+    scale: Option<f64>,
+}
+
+/// How many pages the PDF file `path` has: it is read when PDFATTACH is given it, so that a file
+/// that can't be attached is said at once and the page number asked for is one it has.
+fn page_count(s: &Session, path: &str) -> Result<usize> {
+    use super::image::refused;
+    let hooks = pdf_hooks().ok_or_else(|| refused("PDF files can't be read in this build"))?;
+    let host = s.state()?.path.clone();
+    let bytes = Some(path).filter(|p| p.len() <= MAX_PATH).and_then(|p| load_pdf_bytes(s, p, host.as_deref()));
+    let bytes = bytes.ok_or_else(|| refused(format!("{path}: file not found")))?;
+    let pages = (hooks.pages)(&bytes).map_err(|e| refused(format!("{path}: {e}")))?.len();
+    if pages == 0 {
+        return Err(refused(format!("{path} has no pages")));
+    }
+    Ok(pages)
+}
+
+/// A number for a prompt's default: no more than 4 decimals, without trailing zeros.
+fn short(v: f64) -> String {
+    let s = format!("{v:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+impl PdfAttachM {
+    /// Attach the page turned `rotation` degrees: the command's body, not `execute`, so that the
+    /// command's end records the one undo step. A refusal is said and ends the command with
+    /// nothing attached.
+    fn attach(&self, s: &mut Session, rotation: f64) -> Result<Step> {
+        let (Some(path), Some(page), Some(at), Some(scale)) = (&self.path, self.page, self.at, self.scale) else { return Ok(Step::Continue) };
+        let p = json!({
+            "path": path, "pathType": self.path_type.unwrap_or("full"), "page": page, "at": [at.x, at.y], "scale": scale, "rotation": rotation,
+        });
+        if let Err(e) = run_pdfattach(s, &p) {
+            s.echo(e.to_string());
+        }
+        Ok(Step::Done)
+    }
+
+    fn page_input(&mut self, i: &Input) -> Result<()> {
+        let page = match i {
+            Input::Enter => 1,
+            Input::Text(t) => t.trim().parse::<usize>().unwrap_or(0),
+            _ => return Ok(()),
+        };
+        if !(1..=self.pages).contains(&page) {
+            return Err(super::image::refused(format!("Requires a page number from 1 to {}.", self.pages)));
+        }
+        self.page = Some(page);
+        Ok(())
+    }
 }
 
 impl Interactive for PdfAttachM {
     fn name(&self) -> &'static str {
         "PDFATTACH"
     }
-    fn prompt(&self, _s: &Session) -> Prompt {
-        match (&self.path, &self.path_type, self.page, &self.at, self.scale, self.rotation_deg) {
+    fn prompt(&self, s: &Session) -> Prompt {
+        match (&self.path, self.path_type, self.page, self.at, self.scale) {
             (None, ..) => Prompt::new("Enter PDF file path", Accept::TEXT),
-            (Some(_), None, ..) => Prompt::new("Path type [Full/Relative/None]", Accept::TEXT).kw(&["Full", "Relative", "None"]),
-            (Some(_), Some(_), None, ..) => Prompt::new("Enter page number", Accept::NUMBER),
-            (Some(_), Some(_), Some(_), None, ..) => Prompt::new("Specify insertion point", Accept::POINT),
-            (Some(_), Some(_), Some(_), Some(at), None, ..) => {
-                // A number (units/inch), or a point measuring a distance from the insertion.
-                Prompt::new("Specify scale (drawing units per inch)", Accept::POINT_OR_NUMBER).base(*at).distance()
+            (Some(_), None, ..) => super::image::path_type_prompt(),
+            (Some(_), Some(_), None, ..) => Prompt::new("Enter page number", Accept::NUMBER).default("1"),
+            (Some(_), Some(_), Some(_), None, _) => Prompt::new("Specify insertion point", Accept::POINT),
+            (Some(_), Some(_), Some(_), Some(at), None) => {
+                let units = s.doc().map(units_per_inch).unwrap_or(25.4);
+                Prompt::new("Specify scale (drawing units per inch)", Accept::POINT_OR_NUMBER).default(short(units)).base(at).distance()
             }
-            (Some(_), Some(_), Some(_), Some(_), Some(_), None) => {
-                Prompt::new("Specify rotation (degrees)", Accept::POINT_OR_NUMBER)
-            }
-            _ => Prompt::new("Press Enter to place", Accept::TEXT),
+            (Some(_), Some(_), Some(_), Some(at), Some(_)) => Prompt::new("Specify rotation angle", Accept::POINT_OR_NUMBER).default("0").base(at),
         }
     }
-    fn input(&mut self, _s: &mut Session, i: Input) -> Result<Step> {
-        match (&self.path, &self.path_type, self.page, &self.at, self.scale, self.rotation_deg, i) {
-            (None, .., Input::Text(t)) => {
-                let p = t.trim();
-                if p.is_empty() {
-                    return Ok(Step::Done);
-                }
-                self.path = Some(p.to_string());
-                Ok(Step::Continue)
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        use super::image::{path_type_input, refused, rotation_input, size_input, typed_path};
+        if self.path.is_none() {
+            // Enter at the file prompt ends the command.
+            if i == Input::Enter {
+                return Ok(Step::Done);
             }
-            (Some(_), None, .., Input::Keyword(k)) => {
-                let v = if k.eq_ignore_ascii_case("full") {
-                    "full"
-                } else if k.eq_ignore_ascii_case("relative") {
-                    "relative"
-                } else if k.eq_ignore_ascii_case("none") {
-                    "none"
-                } else {
-                    return Ok(Step::Continue);
-                };
-                self.path_type = Some(v.to_string());
-                Ok(Step::Continue)
+            if let Some(path) = typed_path(&i) {
+                self.pages = page_count(s, &path)?;
+                self.path = Some(path);
             }
-            (Some(_), None, .., Input::Text(t)) => {
-                let norm = t.trim().to_ascii_lowercase();
-                if ["full", "relative", "none"].contains(&norm.as_str()) {
-                    self.path_type = Some(norm);
-                }
-                Ok(Step::Continue)
+        } else if self.path_type.is_none() {
+            self.path_type = path_type_input(&i)?;
+        } else if self.page.is_none() {
+            self.page_input(&i)?;
+        } else if let Some(at) = self.at {
+            if self.scale.is_none() {
+                self.scale = size_input(at, units_per_inch(s.doc()?), &i)?;
+            } else if let Some(rotation) = rotation_input(s, at, &i)? {
+                return self.attach(s, rotation);
             }
-            (Some(_), Some(_), None, .., Input::Text(t)) => {
-                if let Ok(pg) = t.trim().parse::<usize>() {
-                    if pg >= 1 {
-                        self.page = Some(pg);
-                    }
-                }
-                Ok(Step::Continue)
+        } else {
+            match i {
+                Input::Point(p) => self.at = Some(p),
+                // No point: the command ends with nothing attached.
+                Input::Enter => return Ok(Step::Done),
+                _ => return Err(refused("Requires a point.")),
             }
-            (Some(_), Some(_), Some(_), None, .., Input::Point(p)) => {
-                self.at = Some(p);
-                Ok(Step::Continue)
-            }
-            (Some(_), Some(_), Some(_), Some(at), None, .., Input::Point(p)) => {
-                self.scale = Some(p.dist(*at));
-                Ok(Step::Continue)
-            }
-            (Some(_), Some(_), Some(_), Some(_), None, .., Input::Text(t)) => {
-                if let Ok(k) = t.trim().parse::<f64>() {
-                    if k.is_finite() && k > 0.0 {
-                        self.scale = Some(k);
-                    }
-                }
-                Ok(Step::Continue)
-            }
-            (Some(_), Some(_), Some(_), Some(at), Some(_), None, .., Input::Point(p)) => {
-                let v = p - *at;
-                self.rotation_deg = Some(v.y.atan2(v.x).to_degrees());
-                // Place now.
-                let mut p = json!({
-                    "path": self.path.clone().unwrap(),
-                    "page": self.page.unwrap_or(1),
-                    "at": [at.x, at.y],
-                    "scale": self.scale.unwrap_or(1.0),
-                    "rotation": self.rotation_deg.unwrap()
-                });
-                if let Some(t) = &self.path_type { p["pathType"] = json!(t); }
-                let _ = _s.execute("pdfattach", &p)?;
-                Ok(Step::Done)
-            }
-            (Some(_), Some(_), Some(_), Some(_), Some(_), None, .., Input::Text(t)) => {
-                if let Ok(a) = t.trim().parse::<f64>() {
-                    if a.is_finite() {
-                        self.rotation_deg = Some(a);
-                        // Place now.
-                        let at = self.at.unwrap_or(Vec2::ZERO);
-                        let mut p = json!({
-                            "path": self.path.clone().unwrap(),
-                            "page": self.page.unwrap_or(1),
-                            "at": [at.x, at.y],
-                            "scale": self.scale.unwrap_or(1.0),
-                            "rotation": a
-                        });
-                        if let Some(t) = &self.path_type { p["pathType"] = json!(t); }
-                        let _ = _s.execute("pdfattach", &p)?;
-                        return Ok(Step::Done);
-                    }
-                }
-                Ok(Step::Continue)
-            }
-            (_, _, _, _, _, _, Input::Enter) => {
-                if let (Some(path), Some(pt), Some(pg), Some(at), Some(k)) = (&self.path, &self.path_type, self.page, &self.at, self.scale) {
-                    let mut p = json!({ "path": path, "pathType": pt, "page": pg, "at": [at.x, at.y], "scale": k, "rotation": self.rotation_deg.unwrap_or(0.0) });
-                    let _ = _s.execute("pdfattach", &p)?;
-                }
-                Ok(Step::Done)
-            }
-            _ => Ok(Step::Continue),
         }
-    }
-    fn preview(&self, _s: &Session, _c: Vec2) -> Vec<EntityKind> {
-        Vec::new()
+        Ok(Step::Continue)
     }
 }
 
