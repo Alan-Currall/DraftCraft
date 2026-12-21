@@ -1,7 +1,8 @@
 //! Insert > Raster Image Reference and Attach PDF through their dialogs in the real app shell:
 //! a picked file whose path has spaces and a non-ASCII name ("£20.jpg" on an iCloud Desktop)
 //! attaches, and "Specify on screen" asks for the point, the size and the rotation instead of
-//! typing the dialog's answers at the command line (which ran them as commands).
+//! typing the dialog's answers at the command line (which ran them as commands). A PDF's page is
+//! chosen by clicking its thumbnail; a file the command refuses keeps the dialog open.
 
 use draftcraft_engine::{Session, doc::EntityKind, geom::Vec2};
 use draftcraft_ui_egui::{CadApp, Services};
@@ -18,12 +19,25 @@ fn icloud_jpeg(tag: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// A stand-in PDF reader (the app installs draftcraft-io's): a file starting `%PDF` has three
+/// Letter pages, each rendered as a small grey square.
+fn fake_pdf_reader() {
+    use draftcraft_engine::doc::Raster;
+    draftcraft_engine::cmd::file::set_pdf_hooks(draftcraft_engine::cmd::file::PdfHooks {
+        pages: |b| if b.starts_with(b"%PDF") { Ok(vec![(612.0, 792.0); 3]) } else { Err("not a PDF".into()) },
+        rasterize: |_, page, _| Raster::new(6, 8, vec![u8::try_from(page * 60).unwrap_or(0) | 0x0f; 6 * 8 * 4]).ok_or_else(|| "no".into()),
+        rasterize_region: |_, _, _, _| Raster::new(2, 2, vec![255; 16]).ok_or_else(|| "no".into()),
+        import: |_, _, _, _, _| Err("not here".into()),
+    });
+}
+
 fn harness(picked: String) -> Harness<'static, CadApp> {
     // The desktop app decodes images with draftcraft-io; the image crate does the same here.
     draftcraft_engine::cmd::file::set_image_decoder(|b| {
         let img = image::load_from_memory(b).map_err(|e| e.to_string())?.to_rgba8();
         draftcraft_engine::doc::Raster::new(img.width(), img.height(), img.into_raw()).ok_or_else(|| "bad image".to_string())
     });
+    fake_pdf_reader();
     let services = Services { pick_file: Some(Box::new(move |_, _| Some(picked.clone()))), ..Services::default() };
     let mut app = CadApp::new(Session::default(), services);
     app.ui.in_window_menu = false;
@@ -85,6 +99,7 @@ fn attach_image(h: &mut Harness<'_, CadApp>, on_screen: &[usize]) {
 fn attach_image_specify_on_screen_prompts_for_point_scale_and_rotation() {
     let path = icloud_jpeg("all");
     let mut h = harness(path.clone());
+    let undo = h.state().session.state().unwrap().undo.len();
     attach_image(&mut h, &[0, 1, 2]);
     assert!(!history_has(&h, "Unknown command") && !history_has(&h, "unknown command"), "{:?}", h.state().session.log);
     assert_eq!(running(&h).as_deref(), Some("imageattach"));
@@ -101,6 +116,7 @@ fn attach_image_specify_on_screen_prompts_for_point_scale_and_rotation() {
     assert!((imgs[0].insert.x - 10.0).abs() < 1e-9 && (imgs[0].insert.y - 5.0).abs() < 1e-9);
     assert!((imgs[0].u.x.hypot(imgs[0].u.y) * 40.0 - 20.0).abs() < 1e-6, "20 units wide");
     assert!(imgs[0].u.x.abs() < 1e-9, "rotated 90°");
+    assert_eq!(h.state().session.state().unwrap().undo.len(), undo + 1, "one undo step");
 }
 
 #[test]
@@ -125,4 +141,65 @@ fn attach_image_without_on_screen_places_at_once() {
     attach_image(&mut h, &[]);
     assert_eq!(running(&h), None);
     assert_eq!(images(&h).len(), 1, "{:?}", h.state().session.log);
+    assert_eq!(h.state().ui.dialog, None, "the dialog closed");
+}
+
+#[test]
+fn the_dialog_opens_from_the_command_line_and_attaches_in_every_interface_mode() {
+    let path = icloud_jpeg("modes");
+    let mut h = harness(path.clone());
+    // 3D Modeling needs a build with 3D solids.
+    for (n, mode) in ["2D Drafting", "Classic", "Command Line"].into_iter().enumerate() {
+        h.state_mut().run("workspace", serde_json::json!({ "name": mode })).unwrap();
+        h.run_steps(3);
+        assert_eq!(h.state_mut().cmdline("imageattach"), None, "{mode}");
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_deref(), Some("attach.image"), "{mode}");
+        h.get_by_label("Browse…").click();
+        h.run_steps(3);
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        assert_eq!(images(&h).len(), n + 1, "{mode}: {:?}", h.state().session.log);
+        assert_eq!(h.state().ui.dialog, None, "{mode}");
+    }
+}
+
+#[test]
+fn a_file_the_command_refuses_keeps_the_dialog_open_and_esc_closes_it() {
+    let dir = std::env::temp_dir().join(format!("dc-attach-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.png");
+    std::fs::write(&path, b"not a picture").unwrap();
+    let mut h = harness(path.to_string_lossy().into_owned());
+    attach_image(&mut h, &[]);
+    assert!(images(&h).is_empty());
+    assert_eq!(h.state().ui.dialog.as_deref(), Some("attach.image"), "still open to choose another file");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().ui.dialog, None);
+    assert!(images(&h).is_empty());
+}
+
+#[test]
+fn a_pdf_page_is_chosen_by_clicking_its_thumbnail() {
+    let dir = std::env::temp_dir().join(format!("dc-attach-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("three pages.pdf");
+    std::fs::write(&path, b"%PDF-1.4 three pages").unwrap();
+    let mut h = harness(path.to_string_lossy().into_owned());
+    h.state_mut().start("pdfattach");
+    h.run_steps(3);
+    assert_eq!(h.state().ui.dialog.as_deref(), Some("attach.pdf"));
+    h.get_by_label("Browse…").click();
+    // The thumbnails are rendered a few a frame.
+    h.run_steps(6);
+    h.get_by_label("Page 2").click();
+    h.run_steps(2);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.dialog, None);
+    let imgs = images(&h);
+    assert_eq!(imgs.len(), 1, "{:?}", h.state().session.log);
+    assert_eq!(imgs[0].underlay.as_ref().map(|u| u.page.as_str()), Some("2"));
+    assert_eq!(imgs[0].path, path.to_string_lossy());
 }
