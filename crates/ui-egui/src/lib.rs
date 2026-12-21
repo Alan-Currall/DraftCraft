@@ -74,6 +74,7 @@ pub mod save_loss;
 pub mod self_update;
 pub mod shortcut_menus;
 pub mod theme;
+pub mod toolbars;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
 pub mod viewcube;
@@ -165,10 +166,21 @@ pub struct UiState {
     pub qat: Option<Vec<String>>,
     /// Ribbon tabs the user hid (CUI).
     pub hidden_tabs: Vec<String>,
-    /// Saved workspaces (WORKSPACE); the built-in "2D Drafting" isn't among them.
+    /// Saved workspaces (WORKSPACE); the built-in ones (2D Drafting, Classic, 3D Modeling,
+    /// Command Line) aren't among them.
     pub workspaces: Vec<workspaces::SavedWorkspace>,
     /// The current workspace's name; empty: the built-in one.
     pub current_workspace: String,
+    /// The workspace DraftCraft starts in; empty: 2D Drafting.
+    pub default_workspace: String,
+    /// The theme the user had before the Classic workspace put the black one on; leaving it
+    /// gives it back.
+    pub theme_before: Option<theme::ThemePref>,
+    /// The Classic toolbars (CUI); `None`: the standard ones.
+    pub toolbars: Option<Vec<toolbars::Toolbar>>,
+    /// The user's colours per workspace mode: mode name → colour key ([`theme::COLOR_KEYS`]) →
+    /// `"#rrggbb"` or `"#rrggbbaa"`. A colour not set is the mode's default.
+    pub mode_colors: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// INSERT exploded from the Blocks palette.
     pub blocks_explode: bool,
 }
@@ -259,6 +271,10 @@ impl Default for UiState {
             hidden_tabs: Vec::new(),
             workspaces: Vec::new(),
             current_workspace: String::new(),
+            default_workspace: String::new(),
+            theme_before: None,
+            toolbars: None,
+            mode_colors: std::collections::BTreeMap::new(),
             blocks_explode: false,
         }
     }
@@ -312,6 +328,9 @@ pub struct CadApp {
     pub(crate) side_palettes: palettes::SidePalettes,
     pub cmd: cmdline::CmdLine,
     pub status: Option<(String, f64)>,
+    /// The status message is information (a workspace switched), shown in the accent colour,
+    /// rather than a warning; [`Self::set_status`] clears it, [`Self::set_info`] sets it.
+    pub status_is_info: bool,
     /// Annotation Object Scale dialog state.
     pub objscale_dlg: Option<crate::objscale::State>,
     /// Drawings being read on worker threads ([`opening`]).
@@ -372,6 +391,8 @@ pub struct CadApp {
     shown_theme: Option<egui::Theme>,
     /// Whether the last applied theme was handed to egui as the System preference.
     shown_follows_system: bool,
+    /// The black palette and mode colours last installed into egui's visuals.
+    shown_mode_style: Option<(bool, theme::ModeColors)>,
     /// Whether egui was last told to animate (`None` until the first frame).
     shown_animations: Option<bool>,
     /// The interface scale last handed to egui (`None` until the first frame).
@@ -441,6 +462,7 @@ impl CadApp {
             side_palettes: palettes::SidePalettes::default(),
             cmd: cmdline::CmdLine::default(),
             status: None,
+            status_is_info: false,
             objscale_dlg: None,
             opening: opening::Opening::default(),
             integrated_titlebar: false,
@@ -469,6 +491,7 @@ impl CadApp {
             shown_language: None,
             shown_theme: None,
             shown_follows_system: false,
+            shown_mode_style: None,
             shown_animations: None,
             shown_interface_scale: None,
             frame_ms: 0.0,
@@ -643,6 +666,28 @@ impl CadApp {
         if !self.ui.recent_files.is_empty() {
             prefs["recentFiles"] = json!(self.ui.recent_files);
         }
+        prefs["defaultWorkspace"] = json!(workspaces::default_name(self));
+        prefs["currentWorkspace"] = json!(workspaces::current(self));
+        // The theme Classic's black one stands in for: leaving the mode after a restart
+        // gives it back.
+        if let Some(t) = self.ui.theme_before {
+            prefs["themeBeforeWorkspace"] = json!(t.as_str());
+        }
+        if !self.ui.mode_colors.is_empty() {
+            prefs["colors"] = json!(self.ui.mode_colors);
+        }
+        if !self.ui.workspaces.is_empty() {
+            prefs["workspaces"] = workspaces::prefs(self);
+        }
+        if let Some(t) = &self.ui.toolbars {
+            prefs["toolbars"] = json!(t);
+        }
+        if let Some(q) = &self.ui.qat {
+            prefs["qat"] = json!(q);
+        }
+        if !self.ui.hidden_tabs.is_empty() {
+            prefs["hiddenTabs"] = json!(self.ui.hidden_tabs);
+        }
         if let Some(dir) = &self.ui.last_lisp_dir {
             prefs["lispDir"] = json!(dir);
         }
@@ -708,6 +753,41 @@ impl CadApp {
         if let Some(usage) = v.get("cmdlineUsage") {
             self.cmd.usage = cmd_usage::Usage::from_json(usage);
         }
+        if let Some(c) = v.get("colors") {
+            options::load_mode_colors_json(self, c);
+        }
+        self.load_workspace_prefs(&v);
+    }
+
+    /// The workspace part of [`Self::load_prefs`]: the customizations first (each checked alone,
+    /// so one bad value drops only itself), then the old names moved on, then the default
+    /// workspace started.
+    fn load_workspace_prefs(&mut self, v: &Value) {
+        if let Some(t) = v.get("themeBeforeWorkspace").and_then(Value::as_str).and_then(theme::ThemePref::parse).filter(|t| !t.is_black()) {
+            self.ui.theme_before = Some(t);
+        }
+        for key in ["qat", "hiddenTabs", "toolbars"] {
+            if let Some(x) = v.get(key) {
+                let _ = workspaces::cui_command(self, &json!({ key: x }));
+            }
+        }
+        if let Some(w) = v.get("workspaces") {
+            workspaces::load_prefs(self, w);
+        }
+        let name = |k: &str| v.get(k).and_then(Value::as_str).map(|s| s.chars().filter(|c| !c.is_control()).take(100).collect::<String>());
+        if let Some(c) = name("currentWorkspace") {
+            self.ui.current_workspace = c;
+        }
+        if let Some(d) = name("defaultWorkspace") {
+            self.ui.default_workspace = d;
+        }
+        // A current workspace that no longer exists is 2D Drafting.
+        if workspaces::built_in(&self.ui.current_workspace).is_none()
+            && !workspaces::names(self).iter().any(|n| n.eq_ignore_ascii_case(&self.ui.current_workspace))
+        {
+            self.ui.current_workspace.clear();
+        }
+        workspaces::start_in_default(self);
     }
 
     /// Make the system cursor the interface default (`on`) and turn it on; saved preferences and
@@ -721,6 +801,13 @@ impl CadApp {
 
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = Some((s.into(), now_ms()));
+        self.status_is_info = false;
+    }
+
+    /// Show `s` in the status bar as information, not a warning.
+    pub fn set_info(&mut self, s: impl Into<String>) {
+        self.status = Some((s.into(), now_ms()));
+        self.status_is_info = true;
     }
 
     /// Cancel queued/in-flight screenshots (host exit). Late callbacks write nothing.
@@ -1074,8 +1161,12 @@ impl CadApp {
         let shown = self.ui.theme.resolve(ctx.system_theme());
         theme::set_active(shown);
         theme::set_canvas(self.options.canvas());
+        let style = (self.ui.theme.is_black(), options::mode_colors(self, workspaces::mode(self)));
+        theme::set_black(style.0);
+        theme::set_mode_colors(style.1);
         let follows_system = self.ui.theme == theme::ThemePref::System;
-        if self.shown_theme != Some(shown) || self.shown_follows_system != follows_system {
+        if self.shown_theme != Some(shown) || self.shown_follows_system != follows_system || self.shown_mode_style != Some(style) {
+            self.shown_mode_style = Some(style);
             theme::apply(ctx, shown, follows_system);
             self.shown_theme = Some(shown);
             self.shown_follows_system = follows_system;
@@ -1134,14 +1225,17 @@ impl CadApp {
         }
         // The web build: the menus are the top row, as in DraftCraft's own title bar on Windows.
         #[cfg(target_arch = "wasm32")]
-        if self.ui.in_window_menu {
+        if workspaces::shows_menu_bar(self) {
             menus::web_top_row(self, ui);
         }
         ribbon::title_and_ribbon(self, ui);
+        // The menu bar: the user's choice in 2D Drafting and 3D Modeling, always in Classic, never
+        // in Command Line (in the window, unless the title bar already shows the menus).
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ui.in_window_menu && !self.own_window_frame {
+        if workspaces::shows_menu_bar(self) && !self.own_window_frame {
             menus::menu_bar(self, ui);
         }
+        toolbars::show(self, ui);
         if self.ui.show_status_bar {
             chrome::status_bar(self, ui);
         }

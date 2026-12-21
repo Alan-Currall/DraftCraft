@@ -148,6 +148,30 @@ pub fn default_workspace() -> Workspace {
     })
 }
 
+/// The Classic workspace's layout: the drawing, and Properties alone in the right dock (its
+/// Draw and Object Snap toolbars stand where Tool Sets would).
+pub fn drafting_workspace() -> Workspace {
+    Workspace::new(Layout {
+        root: Some(split(
+            SplitAxis::Horizontal,
+            SplitSize::FixedSecond(PALETTES_WIDTH),
+            tabs(Panel::Canvas),
+            dock(Side::End, PALETTES_WIDTH, &[Panel::Properties]),
+        )),
+        floating: Vec::new(),
+    })
+}
+
+/// The Command Line workspace's layout: the drawing alone.
+pub fn drawing_only_workspace() -> Workspace {
+    Workspace::new(Layout { root: Some(tabs(Panel::Canvas)), floating: Vec::new() })
+}
+
+/// Whether `panel` is open (docked or floating).
+pub fn is_open(app: &crate::CadApp, panel: Panel) -> bool {
+    app.ui.docking.layout.contains(&panel)
+}
+
 /// The dock a panel belongs in: Tool Sets on the left, the palettes on the right.
 fn home_side(panel: Panel) -> (Side, f32) {
     if panel == Panel::ToolSets { (Side::Start, TOOL_SETS_WIDTH) } else { (Side::End, PALETTES_WIDTH) }
@@ -340,7 +364,9 @@ fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace) {
 pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<Value, String> {
     let mut workspace = app.ui.docking.clone();
     if reset {
-        workspace = default_workspace();
+        // The current workspace mode's own layout (Classic: Properties docked right; Command
+        // Line: no palettes).
+        workspace = crate::workspaces::SavedWorkspace::built_in_default(crate::workspaces::mode(app)).docking;
     } else {
         sync(&mut workspace, app)?;
         apply_command(&mut workspace, params, crate::rtl::is_rtl(app.language()))?;
