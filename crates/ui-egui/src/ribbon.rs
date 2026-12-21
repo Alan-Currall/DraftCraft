@@ -1345,8 +1345,6 @@ struct Out {
     /// A tool picked from a split button's list: the button's own command and the picked one
     /// (see [`shown`]).
     pick: Option<(&'static str, &'static str)>,
-    /// The picks the buttons show (a copy of [`UiState::ribbon_picks`] for this frame).
-    picks: Picks,
 }
 
 /// A property picked from a list of the Layers or Properties panel: `key` and `value` as CHPROP
@@ -1417,7 +1415,7 @@ pub fn title_and_ribbon(app: &mut CadApp, ui: &mut egui::Ui) {
         context::update(app);
         return;
     }
-    let mut out = Out { picks: app.ui.ribbon_picks.clone(), ..Out::default() };
+    let mut out = Out::default();
     context::update(app);
     egui::Panel::top("cc_title_ribbon").exact_size(APP_BAR + ribbon_h).frame(egui::Frame::NONE.fill(bar_color(&t))).show(ui, |ui| {
         let r = ui.max_rect();
@@ -2058,7 +2056,7 @@ fn large_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, br: Rect, bt
 fn small_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, btn: &Btn, labelled: bool, id: egui::Id, out: &mut Out) {
     let t = Tokens::get();
     let own = btn.cmd;
-    let (btn, picked) = shown(btn, &out.picks);
+    let (btn, picked) = shown(btn, &app.ui.ribbon_picks);
     let btn = &btn;
     let enabled = known(btn.cmd);
     if lit(app, btn.cmd) {
