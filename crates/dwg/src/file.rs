@@ -315,11 +315,13 @@ impl ObjectReader<'_> {
     /// The object as the codec keeps a non-graphical object, when its type is one it decodes:
     /// dictionaries, extension records, placeholders, dictionary variables, scales, layouts and
     /// multiline styles, and the style objects it holds as their DXF groups (a table style names
-    /// its text style by `text_styles`: name, handle). With the references every object starts
+    /// its text style by `text_styles`, a page setup its plot view by `views`: name, handle). With
+    /// the references every object starts
     /// with. `None` for another type, or a style object of a version its codec does not read.
     /// Reads the whole object: nothing else is read of it after this.
-    pub fn non_graphic(&mut self, text_styles: &[(String, u64)]) -> Option<Result<(NonGraphic, CommonRefs)>> {
-        let lookup = crate::read::styles::Lookup::from_text_styles(text_styles.iter().map(|(n, h)| (n.clone(), Handle(*h))).collect());
+    pub fn non_graphic(&mut self, text_styles: &[(String, u64)], views: &[(String, u64)]) -> Option<Result<(NonGraphic, CommonRefs)>> {
+        let named = |list: &[(String, u64)]| list.iter().map(|(n, h)| (n.clone(), Handle(*h))).collect();
+        let lookup = crate::read::styles::Lookup::from_names(named(text_styles), named(views));
         crate::read::nongraphic::decode_opened(&mut self.o, &lookup, true).map(|r| {
             r.map(|(n, (owner, reactors, xdictionary))| (n, CommonRefs { owner, reactors: reactors.into_iter().map(|h| h.0).collect(), xdictionary }))
         })
@@ -334,6 +336,11 @@ impl ObjectReader<'_> {
     pub fn reference(&mut self) -> Result<u64> {
         let own = self.o.handle;
         self.o.s.h_abs(own)
+    }
+    /// A handle the object keeps in its data, not among its references (a SORTENTSTABLE's sort
+    /// handles): the handle's value as stored.
+    pub fn data_handle(&mut self) -> Result<u64> {
+        Ok(self.o.s.dat.handle()?.value)
     }
     /// A bit.
     pub fn b(&mut self) -> Result<bool> {
@@ -502,7 +509,13 @@ impl DwgFile {
     /// The class a type of the file belongs to, by its DXF name: what a DXF CLASS record says of
     /// it. `None` for a built-in type, or one the file defines no class for.
     pub fn class_of(&self, dxf_name: &str) -> Option<ClassInfo> {
-        self.classes.iter().find(|c| c.dxf_name.eq_ignore_ascii_case(dxf_name)).map(|c| ClassInfo {
+        self.classes().find(|c| c.dxf_name.eq_ignore_ascii_case(dxf_name))
+    }
+
+    /// Every class the file defines, in the file's order: the types of other applications and
+    /// AutoCAD's own that have no fixed type number.
+    pub fn classes(&self) -> impl Iterator<Item = ClassInfo> + '_ {
+        self.classes.iter().map(|c| ClassInfo {
             dxf_name: c.dxf_name.clone(),
             cpp_name: c.cpp_name.clone(),
             app_name: c.app_name.clone(),

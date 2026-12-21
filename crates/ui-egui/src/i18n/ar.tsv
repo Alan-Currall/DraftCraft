@@ -278,6 +278,15 @@
 	Drawing Utilities	أدوات مساعدة للرسم
 	Drawing as bytes	الرسم كبايتات
 	Drawings (DWG, DXF)	رسومات (DWG, DXF)
+	STEP models (STEP, STP)	نماذج STEP (STEP, STP)
+	STEP model (STEP)	نموذج STEP (STEP)
+	ACIS File...	ملف ACIS...
+	ACIS File	ملف ACIS
+	Export ACIS...	تصدير ACIS...
+	Export ACIS	تصدير ACIS
+	ACIS models (SAT, SAB)	نماذج ACIS (SAT، SAB)
+	ACIS model (SAB)	نموذج ACIS (SAB)
+	ACIS model (SAT)	نموذج ACIS (SAT)
 	Drawings with no file yet are saved in the default version. 0 minutes turns automatic save off.	تُحفظ الرسومات التي لا ملف لها بعد بالإصدار الافتراضي. 0 دقيقة تُوقف الحفظ التلقائي.
 	Dynamic	ديناميكي
 	Dynamic Dimensions	تأشيرات ديناميكية
@@ -370,6 +379,7 @@
 	First	الأول
 	First commit	أول إيداع
 	Fit Points	نقاط الملاءمة
+	Fit to view	ملاءمة للعرض
 	Fix	إصلاح
 	Flatten Objects	تسطيح الكائنات
 	Format	الصيغة
@@ -1382,3 +1392,608 @@ menu	View	عرض
 	Text to find	Text to find
 	Whole words	Whole words
 	Nothing found	Nothing found
+# Block and Write Block dialogs, FIELD, lasso, Layout tab, DesignCenter, classic LPM: WithShalom (Shalom) with Claude Code (AI-assisted).
+	A block with this name already exists. Redefine it?	توجد كتلة بهذا الاسم مسبقاً. هل تريد إعادة تعريفها؟
+	Action Parameters	معلمات الإجراءات
+	Allow exploding	السماح بالتفجير
+	Allow press and drag for Lasso	السماح بالضغط والسحب لتحديد اللاسو
+	Annotative	توضيحي
+	Base point	نقطة الأساس
+	Behavior	السلوك
+	Block unit:	وحدة الكتلة:
+	Block:	الكتلة:
+	Change Case	تغيير حالة الأحرف
+	Close the text editor to pick an object for a field.	أغلق محرر النص لانتقاء كائن لحقل.
+	Convert to block	التحويل إلى كتلة
+	Date & Time	التاريخ والوقت
+	Delete from drawing	الحذف من الرسم
+	Destination	الوجهة
+	Document	المستند
+	Drag on the drawing to draw a freehand selection: rightwards a window, leftwards a crossing. Space switches to Fence.	اسحب على الرسم لرسم تحديد حر: نحو اليمين نافذة، ونحو اليسار تقاطع. مفتاح المسافة ينتقل إلى السياج.
+	Drag to move the text editor	اسحب لنقل محرر النص
+	Editor Settings	إعدادات المحرر
+	Enter to finish	Enter للإنهاء
+	Export to PDF	تصدير إلى PDF
+	Field	حقل
+	Field...	حقل...
+	Field category:	فئة الحقل:
+	Field expression:	تعبير الحقل:
+	Field names:	أسماء الحقول:
+	File name and path:	اسم الملف والمسار:
+	Folders	المجلدات
+	Folders can't be browsed in the web build.	لا يمكن استعراض المجلدات في إصدار الويب.
+	Format:	التنسيق:
+	Hyperlink:	الارتباط التشعبي:
+	Layout Viewports	أطر عرض التخطيط
+	Linear Parameter	معلمة خطية
+	Move Action	إجراء النقل
+	Name:	الاسم:
+	Named Views	طرق عرض مسماة
+	No drawings here.	لا توجد رسومات هنا.
+	No objects selected	لم يُحدَّد أي كائن
+	No other drawing is open.	لا يوجد رسم آخر مفتوح.
+	Object:	الكائن:
+	Objects	الكائنات
+	Open Drawings	الرسومات المفتوحة
+	Open in block editor	فتح في محرر الكتل
+	Other	أخرى
+	Page Setup	إعداد الصفحة
+	Pick point	انتقاء نقطة
+	Point Parameter	معلمة نقطة
+	Preview:	معاينة:
+	Property:	الخاصية:
+	Redefine	إعادة تعريف
+	Refresh	تحديث
+	Retain	الإبقاء
+	Scale uniformly	تحجيم موحَّد
+	Show Background	إظهار الخلفية
+	Show Ruler	إظهار المسطرة
+	Show Toolbar	إظهار شريط الأدوات
+	Source	المصدر
+	Stretch Action	إجراء التمديد
+	Symbol	رمز
+	System variable:	متغير النظام:
+	That drawing is no longer open.	لم يعد ذلك الرسم مفتوحاً.
+	The drawings you look at appear here.	تظهر هنا الرسومات التي تطّلع عليها.
+	Up one level	مستوى واحد لأعلى
+	Written to {path}	كُتب إلى {path}
+	none	لا شيء
+	Objects selected: {n}	الكائنات المحددة: {n}
+	Insert Field...	إدراج حقل...
+	UPPERCASE	كل الأحرف كبيرة
+	lowercase	كل الأحرف صغيرة
+	Remove Formatting	إزالة التنسيق
+	Not equal	لا يساوي
+	Almost equal	يساوي تقريباً
+	(none)	(لا شيء)
+	Uppercase	أحرف كبيرة
+	Lowercase	أحرف صغيرة
+	First capital	الحرف الأول كبير
+	Title case	أول حرف من كل كلمة كبير
+	Name and extension	الاسم والامتداد
+	Name only	الاسم فقط
+	Full path	المسار الكامل
+	Current units	الوحدات الحالية
+	Decimal, 0 places	عشري، المنازل: 0
+	Decimal, 1 place	عشري، المنازل: 1
+	Decimal, 2 places	عشري، المنازل: 2
+	Decimal, 3 places	عشري، المنازل: 3
+	Decimal, 4 places	عشري، المنازل: 4
+	Layouts	التخطيطات
+	Dialog Pick	الانتقاء من مربع الحوار
+	Insert View	إدراج طريقة عرض
+	VP Layer	طبقة إطار العرض
+	Update Fields	تحديث الحقول
+# Strings added since the original catalog: WithShalom (Shalom) with Claude Code (AI-assisted), 2026-11-30; not yet reviewed by a native speaker.
+	2D Wireframe	إطار سلكي ثنائي الأبعاد
+	A new drawing in centimeters	رسم جديد بالسنتيمترات
+	A new drawing in inches	رسم جديد بالبوصات
+	A new drawing in millimeters	رسم جديد بالمليمترات
+	Action	إجراء
+	Add Command	إضافة أمر
+	Add Drawing...	إضافة رسم...
+	Add to Drawing	إضافة إلى الرسم
+	Adjust...	ضبط...
+	CAD Standards	معايير CAD
+	Change	تغيير
+	Check for Updates...	التحقق من وجود تحديثات...
+	Clear Recent Files	مسح الملفات الأخيرة
+	Clip Xref	قص المرجع الخارجي
+	Close DesignCenter	إغلاق DesignCenter
+	Close Sheet Set Manager	إغلاق مدير مجموعات اللوحات
+	Close Text Editor	إغلاق محرر النصوص
+	Close Tool Palettes	إغلاق لوحات الأدوات
+	Conic	مخروطي
+	Create Tool Palette	إنشاء لوحة أدوات
+	Current Workspace	مساحة العمل الحالية
+	Customize Interface	تخصيص الواجهة
+	Customize User Interface	تخصيص واجهة المستخدم
+	DView	DView
+	Delete Palette	حذف اللوحة
+	Delete Tool	حذف الأداة
+	DesignCenter	DesignCenter
+	DraftCraft and the DraftCraft logo are trademarks of DraftCraft Engineering Ventures.	DraftCraft وشعار DraftCraft علامتان تجاريتان لشركة DraftCraft Engineering Ventures.
+	Copyright (c) 2026 DraftCraft Engineering Ventures, founded by SkryxDev and WithShalom Studios.	حقوق النشر (c) 2026 DraftCraft Engineering Ventures، التي أسسها SkryxDev وWithShalom Studios.
+	Drawing file	ملف رسم
+	Drawing units: {unit}, {format}	وحدات الرسم: {unit}، {format}
+	Export Attribute Information...	تصدير معلومات السمات...
+	Export Settings...	تصدير الإعدادات...
+	Geographic Location...	الموقع الجغرافي...
+	Image	صورة
+	Image Adjust	ضبط الصورة
+	Image Clip	قص الصورة
+	Import Attribute Information...	استيراد معلومات السمات...
+	Import Settings...	استيراد الإعدادات...
+	Interface...	الواجهة...
+	Layer Translator	مترجم الطبقات
+	Layer Translator...	مترجم الطبقات...
+	Layer Walk	استعراض الطبقات
+	Layer Walk...	استعراض الطبقات...
+	Make or open a sheet set to list its sheets.	أنشئ مجموعة لوحات أو افتحها لعرض لوحاتها.
+	Manage Tool Palettes	إدارة لوحات الأدوات
+	Metric (centimetres)	متري (سنتيمترات)
+	Move Down	نقل لأسفل
+	Move Up	نقل لأعلى
+	Multiple Insert	إدراج متعدد
+	NEW DRAWING	رسم جديد
+	New Palette	لوحة جديدة
+	New Sheet Set...	مجموعة لوحات جديدة...
+	No sheets yet: add a drawing's layouts.	لا توجد لوحات بعد: أضف تخطيطات رسم.
+	No tool palettes.	لا توجد لوحات أدوات.
+	Nothing of this kind in the file.	لا يوجد شيء من هذا النوع في الملف.
+	Number	رقم
+	OPEN	فتح
+	Open Recent	فتح الأخيرة
+	Open Sheet Set...	فتح مجموعة لوحات...
+	Open a drawing to see its blocks, layers and styles.	افتح رسماً لرؤية كتله وطبقاته وأنماطه.
+	PDF Adjust	ضبط PDF
+	PDF Clip	قص PDF
+	PDF Import	استيراد PDF
+	PDF Underlay	مرجع PDF سفلي
+	PDF Underlay...	مرجع PDF سفلي...
+	Palettes	اللوحات
+	Parameter	معلمة
+	Point Cloud...	سحابة نقاط...
+	Publish to PDF...	نشر إلى PDF...
+	Raster Image Reference...	مرجع صورة نقطية...
+	Raster Images	الصور النقطية
+	Remove Location	إزالة الموقع
+	Ribbon	الشريط
+	Save Current As...	حفظ الحالية باسم...
+	Save Workspace	حفظ مساحة العمل
+	Sheet Set Manager	مدير مجموعات اللوحات
+	Sheet set file	ملف مجموعة لوحات
+	This palette is empty: add a command below, or make a palette from DesignCenter.	هذه اللوحة فارغة: أضف أمراً أدناه، أو أنشئ لوحة من DesignCenter.
+	Title	العنوان
+	Tool Palettes	لوحات الأدوات
+	Top	أعلى
+	Total Area and Length	المساحة والطول الإجماليان
+	Underlay Layers	طبقات المراجع السفلية
+	Unit	الوحدة
+	Type a keyword or phrase	اكتب كلمة أساسية أو عبارة
+	Units	الوحدات
+	WORKSPACE	مساحة العمل
+	What's New	ما الجديد
+	Workspace Settings	إعدادات مساحة العمل
+	Workspace Settings...	إعدادات مساحة العمل...
+	Workspaces	مساحات العمل
+	Xref	مرجع خارجي
+	Xref Clip Frame	إطار قص المرجع الخارجي
+	eTransmit...	eTransmit...
+	Some phrases aren't translated into {language} yet. Show them in:	بعض العبارات غير مترجمة بعد إلى {language}. اعرضها بـ:
+	When a phrase isn't translated, show it in:	عندما لا تكون العبارة مترجمة، اعرضها بـ:
+# Ribbon labels: WithShalom (Shalom) with Claude Code (AI-assisted), 2026-11-30; not yet reviewed by a native speaker.
+	2-Point	نقطتان
+	3-Point	3 نقاط
+	Action Recorder	مسجل الإجراءات
+	Add-ins	الوظائف الإضافية
+	Add/Delete Scales	إضافة/حذف مقاييس
+	Adjust	ضبط
+	Adjust Space	ضبط التباعد
+	Annotate	التعليقات التوضيحية
+	Annotation	التعليق التوضيحي
+	Annotation Scaling	تحجيم التعليقات التوضيحية
+	Applications	التطبيقات
+	AutoLISP	AutoLISP
+	Batch Plot	طباعة دفعية
+	Blend Curves	منحنيات المزج
+	Block Attribute Manager	مدير سمات الكتل
+	Block Definition	تعريف الكتلة
+	Blocks Palette	لوحة الكتل
+	Clipping	القص
+	Collaborate	التعاون
+	Commands	الأوامر
+	Compare	مقارنة
+	Convert to MText	تحويل إلى نص متعدد الأسطر
+	Copy Clip	نسخ إلى الحافظة
+	Create	إنشاء
+	Create Clipping Boundary	إنشاء حد قص
+	Customization	التخصيص
+	DWG Compare	مقارنة DWG
+	Data	البيانات
+	Data Link	ارتباط البيانات
+	Dimension Style	نمط الأبعاد
+	Dimensional	بُعدية
+	Dimensions	الأبعاد
+	Edit Aliases	تحرير الأسماء المستعارة
+	Edit Attribute	تحرير السمة
+	Edit Attributes	تحرير السمات
+	Edit Block	تحرير الكتلة
+	Explode Attributes	تفجير السمات
+	Export Attributes	تصدير السمات
+	Export PDF	تصدير PDF
+	Export Settings	تصدير الإعدادات
+	Export to DWF/PDF	تصدير إلى DWF/PDF
+	Extra Tools	أدوات إضافية
+	Extract Data	استخراج البيانات
+	File Tabs	علامات تبويب الملفات
+	Find	بحث
+	Find Text	البحث عن نص
+	Formatting	التنسيق
+	Four	أربعة
+	Geometric	هندسية
+	Group Selection On/Off	تشغيل/إيقاف تحديد المجموعة
+	Hatch Editor	محرر التهشير
+	Import Attributes	استيراد السمات
+	Import Settings	استيراد الإعدادات
+	Inspect	فحص
+	Interface	الواجهة
+	Layer States	حالات الطبقات
+	Leaders	خطوط الإشارة
+	Limits	الحدود
+	Load Application	تحميل تطبيق
+	Location	الموقع
+	Manage	إدارة
+	Manage Attributes	إدارة السمات
+	Markup	الترميز
+	Menu Bar	شريط القوائم
+	Merge	دمج
+	Model Viewports	منافذ عرض النموذج
+	Navigate	التنقل
+	Open Reference	فتح المرجع
+	Open/Save	فتح/حفظ
+	Output	الإخراج
+	Overkill	إزالة التكرار
+	Paragraph	الفقرة
+	Point Cloud	سحابة النقاط
+	Recover	استرداد
+	Reference	المرجع
+	Replace Block	استبدال الكتلة
+	Run Script	تشغيل برنامج نصي
+	Scale List	قائمة المقاييس
+	Set Location	تعيين الموقع
+	Settings	الإعدادات
+	Share Drawing	مشاركة الرسم
+	Single	مفرد
+	Single Line	سطر واحد
+	Spline CV	سبلاين بنقاط التحكم
+	Spline Fit	سبلاين بنقاط المطابقة
+	Synchronize	مزامنة
+	System Variables	متغيرات النظام
+	Table Style	نمط الجدول
+	Text Angle	زاوية النص
+	Text Style	نمط النص
+	Text Window	نافذة النص
+	Text to Front	النص إلى الأمام
+	Text to MText	نص إلى نص متعدد الأسطر
+	Tolerance	التفاوت
+	Total Area	المساحة الكلية
+	Two	اثنان
+	Unisolate	إلغاء العزل
+	Unlock	إلغاء القفل
+	User Interface	واجهة المستخدم
+	Utilities	الأدوات المساعدة
+	View Cube	مكعب العرض
+	Viewport Configuration	تكوين منافذ العرض
+	Viewport Tools	أدوات منافذ العرض
+	3 Point	ثلاث نقاط
+	New UCS	نظام إحداثيات جديد
+	Origin	نقطة الأصل
+	UCS	UCS
+	UCS Icon at Origin	أيقونة UCS عند نقطة الأصل
+	World	عالمي
+	Z	Z
+	Unnamed	بلا اسم
+	Presspull	ضغط/سحب
+	3D Object Snap	الالتقاط بالكائن ثلاثي الأبعاد
+	3D Object Snap (F4)	الالتقاط بالكائن ثلاثي الأبعاد (F4)
+	Vertex	رأس
+	Midpoint on edge	منتصف الحافة
+	Center of face	مركز الوجه
+	Knot	عقدة
+	Nearest to face	الأقرب إلى الوجه
+	Alignment	المحاذاة
+	Twist	الالتواء
+	Guides	الأدلة
+	Path	المسار
+	Cross sections only	المقاطع العرضية فقط
+	Ruled	مسطّر
+	Smooth fit	ملاءمة ناعمة
+	Enter value	أدخل القيمة
+	Specify the point	حدد النقطة
+	Select objects to sweep	حدد الكائنات المراد كنسها
+	Select sweep path or	حدد مسار الكنس أو
+	Specify extrusion height	حدد ارتفاع البثق
+	Select object or bounded area	حدد كائنًا أو منطقة محصورة
+	Surface fit between cross sections	ملاءمة السطح بين المقاطع العرضية
+	Align sweep object perpendicular to path before sweep	محاذاة كائن الكنس عموديًا على المسار قبل الكنس
+	Select cross sections in lofting order or	حدد المقاطع العرضية بترتيب الرفع أو
+	No solid face or closed area there.	لا يوجد وجه صلب أو منطقة مغلقة هناك.
+	Look at it from the side to set the height with a click, or type the height.	انظر إليه من الجانب لتحديد الارتفاع بالنقر، أو اكتب الارتفاع.
+	Export NC1 Plate (DSTV)...	تصدير لوح NC1 (DSTV)...
+	NC1 Plate	لوح NC1
+	DSTV steel part (NC1)	قطعة فولاذية DSTV (NC1)
+	DSTV steel parts (NC1, NC)	قطع فولاذية DSTV (NC1, NC)
+	Enter NC1 file name	أدخل اسم ملف NC1
+	Specify plate thickness	حدد سماكة اللوح
+	Select the plate outline <largest closed polyline>	حدد محيط اللوح <أكبر خط متعدد مغلق>
+	Apply to Selected Dimensions	تطبيق على الأبعاد المحددة
+	The selected dimensions take this style and show its units	تأخذ الأبعاد المحددة هذا النمط وتعرض وحداته
+	Select dimensions in the drawing first	حدد الأبعاد في الرسم أولاً
+	Precision	الدقة
+	Unit suffix	لاحقة الوحدة
+	Inches	بوصات
+	Feet	أقدام
+	Millimeters	مليمترات
+	Centimeters	سنتيمترات
+	Meters	أمتار
+	Custom	مخصص
+	Sample	نموذج
+	Enter a dimension style option	أدخل خيار نمط الأبعاد
+	Enter name for new dimension style	أدخل اسم نمط الأبعاد الجديد
+	That name is already in use, redefine it?	هذا الاسم مستخدم بالفعل، هل تريد إعادة تعريفه؟
+	Enter a dimension style name	أدخل اسم نمط الأبعاد
+	Select dimension	حدد بُعداً
+# 3D Modeling (ribbon, ViewCube, visual styles, 3D commands): WithShalom (Shalom) with Claude Code (AI-assisted), 2026-12-04; not yet reviewed by a native speaker.
+	3D solids are not available in this build.	المجسمات ثلاثية الأبعاد غير متوفرة في هذا الإصدار.
+	3D Modeling	النمذجة ثلاثية الأبعاد
+	3D Solid	مجسم ثلاثي الأبعاد
+	Section	مقطع
+	Wedge	إسفين
+	Interference Checking	فحص التداخل
+	Slice	تقطيع
+	Shell	قشرة
+	Fillet Edge	تدوير زاوية الحافة
+	Fillet Edges	تدوير زوايا الحواف
+	Chamfer Edge	شطف الحافة
+	Chamfer Edges	شطف الحواف
+	Flatshot	لقطة مسطحة
+	Viewpoint	نقطة الرؤية
+	Visual Styles	أنماط العرض
+	Plan View	عرض المسقط
+	3D Views	طرق عرض ثلاثية الأبعاد
+	Constrained Orbit	تدوير مداري مقيد
+	Wireframe	إطار سلكي
+	Hidden	مخفي
+	Realistic	واقعي
+	Conceptual	تصوري
+	Shaded	مظلل
+	Shaded with edges	مظلل مع الحواف
+	Shades of Gray	درجات الرمادي
+	X-Ray	أشعة سينية
+	Back	خلف
+	Bottom	أسفل
+	Front	أمام
+	NE Isometric	متساوي القياس شمال شرق
+	NW Isometric	متساوي القياس شمال غرب
+	SE Isometric	متساوي القياس جنوب شرق
+	SW Isometric	متساوي القياس جنوب غرب
+	Custom View	عرض مخصص
+	Hide ViewCube	إخفاء ViewCube
+	Click to view from here; drag to orbit	انقر للعرض من هنا؛ اسحب للتدوير المداري
+	BOTTOM	أسفل
+	FRONT	أمام
+	BACK	خلف
+	LEFT	يسار
+	RIGHT	يمين
+	Visualize	التصور
+	Primitive	الأشكال الأساسية
+	Views	طرق العرض
+	3D Move	نقل ثلاثي الأبعاد
+	3D Rotate	تدوير ثلاثي الأبعاد
+	Rotate 3D	تدوير ثلاثي الأبعاد (قديم)
+	3D Scale	تحجيم ثلاثي الأبعاد
+	3D Mirror	مرآة ثلاثية الأبعاد
+	3D Align	محاذاة ثلاثية الأبعاد
+	3D Array	صفيفة ثلاثية الأبعاد
+	Dynamic UCS	UCS ديناميكي
+	Dynamic UCS (F6)	UCS ديناميكي (F6)
+	Free Orbit	مدار حر
+	Perspective	منظور
+	Parallel Projection	إسقاط متوازٍ
+	Perspective Projection	إسقاط منظوري
+	Lens Length	البعد البؤري للعدسة
+	Move Gizmo	جيزمو التحريك
+	Rotate Gizmo	جيزمو التدوير
+	Scale Gizmo	جيزمو تغيير الحجم
+	No Gizmo	بلا جيزمو
+	Gizmo	الجيزمو
+	Move along {axis}	تحريك على امتداد {axis}
+	Move on the {plane} plane	تحريك في المستوى {plane}
+	Move in the view plane	تحريك في مستوى العرض
+	Rotate about {axis}	تدوير حول {axis}
+	Show ViewCube	إظهار ViewCube
+	Show UCS Icon	إظهار أيقونة UCS
+	Hide UCS Icon	إخفاء أيقونة UCS
+	Backwards	معكوس
+	Upside down	مقلوب
+	A new drawing in meters	رسم جديد بالأمتار
+	A new drawing in feet	رسم جديد بالأقدام
+	Imperial (feet)	إنجليزي (أقدام)
+	Metric (metres)	متري (أمتار)
+	Metric	متري
+	Imperial	إنجليزي
+	Not saved	لم يُحفظ
+	2D Drafting	الرسم ثنائي الأبعاد
+	AI	ذكاء اصطناعي
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	يمكن لتطبيقات الذكاء الاصطناعي مثل Claude وChatGPT وCursor الرسم والتحرير في DraftCraft عبر MCP.
+	Accent	اللون المميز
+	Active tab	علامة التبويب النشطة
+	Add DraftCraft to an AI app	إضافة DraftCraft إلى تطبيق ذكاء اصطناعي
+	Added to {app}. Restart {app} to use DraftCraft.	تمت الإضافة إلى {app}. أعد تشغيل {app} لاستخدام DraftCraft.
+	Allow AI apps to connect	السماح لتطبيقات الذكاء الاصطناعي بالاتصال
+	Bevels the corner between two lines	يشطف الزاوية بين خطين
+	Black	أسود
+	Breaks a compound object into its parts	يفكك كائنًا مركبًا إلى أجزائه
+	Browses drawings for content	يستعرض الرسومات بحثًا عن محتوى
+	Calculates values	يحسب القيم
+	Changes the length of lines and arcs	يغير طول الخطوط والأقواس
+	Changes which objects show in front	يغير الكائنات التي تظهر في المقدمة
+	Classic	كلاسيكي
+	Clear All	مسح الكل
+	Colors	الألوان
+	Command names separated by commas; - is a separator.	أسماء الأوامر مفصولة بفواصل؛ - فاصل.
+	Connect AI	ربط الذكاء الاصطناعي
+	Connect AI (MCP)	ربط الذكاء الاصطناعي (MCP)
+	Connect AI (MCP)...	ربط الذكاء الاصطناعي (MCP)...
+	Copied. Paste it in a terminal and press Return.	تم النسخ. الصقه في نافذة الطرفية واضغط Return.
+	Copied. Paste it into your AI app's MCP settings.	تم النسخ. الصقه في إعدادات MCP لتطبيق الذكاء الاصطناعي.
+	Copies objects	ينسخ الكائنات
+	Copies objects in a pattern	ينسخ الكائنات في نمط
+	Copies objects nested in blocks and references	ينسخ الكائنات المتداخلة في الكتل والمراجع
+	Copies objects to the clipboard	ينسخ الكائنات إلى الحافظة
+	Copies properties from one object to others	ينسخ الخصائص من كائن إلى كائنات أخرى
+	Copy Claude Code command	نسخ أمر Claude Code
+	Copy Full Path	نسخ المسار الكامل
+	Copy MCP settings	نسخ إعدادات MCP
+	Couldn't add DraftCraft to {app}: {error}	تعذّرت إضافة DraftCraft إلى {app}: {error}
+	Covers objects with a blank area	يغطي الكائنات بمنطقة فارغة
+	Created	تاريخ الإنشاء
+	Crosshair	التقاطع المتصالب
+	Cuts objects to the clipboard	يقص الكائنات إلى الحافظة
+	DWG drawing	رسم DWG
+	DXF drawing	رسم DXF
+	Deletes duplicate and overlapping objects	يحذف الكائنات المكررة والمتداخلة
+	Dimensions a diameter	يضع بُعدًا لقطر
+	Dimensions a distance along its direction	يضع بُعدًا لمسافة على امتداد اتجاهها
+	Dimensions a horizontal or vertical distance	يضع بُعدًا لمسافة أفقية أو رأسية
+	Dimensions a radius	يضع بُعدًا لنصف قطر
+	Dimensions an angle	يضع بُعدًا لزاوية
+	Don't Save	عدم الحفظ
+	DraftCraft can't listen for AI apps: {error}	لا يستطيع DraftCraft استقبال تطبيقات الذكاء الاصطناعي: {error}
+	Draws a centerline between two lines	يرسم خط مركز بين خطين
+	Draws a circle	يرسم دائرة
+	Draws a freehand revision cloud	يرسم سحابة مراجعة باليد الحرة
+	Draws a line of infinite length	يرسم خطًا لا نهائي الطول
+	Draws a polygonal revision cloud	يرسم سحابة مراجعة مضلعة
+	Draws a rectangle	يرسم مستطيلًا
+	Draws a regular polygon	يرسم مضلعًا منتظمًا
+	Draws a revision cloud	يرسم سحابة مراجعة
+	Draws a smooth curve from control vertices	يرسم منحنى سلسًا من رؤوس التحكم
+	Draws a smooth curve through fit points	يرسم منحنى سلسًا عبر نقاط الملاءمة
+	Draws a spiral	يرسم حلزونًا
+	Draws an arc	يرسم قوسًا
+	Draws an ellipse	يرسم قطعًا ناقصًا
+	Draws an elliptical arc	يرسم قوسًا ناقصًا
+	Draws connected lines and arcs as one object	يرسم خطوطًا وأقواسًا متصلة ككائن واحد
+	Draws straight line segments	يرسم قطعًا مستقيمة
+	Each workspace has its own colours; icons are the same in every workspace.	لكل مساحة عمل ألوانها الخاصة؛ الأيقونات نفسها في كل مساحات العمل.
+	Edit Polyline	تحرير الخط المتعدد
+	Edit Spline	تحرير المنحنى الشريحي
+	Edits a hatch or a fill	يحرر تهشيرًا أو تعبئة
+	Edits a spline	يحرر منحنى شريحيًا
+	Edits polylines	يحرر الخطوط المتعددة
+	Enlarges or reduces objects	يكبر الكائنات أو يصغرها
+	Extends objects to meet others	يمد الكائنات لتلتقي بغيرها
+	File not found	الملف غير موجود
+	Fills an area with a pattern or a fill	يملأ منطقة بنمط أو تعبئة
+	Freehand Revision Cloud	سحابة مراجعة باليد الحرة
+	Grid	الشبكة
+	Grid lines	خطوط الشبكة
+	Grid major lines	خطوط الشبكة الرئيسية
+	Inactive tabs and buttons	علامات التبويب والأزرار غير النشطة
+	Inserts blocks from a palette	يدرج كتلًا من لوحة
+	Joins objects into one	يضم الكائنات في كائن واحد
+	Just now	الآن
+	Layers and Properties	الطبقات والخصائص
+	Locates a point at an offset from a base point	يحدد نقطة بإزاحة عن نقطة أساس
+	Make This My Default	اجعل هذا الافتراضي لدي
+	Makes a block from objects	ينشئ كتلة من الكائنات
+	Makes a mirrored copy of objects	ينشئ نسخة معكوسة من الكائنات
+	Makes a parallel copy at a distance	ينشئ نسخة موازية على مسافة
+	Manages layers	يدير الطبقات
+	Manages sheet sets	يدير مجموعات الأوراق
+	Modified	تاريخ التعديل
+	More	المزيد
+	Moves objects	ينقل الكائنات
+	No object snap for the next point	لا التقاط للكائنات للنقطة التالية
+	Object Snap Settings	إعدادات التقاط الكائنات
+	Object snap modes	أوضاع التقاط الكائنات
+	Object snap overrides work at a point prompt	تعمل تجاوزات الالتقاط عند طلب نقطة
+	Off: AI apps can't reach DraftCraft.	متوقف: لا يمكن لتطبيقات الذكاء الاصطناعي الوصول إلى DraftCraft.
+	On: AI apps reach DraftCraft at {address}.	مفعّل: تصل تطبيقات الذكاء الاصطناعي إلى DraftCraft على {address}.
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	نقرة واحدة تضيف DraftCraft إلى إعدادات MCP في التطبيق. أعد تشغيل التطبيق بعد ذلك: سيفتح DraftCraft عند الحاجة.
+	Open Containing Folder	فتح المجلد الذي يحتويه
+	Open Read-Only	فتح للقراءة فقط
+	Opens a drawing	يفتح رسمًا
+	Panels	اللوحات
+	Pastes from the clipboard	يلصق من الحافظة
+	Path copied.	تم نسخ المسار.
+	Pin to List	تثبيت في القائمة
+	Places point objects	يضع كائنات نقطية
+	Polar Angle Settings	إعدادات الزاوية القطبية
+	Polygonal Revision Cloud	سحابة مراجعة مضلعة
+	Presets:	الإعدادات المسبقة:
+	Previews	معاينات
+	Prints or plots the drawing	يطبع الرسم أو يرسمه بالراسمة
+	Rectangular Revision Cloud	سحابة مراجعة مستطيلة
+	Redoes the last undone action	يعيد آخر إجراء تم التراجع عنه
+	Remove from List	إزالة من القائمة
+	Removes objects from the drawing	يزيل الكائنات من الرسم
+	Removes part of an object between two points	يزيل جزءًا من كائن بين نقطتين
+	Reset All to Default	إعادة تعيين الكل إلى الافتراضي
+	Reset Toolbars	إعادة تعيين أشرطة الأدوات
+	Reset to Default	إعادة التعيين إلى الافتراضي
+	Ribbon and toolbars	الشريط وأشرطة الأدوات
+	Rotates objects around a base point	يدير الكائنات حول نقطة أساس
+	Rounds the corner between two objects	يدوّر الزاوية بين كائنين
+	Save changes to {name}?	هل تريد حفظ التغييرات في {name}؟
+	Saves the drawing	يحفظ الرسم
+	Sets the running object snaps	يضبط الالتقاطات الدائمة للكائنات
+	Show in Explorer	إظهار في مستكشف الملفات
+	Show in Finder	إظهار في Finder
+	Shows and edits object properties	يعرض خصائص الكائنات ويحررها
+	Shows the Layers palette	يعرض لوحة الطبقات
+	Shows the tool palettes	يعرض لوحات الأدوات
+	Size	الحجم
+	Snaps along the extension of a line or arc	يلتقط على امتداد خط أو قوس
+	Snaps parallel to a line	يلتقط موازيًا لخط
+	Snaps perpendicular to an object	يلتقط عموديًا على كائن
+	Snaps to a point object	يلتقط كائنًا نقطيًا
+	Snaps to a quadrant point	يلتقط نقطة ربعية
+	Snaps to a tangent point	يلتقط نقطة تماس
+	Snaps to the center of an arc, circle or ellipse	يلتقط مركز قوس أو دائرة أو قطع ناقص
+	Snaps to the centroid of a closed polyline	يلتقط المركز الهندسي لخط متعدد مغلق
+	Snaps to the closest endpoint	يلتقط أقرب نقطة نهاية
+	Snaps to the insertion point of a block or text	يلتقط نقطة إدراج كتلة أو نص
+	Snaps to the midpoint	يلتقط نقطة المنتصف
+	Snaps to the nearest point on an object	يلتقط أقرب نقطة على كائن
+	Snaps to where two objects appear to cross	يلتقط حيث يبدو أن كائنين يتقاطعان
+	Snaps to where two objects cross	يلتقط حيث يتقاطع كائنان
+	Splits an object at a point	يقسم كائنًا عند نقطة
+	Starts a new drawing	يبدأ رسمًا جديدًا
+	Stretches objects crossed by a window	يمط الكائنات التي تعبرها نافذة
+	Title bar	شريط العنوان
+	Toolbars (Classic)	أشرطة الأدوات (كلاسيكي)
+	Tracks from a temporary point	يتتبع من نقطة مؤقتة
+	Trims objects at cutting edges	يشذب الكائنات عند حواف القطع
+	Turns closed shapes into regions	يحول الأشكال المغلقة إلى مناطق
+	Undoes the last action	يتراجع عن آخر إجراء
+	Unpin from List	إلغاء التثبيت من القائمة
+	Use this preset's colours	استخدام ألوان هذا الإعداد المسبق
+	Workspace	مساحة العمل
+	Writes multiline text	يكتب نصًا متعدد الأسطر
+	Writes single-line text	يكتب نصًا من سطر واحد
+	Yesterday	أمس
+	Your changes will be lost if you don't save them.	ستفقد تغييراتك إذا لم تحفظها.
+	{ext} file	ملف {ext}
+	{name} Properties	خصائص {name}
+	{name} was not found: it was moved, renamed or deleted.	لم يُعثر على {name}: ربما نُقل أو أُعيدت تسميته أو حُذف.
+	{n} days ago	منذ {n} أيام
+	{n} h ago	منذ {n} ساعة
+	{n} min ago	منذ {n} دقيقة
+	Switch to Command Line?	هل تريد التبديل إلى سطر الأوامر؟
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	يعرض سطر الأوامر الرسم وسطر الأوامر وشريط الحالة فقط. لإعادة أشرطة الأدوات، اكتب WORKSPACE في سطر الأوامر ثم اضغط Enter وأدخل الرسم ثنائي الأبعاد, كلاسيكي أو النمذجة ثلاثية الأبعاد. يمكنك أيضًا النقر على مساحة العمل في شريط الحالة.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	يعرض سطر الأوامر الرسم وسطر الأوامر وشريط الحالة فقط. لإعادة أشرطة الأدوات، اكتب WORKSPACE في سطر الأوامر ثم اضغط Enter وأدخل الرسم ثنائي الأبعاد أو كلاسيكي. يمكنك أيضًا النقر على مساحة العمل في شريط الحالة.
+	Switch	التبديل
+	Enter workspace name	أدخل اسم مساحة العمل

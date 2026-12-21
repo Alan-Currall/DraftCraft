@@ -56,29 +56,25 @@ impl Default for Limits {
 /// Start the loopback server with a fresh session token and a bounded request queue.
 /// Binding or token-issuance failure returns a disconnected receiver.
 pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
-    match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => {
-            // Loopback TCP cannot tell local users apart, so issue an unguessable per-session
-            // token in an owner-only file and require it on every request (CWE-306). A client
-            // (the MCP bridge) reads it from the file, which needs the desktop user's filesystem
-            // access; another local account cannot.
-            let token = match draftcraft_mcp::control_token::issue(port) {
-                Ok(t) => Arc::new(t),
-                Err(e) => {
-                    log::error!("control server not started: could not write the control token: {e}");
-                    return sync_channel::<ControlRequest>(0).1;
-                }
-            };
-            if let Ok(path) = draftcraft_mcp::control_token::token_path(port) {
-                log::info!("control server listening on 127.0.0.1:{port} (token in {})", path.display());
-            }
-            serve_listener(l, Limits::default(), ctx, token)
-        }
-        Err(e) => {
-            log::error!("control server failed to bind 127.0.0.1:{port}: {e}");
-            sync_channel::<ControlRequest>(0).1
-        }
+    try_start(port, ctx).unwrap_or_else(|e| {
+        log::error!("{e}");
+        sync_channel::<ControlRequest>(0).1
+    })
+}
+
+/// [`start`], saying why when the server can't start (Connect AI shows it).
+pub fn try_start(port: u16, ctx: egui::Context) -> Result<Receiver<ControlRequest>, String> {
+    let l = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("control server failed to bind 127.0.0.1:{port}: {e}"))?;
+    // Loopback TCP cannot tell local users apart, so issue an unguessable per-session token in an
+    // owner-only file and require it on every request (CWE-306). A client (the MCP bridge) reads it
+    // from the file, which needs the desktop user's filesystem access; another local account cannot.
+    let token = draftcraft_mcp::control_token::issue(port)
+        .map(Arc::new)
+        .map_err(|e| format!("control server not started: could not write the control token: {e}"))?;
+    if let Ok(path) = draftcraft_mcp::control_token::token_path(port) {
+        log::info!("control server listening on 127.0.0.1:{port} (token in {})", path.display());
     }
+    Ok(serve_listener(l, Limits::default(), ctx, token))
 }
 
 /// How long the accepting thread waits after a failed accept. Accepting can keep failing, for
@@ -250,17 +246,18 @@ fn parse_line(bytes: &[u8]) -> Line {
         Ok(v) => v,
         Err(e) => return Line::Reject(format!("bad JSON ({e}); expected one JSON request object per line; closing the connection")),
     };
-    let Some(obj) = msg.as_object() else {
+    let Value::Object(mut obj) = msg else {
         return Line::Reject("not a control request (expected a JSON object); closing the connection".into());
     };
-    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+    let Some(Value::String(method)) = obj.remove("method") else {
         return Line::Reject("not a control request (missing string `method`); closing the connection".into());
     };
+    // Moved out of the parsed object, not cloned: `params` can be most of the line.
     Line::Request {
-        id: obj.get("id").cloned().unwrap_or(Value::Null),
-        method: method.to_string(),
-        params: obj.get("params").cloned().unwrap_or(json!({})),
-        token: obj.get("token").and_then(Value::as_str).map(str::to_string),
+        id: obj.remove("id").unwrap_or(Value::Null),
+        method,
+        params: obj.remove("params").unwrap_or(json!({})),
+        token: obj.remove("token").and_then(|t| if let Value::String(t) = t { Some(t) } else { None }),
     }
 }
 

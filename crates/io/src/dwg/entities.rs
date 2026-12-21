@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use draftcraft_doc::{
     Arc, Attrib, AttribModes, AttribProps, Circle, Common, DimKind, Dimension, Drawing, Ellipse, Entity, EntityKind, Face3d, Gradient, HAlign,
-    Handle, Hatch, HatchLoop, Image, Insert, Leader, Line, Lineweight, LwPolyline, MAX_FRAME_CHARS, MText, MTextColumnType, MTextColumns,
-    MultilineAttrib, Point, PolyfaceMesh, Polyline3d, RawTag, RayLine, Solid, Text, Tolerance, VAlign, Viewport, Wipeout,
+    Handle, Hatch, HatchLoop, Image, Insert, Leader, Line, Lineweight, LwPolyline, MAX_FRAME_CHARS, MText, MTextBackground, MTextColumnType,
+    MTextColumns, MultilineAttrib, Point, PolyfaceMesh, Polyline3d, RawTag, RayLine, Solid, Text, Tolerance, VAlign, Viewport, Wipeout,
 };
 use draftcraft_dwg::DwgVersion as V;
 use draftcraft_dwg::file::{ColorValue, DwgFile, EntityLinetype, EntityRefs, EntitySpace, ObjectReader, ObjectRef, XDataBlock, XDataItem};
@@ -41,6 +41,9 @@ pub(super) struct Link {
     pub xdictionary: u64,
     pub reactors: Vec<u64>,
     pub material: u64,
+    pub annotative: Option<bool>,
+    /// A viewport's sun (group 361), 0 for none.
+    pub sun: u64,
 }
 
 /// One entity's place: the block record that owns it, and the entity after it in the chain.
@@ -67,6 +70,8 @@ struct Decoded {
     mleader_attribs: Option<Vec<(String, String)>>,
     /// The sheet viewport DraftCraft's writer adds, which the drawing leaves implicit.
     paper_view: bool,
+    /// A viewport's sun (AutoCAD 2007 on), 0 for none.
+    sun: u64,
     /// Other objects the entity holds in the drawing (an image's definition and reactor).
     held: Vec<u64>,
     /// A table's block (the geometry it is drawn as, which the drawing rebuilds) and, for a
@@ -234,6 +239,11 @@ fn xdata(blocks: &[XDataBlock], n: &Names, partial: &mut Vec<&'static str>) -> V
         };
         if name.eq_ignore_ascii_case(crate::dxf_ext::APP) {
             partial.push(DRAFTCRAFT_DATA);
+            continue;
+        }
+        // An entity's annotative flag: the annotation pass reads it (`Link::annotative`), as the
+        // DXF reader does.
+        if name.eq_ignore_ascii_case("AcadAnnotative") {
             continue;
         }
         if crate::dxf_raw::OWN_APPS.contains(&name.to_ascii_uppercase().as_str()) {
@@ -864,6 +874,7 @@ fn hatch(r: &mut ObjectReader) -> DwgResult<Shape> {
         let flags = r.bl()?;
         derived |= flags & 4 != 0;
         let mut vertices = Vec::new();
+        let mut edges_vec: Vec<draftcraft_doc::HatchEdge> = Vec::new();
         if flags & 2 != 0 {
             // A polyline loop: vertices with or without bulges.
             let has_bulges = r.b()?;
@@ -879,11 +890,11 @@ fn hatch(r: &mut ObjectReader) -> DwgResult<Shape> {
             let n = r.bl()?;
             let n = r.count(n.min(MAX_HATCH_ITEMS), 8, "hatch edge")?;
             for _ in 0..n {
-                hatch_edge(r, &mut vertices)?;
+                hatch_edge(r, &mut vertices, &mut edges_vec)?;
             }
         }
         crate::dxf_read::close_loop(&mut vertices);
-        loops.push(HatchLoop { vertices, outer: flags & 1 != 0, sources: Vec::new() });
+        loops.push(HatchLoop { vertices, edges: edges_vec, outer: flags & 1 != 0, sources: Vec::new() });
         sources.push(r.bl()?);
     }
     let style = r.bs()?;
@@ -937,8 +948,8 @@ fn hatch(r: &mut ObjectReader) -> DwgResult<Shape> {
     Ok(Shape { body: Body::Hatch(Box::new(h), sources, raw), thickness: 0.0, normal })
 }
 
-/// One edge of a hatch's boundary loop, onto its vertices.
-fn hatch_edge(r: &mut ObjectReader, vertices: &mut Vec<PolyVertex>) -> DwgResult<()> {
+/// One edge of a hatch's boundary loop: add it to `vertices` and keep it in `edges`.
+fn hatch_edge(r: &mut ObjectReader, vertices: &mut Vec<PolyVertex>, edges: &mut Vec<draftcraft_doc::HatchEdge>) -> DwgResult<()> {
     let p2 = |r: &mut ObjectReader| -> DwgResult<Vec2> {
         let [x, y] = r.rd2()?;
         Ok(Vec2::new(x, y))
@@ -947,16 +958,19 @@ fn hatch_edge(r: &mut ObjectReader, vertices: &mut Vec<PolyVertex>) -> DwgResult
         1 => {
             let (a, b) = (p2(r)?, p2(r)?);
             crate::dxf_read::push_line(vertices, a, b);
+            edges.push(draftcraft_doc::HatchEdge::Line { start: a, end: b });
         }
         2 => {
             let center = p2(r)?;
             let (radius, start, end, ccw) = (r.bd()?, r.bd()?, r.bd()?, r.b()?);
             crate::dxf_read::push_arc(vertices, center, radius, start, end, ccw);
+            edges.push(draftcraft_doc::HatchEdge::CircularArc { center, radius, start, end, ccw });
         }
         3 => {
             let (center, major) = (p2(r)?, p2(r)?);
             let (ratio, start, end, ccw) = (r.bd()?, r.bd()?, r.bd()?, r.b()?);
             crate::dxf_read::push_ellipse(vertices, center, major, ratio, start, end, ccw);
+            edges.push(draftcraft_doc::HatchEdge::EllipticArc { center, major, ratio, start, end, ccw });
         }
         4 => {
             let degree = usize::try_from(r.bl()?).unwrap_or(3);
@@ -989,7 +1003,8 @@ fn hatch_edge(r: &mut ObjectReader, vertices: &mut Vec<PolyVertex>) -> DwgResult
                     let _end_tangent = p2(r)?;
                 }
             }
-            crate::dxf_read::push_spline(vertices, degree, knots, control, weights, &fit);
+            crate::dxf_read::push_spline(vertices, degree, knots.clone(), control.clone(), weights.clone(), &fit);
+            edges.push(draftcraft_doc::HatchEdge::Spline { degree, knots, control, weights, fit });
         }
         other => return Err(draftcraft_dwg::records::Error::format(format!("unknown hatch edge type {other}"))),
     }
@@ -1362,7 +1377,8 @@ fn spline_with(r: &mut ObjectReader, last: &mut Option<[f64; 3]>) -> DwgResult<S
                 fit.push(flat(p));
             }
             // From AutoCAD 2013 on the file says how the knots are spaced, and AutoCAD's tangents
-            // are the curve's end derivatives, length included: the control points are AutoCAD's
+            // are the curve's end derivatives, length included (per unit of chord with chord-length
+            // knots, per unit of the 0..1 parameter otherwise): the control points are AutoCAD's
             // (its DXF lists them). Tangents of unit length are directions, as DraftCraft's writer
             // stores them and the drawing holds them: the drawing's own fit.
             if let Some(knots) = knot_param.filter(|_| !closed && fit.len() >= 2) {
@@ -1371,7 +1387,7 @@ fn spline_with(r: &mut ObjectReader, last: &mut Option<[f64; 3]>) -> DwgResult<S
                 let sp = if unit(start_tangent) && unit(end_tangent) {
                     draftcraft_geom::Spline::fit_with(&fit, false, opts)
                 } else {
-                    draftcraft_geom::Spline::fit_with_derivatives(&fit, opts, start_tangent, end_tangent)
+                    draftcraft_geom::Spline::fit_with_end_derivatives(&fit, false, opts)
                 };
                 return Ok(ready(EntityKind::Spline(sp), 0.0, UP));
             }
@@ -1563,7 +1579,7 @@ fn text(r: &mut ObjectReader) -> DwgResult<Shape> {
 /// and are left out.
 fn text_fields(r: &mut ObjectReader) -> DwgResult<TextFields> {
     let (mut elevation, mut oblique, mut rotation, mut width_factor) = (0.0, 0.0, 0.0, 1.0);
-    let (mut h_align, mut v_align) = (0u16, 0u16);
+    let (mut h_align, mut v_align, mut generation) = (0u16, 0u16, 0u16);
     let (insertion, alignment, height, value, normal, thickness);
     if r.version() <= V::R14 {
         elevation = r.bd()?;
@@ -1576,7 +1592,7 @@ fn text_fields(r: &mut ObjectReader) -> DwgResult<TextFields> {
         height = r.bd()?;
         width_factor = r.bd()?;
         value = r.text()?;
-        let _generation = r.bs()?;
+        generation = r.bs()?;
         h_align = r.bs()?;
         v_align = r.bs()?;
     } else {
@@ -1603,7 +1619,7 @@ fn text_fields(r: &mut ObjectReader) -> DwgResult<TextFields> {
         }
         value = r.text()?;
         if flags & 0x20 == 0 {
-            let _generation = r.bs()?;
+            generation = r.bs()?;
         }
         if flags & 0x40 == 0 {
             h_align = r.bs()?;
@@ -1639,6 +1655,9 @@ fn text_fields(r: &mut ObjectReader) -> DwgResult<TextFields> {
         style: "Standard".into(),
         halign,
         valign,
+        // The generation flags (DXF 71): 2 backwards, 4 upside down.
+        backwards: generation & 2 != 0,
+        upside_down: generation & 4 != 0,
     };
     Ok(TextFields { text: t, align: at(alignment), insert: at(insertion), thickness, normal })
 }
@@ -1776,18 +1795,26 @@ fn mtext(r: &mut ObjectReader, partial: &mut Vec<&'static str>) -> DwgResult<Sha
         line_spacing = r.bd()?;
         let _unknown = r.b()?;
     }
-    // From AutoCAD 2004 on a background fill: its flags and, when it is filled, its scale,
-    // colour and transparency. The drawing has no background fill.
+    // From AutoCAD 2004 on a background fill: its flags (1: filled with its colour, 2: with the
+    // drawing window's colour, 0x10: a text frame) and, when it is filled, its border offset
+    // factor, colour and transparency. Kept as the DXF reader keeps groups 90, 45 and 63/421;
+    // the frame and the fill's transparency are not carried.
     let mut columns = None;
+    let mut fill = None;
     if ver >= V::R2004 {
         let background = r.bl()?;
-        if background != 0 {
-            partial.push("MTEXT background fill");
+        if background & !0x03 != 0 {
+            partial.push("MTEXT text frame");
         }
         if background & 0x03 != 0 {
-            let _scale = r.bd()?;
-            let _color = r.color()?;
+            let scale = r.bd()?;
+            let (color, _) = r.color()?;
             let _transparency = r.bl()?;
+            let mask = u8::try_from(background & 0x03).unwrap_or(0);
+            // The fill's own colour counts only without the window's (as the DXF writer has it).
+            let color = if mask & 2 == 0 { super::tables::color(color) } else { None };
+            let scale = if scale.is_finite() { scale.clamp(1.0, 5.0) } else { 1.5 };
+            fill = Some(MTextBackground { mask, color, scale });
         }
         // AutoCAD 2018: a text that is not annotative carries its columns (an annotative one has
         // them in its context data). Read only after the background flags AutoCAD's files show,
@@ -1827,6 +1854,7 @@ fn mtext(r: &mut ObjectReader, partial: &mut Vec<&'static str>) -> DwgResult<Sha
         line_spacing,
         line_spacing_exact,
         columns: columns.map(|(c, _)| c),
+        background: fill,
     };
     Ok(Shape { body: Body::MText(Box::new(t)), thickness: 0.0, normal })
 }
@@ -2133,6 +2161,22 @@ fn table_entity(r: &mut ObjectReader, o: &ObjectRef, n: &Names) -> DwgResult<(De
     Ok((d, refs))
 }
 
+/// A viewport's sun: the last of the six references that follow its clip in 2007 and later files
+/// (§20.4.38); 0 before 2007, or when the references end early.
+fn viewport_sun(r: &mut ObjectReader) -> u64 {
+    if r.version() < V::R2007 {
+        return 0;
+    }
+    let mut last = 0;
+    for _ in 0..6 {
+        match r.reference() {
+            Ok(h) => last = h,
+            Err(_) => return 0,
+        }
+    }
+    last
+}
+
 /// One entity. The type's own fields come first, then its references.
 fn entity(r: &mut ObjectReader, o: &ObjectRef, n: &Names) -> DwgResult<(Decoded, EntityRefs)> {
     if o.type_name == "ACAD_TABLE" {
@@ -2152,6 +2196,7 @@ fn entity(r: &mut ObjectReader, o: &ObjectRef, n: &Names) -> DwgResult<(Decoded,
     let (mut attrib, mut attribs, mut polyline, mut vertex, mut mleader_attribs) = (None, None, None, None, None);
     let mut leader_hook = None;
     let mut paper_view = false;
+    let mut sun = 0;
     let mut held = Vec::new();
     let kind = match body {
         Body::Ready(k) => match *k {
@@ -2290,6 +2335,9 @@ fn entity(r: &mut ObjectReader, o: &ObjectRef, n: &Names) -> DwgResult<(Decoded,
             if r.version() == V::R2000 {
                 let _header = r.reference()?;
             }
+            // The named and base UCSs, then (2007 on) the background, visual style, shade plot
+            // object and sun (§20.4.38); a viewport whose references end early has no sun.
+            sun = viewport_sun(r);
             let tags = xdata_tags(&r.xdata(), &n.tables.apps);
             let named = handles.iter().filter_map(|h| n.tables.layers.get(h)).cloned();
             let mut seen = HashSet::new();
@@ -2399,7 +2447,10 @@ fn entity(r: &mut ObjectReader, o: &ObjectRef, n: &Names) -> DwgResult<(Decoded,
     if entity.as_ref().is_some_and(|e| reads_own_data(&e.kind)) {
         partial.retain(|p| *p != DRAFTCRAFT_DATA);
     }
-    Ok((Decoded { entity, attrib, attribs, polyline, vertex, mleader_attribs, paper_view, held, leader_hook, partial, ..Decoded::default() }, refs))
+    Ok((
+        Decoded { entity, attrib, attribs, polyline, vertex, mleader_attribs, paper_view, sun, held, leader_hook, partial, ..Decoded::default() },
+        refs,
+    ))
 }
 
 /// An entity kept as its DXF groups names its owner, as every entity of a DXF file does.
@@ -2483,8 +2534,21 @@ fn modeler(r: &mut ObjectReader, dxf_type: &'static str) -> DwgResult<Option<Sha
     let empty = r.b()?;
     if !empty {
         let _unknown = r.b()?;
-        if r.bs()? != 1 {
-            return Ok(None);
+        match r.bs()? {
+            1 => {}
+            // The binary form (SAB) of 2004 to 2010: the bytes follow, up to the end marker.
+            // Kept only where the solid kernel can open it: a file's 3DSOLID with this form in its groups would not open
+            // in AutoCAD.
+            #[cfg(feature = "solids")]
+            2 => {
+                t.push(tag(70, "2".into()));
+                let data = binary_modeler(r)?;
+                for chunk in data.chunks(127) {
+                    t.push(tag(310, chunk.iter().map(|b| format!("{b:02X}")).collect()));
+                }
+                return Ok(Some(Shape { body: Body::Unknown(dxf_type, t), thickness: 0.0, normal: UP }));
+            }
+            _ => return Ok(None),
         }
         let mut text: Vec<u8> = Vec::new();
         loop {
@@ -2511,18 +2575,38 @@ fn modeler(r: &mut ObjectReader, dxf_type: &'static str) -> DwgResult<Option<Sha
     Ok(Some(Shape { body: Body::Unknown(dxf_type, t), thickness: 0.0, normal: UP }))
 }
 
+/// The SAB a modeler entity of 2004 to 2010 holds: its bytes, one at a time, up to and including the
+/// end marker of ACIS's or ShapeManager's binary stream.
+#[cfg(feature = "solids")]
+fn binary_modeler(r: &mut ObjectReader) -> DwgResult<Vec<u8>> {
+    const ENDS: [&[u8]; 2] = [b"\x0e\x03End\x0e\x02of\x0e\x03ASM\x0d\x04data", b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0d\x04data"];
+    let mut data: Vec<u8> = Vec::new();
+    loop {
+        let b = r.bytes(1)?;
+        data.extend(b);
+        if data.last() == Some(&b'a') && ENDS.iter().any(|e| data.ends_with(e)) {
+            return Ok(data);
+        }
+        if data.len() > MAX_ACIS_TEXT {
+            return Err(draftcraft_dwg::records::Error::format("ACIS data is implausibly long"));
+        }
+    }
+}
+
 /// Most wires, or points of one wire, read from a modeler entity's wireframe block.
 const MAX_WIRES: u32 = 1 << 20;
 
-/// A modeler entity of AutoCAD 2013 and later: two flags, the wireframe block (a point, the
-/// isoline count, the wires and the silhouettes, skipped: DraftCraft keeps the description, and
-/// AutoCAD draws from it), its end, a count, group 290 and the GUID; then, for a 3D solid, its
-/// history (not kept: the history objects aren't).
+/// A modeler entity of AutoCAD 2013 and later: whether a wireframe block follows, the block (a
+/// point when its flag says so, the isoline count, the wires and the silhouettes, skipped:
+/// DraftCraft keeps the description, and AutoCAD draws from it), its end, a count, group 290 and
+/// the GUID; then, for a 3D solid, its history (not kept: the history objects aren't).
+/// AutoCAD leaves the point out of a solid it keeps no isolines for.
 fn modern_modeler(r: &mut ObjectReader, dxf_type: &'static str) -> DwgResult<Shape> {
-    let _described_elsewhere = r.b()?;
     let wireframe = r.b()?;
     if wireframe {
-        let _point = r.bd3()?;
+        if r.b()? {
+            let _point = r.bd3()?;
+        }
         let _isolines = r.bl()?;
         if r.b()? {
             let wires = r.bl()?;
@@ -2642,22 +2726,9 @@ fn finish_tables(d: &mut Drawing, tables: Vec<(Handle, Option<String>, Option<Op
         if let Some(b) = block {
             d.blocks.remove(&b);
         }
-        let Some(name) = fix else { continue };
-        let height = {
-            let style = name.as_deref().unwrap_or("Standard");
-            d.table_styles
-                .iter()
-                .find(|s| s.name.eq_ignore_ascii_case(style))
-                .map_or(draftcraft_doc::TableStyle::default().text_height, |s| s.text_height)
-        };
-        let _ = d.modify_entity(h, |e| {
-            if let EntityKind::Table(t) = &mut e.kind {
-                if let Some(name) = name {
-                    t.style = name;
-                }
-                t.text_height = height;
-            }
-        });
+        if let Some(name) = fix {
+            crate::dxf_table::resolve_foreign_style(d, h, name);
+        }
     }
 }
 
@@ -2819,10 +2890,14 @@ pub(super) fn read(
             }
             continue;
         };
-        if refs.xdictionary != 0 || !refs.reactors.is_empty() || refs.material != 0 {
-            links.insert(o.handle, Link { xdictionary: refs.xdictionary, reactors: refs.reactors.clone(), material: refs.material });
-        }
         let reopened = file.read_object(o).ok();
+        let annotative = reopened.as_ref().and_then(|r| crate::dxf_ext::annotative_xdata(&xdata_tags(&r.xdata(), &names.tables.apps)));
+        if refs.xdictionary != 0 || !refs.reactors.is_empty() || refs.material != 0 || annotative.is_some() || dec.sun != 0 {
+            links.insert(
+                o.handle,
+                Link { xdictionary: refs.xdictionary, reactors: refs.reactors.clone(), material: refs.material, annotative, sun: dec.sun },
+            );
+        }
         let record = match reopened.as_ref().and_then(|r| r.entity()).map(|h| h.space) {
             Some(EntitySpace::Model) => blocks.model,
             Some(EntitySpace::Paper) => blocks.paper,

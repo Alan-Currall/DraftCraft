@@ -58,6 +58,8 @@ fn text_produces_strokes() {
             style: "Standard".into(),
             halign: Default::default(),
             valign: Default::default(),
+            backwards: false,
+            upside_down: false,
         }),
     )
     .unwrap();
@@ -77,7 +79,7 @@ fn hatch_pattern_and_solid() {
     let h = Hatch {
         pattern: "ANSI31".into(),
         solid: false,
-        loops: vec![HatchLoop { vertices: sq.clone(), outer: true, sources: Vec::new() }],
+        loops: vec![HatchLoop { vertices: sq.clone(), edges: Vec::new(), outer: true, sources: Vec::new() }],
         scale: 1.0,
         angle: 0.0,
         associative: false,
@@ -266,6 +268,8 @@ fn text_doc(style_font: &str, value: &str) -> Drawing {
             style: "TT".into(),
             halign: Default::default(),
             valign: Default::default(),
+            backwards: false,
+            upside_down: false,
         }),
     )
     .unwrap();
@@ -310,13 +314,25 @@ fn backwards_and_upside_down_mirror_text() {
     let mut d = text_doc("DraftCraft Stroke", "ABC");
     let normal = build(&d, &Space::Model, &Options::default()).bounds;
     assert!(normal.min.x >= -1e-9 && normal.min.y >= -1e-9);
+    // The text's own flags (DXF 71) mirror it, as AutoCAD's do; its style's are what new text
+    // starts with and don't change it.
+    let set = |d: &mut Drawing, backwards: bool, upside_down: bool| {
+        let h = d.model.iter().next().map(|e| e.handle).unwrap();
+        d.modify_entity(h, |e| {
+            if let EntityKind::Text(t) = &mut e.kind {
+                t.backwards = backwards;
+                t.upside_down = upside_down;
+            }
+        })
+        .unwrap();
+    };
     d.text_styles.iter_mut().for_each(|s| s.backwards = true);
+    let styled = build(&d, &Space::Model, &Options::default()).bounds;
+    assert!((styled.min.x - normal.min.x).abs() < 1e-9, "the style's flag doesn't mirror existing text");
+    set(&mut d, true, false);
     let back = build(&d, &Space::Model, &Options::default()).bounds;
     assert!(back.max.x <= 1e-9 && (back.width() - normal.width()).abs() < 1e-9, "mirrored to the left");
-    d.text_styles.iter_mut().for_each(|s| {
-        s.backwards = false;
-        s.upside_down = true;
-    });
+    set(&mut d, false, true);
     let up = build(&d, &Space::Model, &Options::default()).bounds;
     assert!(up.max.y <= 1e-9 && up.min.y < -0.9, "mirrored below the baseline");
 }
@@ -340,6 +356,7 @@ fn truetype_mtext_and_dimension_text() {
             line_spacing: 1.0,
             line_spacing_exact: false,
             columns: None,
+            background: None,
         }),
     )
     .unwrap();
@@ -446,7 +463,7 @@ fn pattern_hatch(pattern: &str, scale: f64, (x0, y0, x1, y1): (f64, f64, f64, f6
     Hatch {
         pattern: pattern.into(),
         solid: false,
-        loops: vec![HatchLoop { vertices: sq.to_vec(), outer: true, sources: Vec::new() }],
+        loops: vec![HatchLoop { vertices: sq.to_vec(), edges: Vec::new(), outer: true, sources: Vec::new() }],
         scale,
         angle: 0.0,
         associative: false,
@@ -764,6 +781,39 @@ fn transparent_solid_hatch_blends_with_the_line_under_it() {
     assert_eq!(pixel(&Options::default(), 1.0, 2.025), (255, 0, 0));
 }
 
+#[test]
+fn transparent_line_blends_with_the_red_line_under_it() {
+    let mut d = Drawing::new_imperial();
+    // A red line, then a white 50% line crossing it mid-pixel so each fills one row/column.
+    d.add(
+        &Space::Model,
+        Common { color: Color::Index(1), ..Default::default() },
+        EntityKind::Line(draftcraft_doc::Line { a: Vec3::new(-2.0, 2.025, 0.0), b: Vec3::new(6.0, 2.025, 0.0) }),
+    )
+    .unwrap();
+    d.add(
+        &Space::Model,
+        Common { color: Color::Index(7), transparency: draftcraft_doc::Transparency::Percent(50), ..Default::default() },
+        EntityKind::Line(draftcraft_doc::Line { a: Vec3::new(2.025, -2.0, 0.0), b: Vec3::new(2.025, 6.0, 0.0) }),
+    )
+    .unwrap();
+    let pixel = |o: &Options, x: f64, y: f64| {
+        let l = build(&d, &Space::Model, o);
+        let v = View { center: Vec2::new(2.0, 2.0), scale: 20.0, width: 200, height: 200 };
+        let pm = render(&l, &v, &RasterOptions { background: Rgb(0, 0, 0), antialias: false, ..Default::default() }).unwrap();
+        let (px, py) = v.to_screen(Vec2::new(x, y));
+        let c = pm.pixel(px as u32, py as u32).unwrap();
+        (c.red(), c.green(), c.blue())
+    };
+    let near = |a: (u8, u8, u8), b: (u8, u8, u8)| [(a.0, b.0), (a.1, b.1), (a.2, b.2)].iter().all(|(x, y)| x.abs_diff(*y) <= 2);
+    // Off the red line, white at 50% over black reads grey.
+    let grey = pixel(&with_transparency(), 2.025, 1.0);
+    assert!(near(grey, (128, 128, 128)), "against the background: {grey:?}");
+    // Over the red line, the red shows through (not grey covering it, and not solid white).
+    let over = pixel(&with_transparency(), 2.025, 2.025);
+    assert!(near(over, (255, 127, 127)), "see-through over red: {over:?}");
+}
+
 fn attrib(tag: &str) -> draftcraft_doc::Attrib {
     draftcraft_doc::Attrib {
         tag: tag.into(),
@@ -778,6 +828,8 @@ fn attrib(tag: &str) -> draftcraft_doc::Attrib {
             style: "Standard".into(),
             halign: Default::default(),
             valign: Default::default(),
+            backwards: false,
+            upside_down: false,
         },
         invisible: false,
         constant: false,
@@ -875,6 +927,7 @@ fn mtext_exact_spacing_ignores_taller_lines() {
         line_spacing,
         line_spacing_exact,
         columns: None,
+        background: None,
     };
     let d = Drawing::new_imperial();
     let height = |contents: &str, ls: f64, exact: bool| layout_mtext_entity(&d, &mtext(contents, ls, exact)).bounds.height();
@@ -1150,4 +1203,366 @@ fn without_linetypes_every_line_is_drawn_whole() {
     assert_eq!(dashed.tris, continuous.tris);
     let drawn = build(&drawing("DASHED"), &Space::Model, &Options::default());
     assert!(drawn.prims.len() > 2 * continuous.prims.len(), "drawn with its linetype: {} primitives", drawn.prims.len());
+}
+
+/// A broken table whose parts, with their repeated labels, together hold more cells than a table may
+/// lay out is drawn as its outline, though the table's own cells are within the limit.
+#[test]
+fn broken_table_cells_count_across_its_parts() {
+    let d = Drawing::new_imperial();
+    let t = draftcraft_doc::Table {
+        col_widths: vec![1.0; 600],
+        row_heights: vec![1.0; 1000],
+        title: true,
+        header: true,
+        breaks: Some(draftcraft_doc::TableBreak { enabled: true, height: 3.0, ..Default::default() }),
+        ..Default::default()
+    };
+    assert!(t.parts().len() > 500 && 1000 * 600 <= crate::MAX_LAYOUT_CELLS);
+    let g = crate::table_geometry(&d, &t);
+    let parts = t.parts();
+    assert_eq!((g.lines.len(), g.texts.len(), g.fills.len()), (4 * parts.len(), 0, 0));
+    // Each part's box starts at its own origin.
+    let top = |i: usize| g.lines[4 * i].a;
+    assert!((0..parts.len()).all(|i| top(i) == parts[i].origin));
+}
+
+#[test]
+fn rotated_and_reversed_copies_of_a_curved_loop_fill_once() {
+    let ring = |rot: usize, rev: bool| {
+        let mut v: Vec<PolyVertex> = [(0.0, 0.0, 0.5), (4.0, 0.0, -0.25), (4.0, 3.0, 0.0), (0.0, 3.0, 0.1)]
+            .map(|(x, y, bulge)| PolyVertex { bulge, ..PolyVertex::new(Vec2::new(x, y)) })
+            .to_vec();
+        if rev {
+            // The same boundary wound the other way: bulges move to the other end of their edge and flip.
+            let b: Vec<f64> = v.iter().map(|q| q.bulge).collect();
+            v.reverse();
+            let n = v.len();
+            for (j, q) in v.iter_mut().enumerate() {
+                q.bulge = -b[(n - 1 - j + n - 1) % n];
+            }
+        }
+        v.rotate_left(rot);
+        HatchLoop { vertices: v, edges: Vec::new(), outer: true, sources: Vec::new() }
+    };
+    let mut h = pattern_hatch("SOLID", 1.0, (0.0, 0.0, 1.0, 1.0));
+    h.loops = vec![ring(0, false), ring(2, false), ring(1, true), ring(3, true)];
+    assert_eq!(loops_of(&h).len(), 1);
+    // A different boundary is kept.
+    h.loops.push(HatchLoop {
+        edges: Vec::new(),
+        vertices: ring(0, false).vertices.into_iter().map(|q| PolyVertex { bulge: 0.0, ..q }).collect(),
+        outer: true,
+        sources: Vec::new(),
+    });
+    assert_eq!(loops_of(&h).len(), 2);
+}
+
+#[test]
+fn mtext_background_mask_emits_mask_before_text() {
+    let mut d = Drawing::new_metric();
+    d.add(
+        &Space::Model,
+        Common::default(),
+        EntityKind::MText(draftcraft_doc::MText {
+            insert: Vec3::ZERO,
+            height: 2.0,
+            width: 0.0,
+            attach: 1,
+            rotation: 0.25,
+            style: "Standard".into(),
+            contents: "ANCHOR".into(),
+            line_spacing: 1.0,
+            line_spacing_exact: false,
+            columns: None,
+            background: Some(draftcraft_doc::MTextBackground { mask: 2, color: None, scale: 1.5 }),
+        }),
+    )
+    .unwrap();
+    let list = build(&d, &Space::Model, &Options::default());
+    let mask_idx = list.prims.iter().position(|p| p.kind == Kind::Mask).expect("background mask");
+    assert_eq!(mask_idx, 0, "mask must precede text primitives");
+
+    let mut d2 = Drawing::new_metric();
+    d2.add(
+        &Space::Model,
+        Common::default(),
+        EntityKind::MText(draftcraft_doc::MText {
+            insert: Vec3::ZERO,
+            height: 2.0,
+            width: 0.0,
+            attach: 1,
+            rotation: 0.0,
+            style: "Standard".into(),
+            contents: "COLORED".into(),
+            line_spacing: 1.0,
+            line_spacing_exact: false,
+            columns: None,
+            background: Some(draftcraft_doc::MTextBackground { mask: 1, color: Some(Color::Index(3)), scale: 1.5 }),
+        }),
+    )
+    .unwrap();
+    let list2 = build(&d2, &Space::Model, &Options::default());
+    assert!(list2.prims.iter().any(|p| p.kind == Kind::Tris && p.color == Rgb(0, 255, 0)), "green background fill");
+    assert!(!list2.prims.iter().any(|p| p.kind == Kind::Mask));
+    // Border offset factor 1.5 with height 2.0 expands each side by (1.5 - 1.0) * 2.0 = 1.0.
+    let mut d2_plain = Drawing::new_metric();
+    d2_plain
+        .add(
+            &Space::Model,
+            Common::default(),
+            EntityKind::MText(draftcraft_doc::MText {
+                insert: Vec3::ZERO,
+                height: 2.0,
+                width: 0.0,
+                attach: 1,
+                rotation: 0.0,
+                style: "Standard".into(),
+                contents: "COLORED".into(),
+                line_spacing: 1.0,
+                line_spacing_exact: false,
+                columns: None,
+                background: None,
+            }),
+        )
+        .unwrap();
+    let plain_list = build(&d2_plain, &Space::Model, &Options::default());
+    assert!((list2.bounds.width() - plain_list.bounds.width() - 2.0).abs() < 1e-6, "expected +2.0 width margin");
+    assert!((list2.bounds.height() - plain_list.bounds.height() - 2.0).abs() < 1e-6, "expected +2.0 height margin");
+}
+
+#[test]
+fn mtext_background_mask_stays_paper_mask_under_monochrome_ctb() {
+    let mut d = Drawing::new_metric();
+    d.add(
+        &Space::Model,
+        Common::default(),
+        EntityKind::MText(draftcraft_doc::MText {
+            insert: Vec3::new(5.0, 5.0, 0.0),
+            height: 2.0,
+            width: 0.0,
+            attach: 1,
+            rotation: 0.5,
+            style: "Standard".into(),
+            contents: "MASKED".into(),
+            line_spacing: 1.0,
+            line_spacing_exact: false,
+            columns: None,
+            background: Some(draftcraft_doc::MTextBackground { mask: 3, color: None, scale: 1.5 }),
+        }),
+    )
+    .unwrap();
+    let opts = Options {
+        plot_style_table: Some(std::sync::Arc::new(draftcraft_doc::PlotStyleTable::builtin("monochrome.ctb").unwrap())),
+        ..Default::default()
+    };
+    let list = build_plot(&d, &Space::Model, &opts);
+    let mask_idx = list.prims.iter().position(|p| p.kind == Kind::Mask).expect("Kind::Mask must remain");
+    let text_idx = list.prims.iter().position(|p| p.kind != Kind::Mask).expect("text prims");
+    assert!(mask_idx < text_idx, "Kind::Mask must precede text under monochrome.ctb");
+}
+
+#[test]
+fn mtext_background_mask_resolves_bylayer_byblock_and_nonfinite_rotation() {
+    let mut d = Drawing::new_metric();
+    d.layers.push(draftcraft_doc::Layer { name: "RED_LAYER".into(), color: Color::Index(1), ..Default::default() });
+    d.add(
+        &Space::Model,
+        Common { layer: "RED_LAYER".into(), ..Default::default() },
+        EntityKind::MText(draftcraft_doc::MText {
+            insert: Vec3::ZERO,
+            height: 2.0,
+            width: 0.0,
+            attach: 1,
+            rotation: f64::NAN,
+            style: "Standard".into(),
+            contents: "BYLAYER".into(),
+            line_spacing: 1.0,
+            line_spacing_exact: false,
+            columns: None,
+            background: Some(draftcraft_doc::MTextBackground { mask: 1, color: Some(Color::ByLayer), scale: 1.5 }),
+        }),
+    )
+    .unwrap();
+    let mut blk = draftcraft_doc::Block::new("BG_BLK");
+    blk.entities.push(block_entity(
+        8001,
+        Common { layer: "0".into(), ..Default::default() },
+        EntityKind::MText(draftcraft_doc::MText {
+            insert: Vec3::new(0.0, 20.0, 0.0),
+            height: 2.0,
+            width: 0.0,
+            attach: 1,
+            rotation: 0.0,
+            style: "Standard".into(),
+            contents: "BYBLOCK".into(),
+            line_spacing: 1.0,
+            line_spacing_exact: false,
+            columns: None,
+            background: Some(draftcraft_doc::MTextBackground { mask: 1, color: Some(Color::ByBlock), scale: 1.5 }),
+        }),
+    ));
+    d.blocks.insert("BG_BLK".into(), std::sync::Arc::new(blk));
+    let mut ins = insert_of("BG_BLK");
+    if let EntityKind::Insert(ref mut i) = ins {
+        i.insert = Vec3::new(0.0, 20.0, 0.0);
+    }
+    d.add(&Space::Model, Common { color: Color::Index(5), ..Default::default() }, ins).unwrap();
+
+    let list = build(&d, &Space::Model, &Options::default());
+    assert!(list.prims.iter().any(|p| p.kind == Kind::Tris && p.color == Rgb(255, 0, 0)), "ByLayer red background fill");
+    assert!(list.prims.iter().any(|p| p.kind == Kind::Tris && p.color == Rgb(0, 0, 255)), "ByBlock blue background fill");
+    assert!(list.tris.iter().all(|v| v.x.is_finite() && v.y.is_finite()), "non-finite rotation must yield finite background tris");
+
+    // Multiline ATTRIB without ATTDEF and with empty props inherits INSERT block_color for ByBlock background mask.
+    let mut d_attr = Drawing::new_metric();
+    d_attr.blocks.insert("EMPTY_BLK".into(), std::sync::Arc::new(draftcraft_doc::Block::new("EMPTY_BLK")));
+    let mut ins_attr = insert_of("EMPTY_BLK");
+    if let EntityKind::Insert(ref mut i) = ins_attr {
+        i.attribs.push(draftcraft_doc::Attrib {
+            tag: "TAG".into(),
+            text: draftcraft_doc::Text {
+                insert: Vec3::ZERO,
+                align_pt: None,
+                height: 2.0,
+                value: "ATTR".into(),
+                rotation: 0.0,
+                width_factor: 1.0,
+                oblique: 0.0,
+                style: "Standard".into(),
+                halign: Default::default(),
+                valign: Default::default(),
+                backwards: false,
+                upside_down: false,
+            },
+            multiline: Some(draftcraft_doc::MultilineAttrib {
+                mtext: draftcraft_doc::MText {
+                    insert: Vec3::ZERO,
+                    height: 2.0,
+                    width: 0.0,
+                    attach: 1,
+                    rotation: 0.0,
+                    style: "Standard".into(),
+                    contents: "ATTR".into(),
+                    line_spacing: 1.0,
+                    line_spacing_exact: false,
+                    columns: None,
+                    background: Some(draftcraft_doc::MTextBackground { mask: 1, color: Some(Color::ByBlock), scale: 1.5 }),
+                },
+                read_as: "ATTR".into(),
+            }),
+            invisible: false,
+            constant: false,
+            prompt: String::new(),
+            props: draftcraft_doc::AttribProps::default(),
+            modes: draftcraft_doc::AttribModes::default(),
+        });
+    }
+    d_attr.add(&Space::Model, Common { color: Color::Index(3), ..Default::default() }, ins_attr).unwrap();
+    let attr_list = build(&d_attr, &Space::Model, &Options::default());
+    assert!(attr_list.prims.iter().any(|p| p.kind == Kind::Tris && p.color == Rgb(0, 255, 0)), "Attrib ByBlock green background fill");
+
+    // MLeader with opts.text == false must not emit MText background mask triangles.
+    let mut d_ml = Drawing::new_metric();
+    d_ml.add(
+        &Space::Model,
+        Common::default(),
+        EntityKind::MLeader(draftcraft_doc::MLeader {
+            leaders: Vec::new(),
+            landing: Vec3::ZERO,
+            dogleg: 1.0,
+            style: "Standard".into(),
+            arrow_size: 1.0,
+            spline: false,
+            text: Some(draftcraft_doc::MText {
+                insert: Vec3::new(2.0, 0.0, 0.0),
+                height: 2.0,
+                width: 0.0,
+                attach: 1,
+                rotation: 0.0,
+                style: "Standard".into(),
+                contents: "ML".into(),
+                line_spacing: 1.0,
+                line_spacing_exact: false,
+                columns: None,
+                background: Some(draftcraft_doc::MTextBackground { mask: 3, color: None, scale: 1.5 }),
+            }),
+            block: None,
+        }),
+    )
+    .unwrap();
+    let ml_no_text = build(&d_ml, &Space::Model, &Options { text: false, ..Default::default() });
+    assert!(!ml_no_text.prims.iter().any(|p| p.kind == Kind::Mask), "MLeader background mask must not draw when opts.text is false");
+
+    // Unbreakable word overflowing narrow reference width expands background quad beyond reference width.
+    let mut d_ovf = Drawing::new_metric();
+    d_ovf
+        .add(
+            &Space::Model,
+            Common::default(),
+            EntityKind::MText(draftcraft_doc::MText {
+                insert: Vec3::ZERO,
+                height: 2.0,
+                width: 1.0,
+                attach: 1,
+                rotation: 0.0,
+                style: "Standard".into(),
+                contents: "WWWWWW".into(),
+                line_spacing: 1.0,
+                line_spacing_exact: false,
+                columns: None,
+                background: Some(draftcraft_doc::MTextBackground { mask: 3, color: None, scale: 1.5 }),
+            }),
+        )
+        .unwrap();
+    let ovf_list = build(&d_ovf, &Space::Model, &Options::default());
+    let min_x = ovf_list.tris.iter().map(|v| v.x).fold(f64::INFINITY, f64::min);
+    let max_x = ovf_list.tris.iter().map(|v| v.x).fold(f64::NEG_INFINITY, f64::max);
+    assert!(max_x - min_x > 8.0, "overflowing word background quad width ({}) must cover actual glyph strokes", max_x - min_x);
+}
+
+// ---------- point budget (#1922) ----------
+
+fn circle() -> EntityKind {
+    EntityKind::Circle(draftcraft_doc::Circle { center: Vec3::ZERO, radius: 100.0 })
+}
+
+/// A block of one circle referenced as 1,000 copies in place: every copy is cheap to the
+/// block-expansion budget but costs hundreds of points.
+fn arrayed_circles() -> Drawing {
+    let mut d = Drawing::new_imperial();
+    let mut blk = draftcraft_doc::Block::new("B");
+    blk.entities.push(block_entity(1, Common::default(), circle()));
+    d.blocks.insert("B".into(), std::sync::Arc::new(blk));
+    let EntityKind::Insert(mut ins) = insert_of("B") else { panic!("an insert") };
+    ins.cols = 1000;
+    d.add(&Space::Model, Common::default(), EntityKind::Insert(ins)).unwrap();
+    d
+}
+
+fn points(l: &DisplayList) -> usize {
+    l.verts.len() + l.tris.len()
+}
+
+#[test]
+fn block_copies_stop_at_the_point_budget_and_say_so() {
+    let d = arrayed_circles();
+    let full = build(&d, &Space::Model, &Options::default());
+    assert!(!full.truncated && points(&full) > 100_000, "{}", points(&full));
+    let l = crate::pipeline::build_space_within(&d, &Space::Model, &Options::default(), false, 10_000);
+    assert!(l.truncated);
+    assert!(points(&l) > 0 && points(&l) <= 10_000, "{}", points(&l));
+    assert!(l.prims.iter().all(|p| p.start as usize + p.len as usize <= l.verts.len()));
+}
+
+#[test]
+fn objects_built_on_all_cores_stop_at_the_point_budget_and_say_so() {
+    // Enough objects for the parallel build: the parts share one budget and report together.
+    let mut d = Drawing::new_imperial();
+    for _ in 0..600 {
+        d.add(&Space::Model, Common::default(), circle()).unwrap();
+    }
+    let l = crate::pipeline::build_space_within(&d, &Space::Model, &Options::default(), false, 10_000);
+    assert!(l.truncated);
+    assert!(points(&l) > 0 && points(&l) <= 10_000, "{}", points(&l));
 }

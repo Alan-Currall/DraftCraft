@@ -5,7 +5,9 @@
 /// What a DXF file holds that DraftCraft doesn't model, kept and written back (#528).
 mod dxf_raw;
 
+mod anno_ctx;
 pub mod dwg;
+mod dwg_r12;
 pub mod dwg_read;
 /// XCLIP boundaries as SPATIAL_FILTER objects.
 mod dxf_clip;
@@ -27,6 +29,7 @@ pub mod raster;
 pub mod roundtrip;
 pub mod svg;
 mod svg_read;
+mod text_marks;
 
 /// Multilines and their styles (MLINE, MLINESTYLE).
 mod dxf_mline;
@@ -40,6 +43,23 @@ pub use draftcraft_dxf::Version;
 pub use dxf_read::entity_from_groups;
 pub use dxf_write::entity_groups;
 pub use pdf::{PdfOptions, pdf, plot};
+
+/// A file's LTYPE record with the name of a linetype every drawing has (`CONTINUOUS` from older
+/// AutoCAD): the drawing's own record takes the file's spelling, which its layers and objects use,
+/// so a save names it as read. ByLayer and ByBlock keep the drawing's. `own`: the lower-case names
+/// of the drawing's own linetypes not yet named by the file; only the file's first record counts.
+pub(crate) fn own_linetype_spelling(d: &mut Drawing, own: &mut std::collections::HashSet<String>, name: &str) {
+    if !own.remove(&name.to_ascii_lowercase()) || name.eq_ignore_ascii_case("ByLayer") || name.eq_ignore_ascii_case("ByBlock") {
+        return;
+    }
+    if let Some(own) = d.linetypes.iter_mut().find(|x| x.name.eq_ignore_ascii_case(name)) {
+        own.name = name.to_string();
+    }
+    // The drawing's own layers (0, Defpoints) the file may not define name it the same way.
+    for l in d.layers.iter_mut().filter(|l| l.linetype.eq_ignore_ascii_case(name)) {
+        l.linetype = name.to_string();
+    }
+}
 
 /// How a drawing is saved as DXF or DWG.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +113,10 @@ impl DwgReader {
 
 /// Read a DWG file with the reader named.
 pub fn read_dwg_with(bytes: &[u8], reader: DwgReader) -> Result<Drawing> {
+    // AutoCAD R11 and R12 files are a format of their own.
+    if dwg_r12::is_r12(bytes) {
+        return dwg_r12::read(bytes);
+    }
     match reader {
         DwgReader::Direct => {
             let (mut d, unread) = dwg::read(bytes)?;
@@ -120,6 +144,20 @@ pub fn read(bytes: &[u8], name: impl AsRef<Path>) -> Result<Drawing> {
         return read_dwg_with(bytes, DwgReader::from_env());
     }
     let name = name.as_ref();
+    // STEP solid models (3D solids): by the name, or an exchange file under another name.
+    #[cfg(feature = "solids")]
+    if step::is_step_name(&name.to_string_lossy()) || (Format::from_path(name).is_none() && step::looks_like_step(bytes)) {
+        return step::read(bytes);
+    }
+    // ACIS files (3D solids): SAT text by the name, SAB binary by the name or its first bytes.
+    #[cfg(feature = "solids")]
+    if acis_file::is_acis_name(&name.to_string_lossy()) || acis_file::looks_like_sab(bytes) {
+        return acis_file::read(bytes);
+    }
+    // DSTV NC files (steel parts): a `.nc1`, or a `.nc` that starts with an `ST` block.
+    if nc1::is_nc1(&name.to_string_lossy(), bytes) {
+        return nc1::read(bytes);
+    }
     match (Format::from_path(name), ext(name).as_str()) {
         (Some(Format::Svg | Format::Svgz), _) => svg_read::read(bytes),
         (Some(Format::Dxf), _) => dxf_read::read(bytes),
@@ -139,6 +177,14 @@ pub fn write(d: &Drawing, name: impl AsRef<Path>) -> Result<Vec<u8>> {
 /// DXF only; asking for it with another format is an error.
 pub fn write_with(d: &Drawing, name: impl AsRef<Path>, opts: &SaveOptions) -> Result<Vec<u8>> {
     let name = name.as_ref();
+    #[cfg(feature = "solids")]
+    if step::is_step_name(&name.to_string_lossy()) {
+        return step::write(d, &name.to_string_lossy());
+    }
+    #[cfg(feature = "solids")]
+    if acis_file::is_acis_name(&name.to_string_lossy()) {
+        return acis_file::write(d, acis_file::is_sab_name(&name.to_string_lossy()));
+    }
     let version = opts.version.unwrap_or_else(|| save_version(d));
     match Format::from_path(name) {
         Some(Format::Dxf) => {
@@ -251,6 +297,14 @@ fn check_dwg(bytes: &[u8], d: &Drawing, left_out: usize) -> Result<()> {
 /// [`check_window`].
 pub fn write_framed(d: &Drawing, name: impl AsRef<Path>, window: Option<Bounds2>) -> Result<Vec<u8>> {
     let name = name.as_ref();
+    #[cfg(feature = "solids")]
+    if step::is_step_name(&name.to_string_lossy()) {
+        return step::write(d, &name.to_string_lossy());
+    }
+    #[cfg(feature = "solids")]
+    if acis_file::is_acis_name(&name.to_string_lossy()) {
+        return acis_file::write(d, acis_file::is_sab_name(&name.to_string_lossy()));
+    }
     // A drawing template (.dwt) is DWG content.
     let format = Format::from_path(name);
     if format == Some(Format::Dwt) {
@@ -331,8 +385,19 @@ pub fn write_dxf(d: &Drawing) -> String {
     dxf_write::write(d)
 }
 
+/// ACIS files (`.sat`, `.sab`): their bodies opened as solids, and a drawing's solids written.
+#[cfg(feature = "solids")]
+pub mod acis_file;
 /// Regions, written as closed polylines.
 mod dxf_region;
+/// DSTV NC files (`.nc1`): steel plates and profiles opened, and a plate written.
+pub mod nc1;
+#[cfg(feature = "solids")]
+mod solid_acis;
+mod solid_file;
+/// STEP files: their solids opened, and a drawing's solids written (`draftcraft_solid::step`).
+#[cfg(feature = "solids")]
+pub mod step;
 
 #[cfg(test)]
 mod tests;

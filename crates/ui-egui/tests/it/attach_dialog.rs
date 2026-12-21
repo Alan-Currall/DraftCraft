@@ -68,6 +68,11 @@ fn attach_image(h: &mut Harness<'_, CadApp>, on_screen: &[usize]) {
     h.run_steps(3);
     h.get_by_label("Browse…").click();
     h.run_steps(3);
+    if !on_screen.is_empty() {
+        // Fit to view (on by default) places and sizes the image itself: picks need it off.
+        h.get_by_label("Fit to view").click();
+        h.run_steps(1);
+    }
     for &i in on_screen {
         h.get_all_by_label("Specify on screen").nth(i).unwrap().click();
         h.run_steps(1);

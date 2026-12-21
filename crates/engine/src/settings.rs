@@ -6,6 +6,11 @@ use super::{Deserialize, Serialize, Vec2, snap};
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub osmode: u32,
+    /// 3DOSMODE: the 3D object snaps ([`crate::snap::mode3d`]): bit 1 turns them all off
+    /// (F4), then Vertex, Midpoint on edge, Center of face, Knot, Perpendicular and Nearest to
+    /// face. AutoCAD's default, 11: off, with Vertex and Center of face chosen.
+    #[serde(rename = "osmode3d")]
+    pub osmode3d: u32,
     pub orthomode: bool,
     pub polarmode: bool,
     /// POLARANG (radians).
@@ -22,9 +27,16 @@ pub struct Settings {
     pub gridmajor: u32,
     /// ZOOMFACTOR: how far one mouse wheel step zooms (3..=100).
     pub zoomfactor: u32,
+    /// MBUTTONPAN: the middle mouse button pans (on, the default); off, a middle click opens the
+    /// object snap menu at the cursor instead.
+    pub mbuttonpan: bool,
     /// MEASUREINIT: the units of a new drawing made without a template (NEW, QNEW and the first
     /// drawing at startup): `false` (0, the default) imperial, `true` (1) metric.
     pub measureinit: bool,
+    /// MEASUREINITUNITS (DraftCraft's): the INSUNITS of such a drawing within the system
+    /// MEASUREINIT picks: metric 4 millimetres (the default), 5 centimetres (#34) or 6 metres;
+    /// imperial 1 inches or 2 feet. A value of the other system gives that system's first.
+    pub measureinit_units: u8,
     /// -VIEW sEttings > Layer snapshot: named views save the layer settings with them.
     pub view_layer_snapshot: bool,
     pub dynmode: bool,
@@ -59,6 +71,8 @@ pub struct Settings {
     /// 128 name).
     pub selectsimilarmode: u32,
     pub otrack: bool,
+    /// Dynamic UCS (F6, UCSDETECT): drawing commands draw on the solid face under the cursor.
+    pub ducs: bool,
     /// PICKBOX in pixels.
     pub pickbox: f64,
     /// APERTURE in pixels.
@@ -74,6 +88,13 @@ pub struct Settings {
     /// PICKDRAG: false = two-click windows (0), true = clicks or dragging (2).
     /// Drag-only mode (1) is not supported yet.
     pub pickdrag: bool,
+    /// PICKAUTO bits: 1 a click in empty space starts a selection window, 2 also over an object
+    /// at "Select objects", 4 a press and drag selects with a freehand lasso (default 5). Only
+    /// bit 4 changes what DraftCraft does: a drag lassoes instead of opening a window.
+    pub pickauto: u8,
+    /// LAYERDLGMODE: LAYER opens the Layer Properties Manager that stays open as you work (1,
+    /// the default), or the classic one you close with OK, Cancel or Apply before going on (0).
+    pub layerdlgmode: bool,
     /// PICKSTYLE: bit 1 picks whole selectable groups ([`cmd::groups`]), bit 2 associative hatches
     /// with their boundaries (stored, not used yet).
     pub pickstyle: u8,
@@ -95,6 +116,9 @@ pub struct Settings {
     /// SELECTIONEFFECT: how selected objects are highlighted: 0 dashed, 1 redrawn in the
     /// selection colour.
     pub selectioneffect: u8,
+    /// DEFAULTGIZMO: the gizmo on objects selected in a 3D view, to move, turn or scale them
+    /// with the pointer: 0 move, 1 rotate, 2 scale, 3 none.
+    pub defaultgizmo: u8,
     /// SELECTIONPREVIEW bits: the object under the cursor is highlighted (1) when no command is
     /// active, (2) when a command asks for objects.
     pub selectionpreview: u8,
@@ -125,6 +149,10 @@ pub struct Settings {
     pub polarsnap: bool,
     /// POLARDIST: the PolarSnap step; 0 uses the snap X spacing.
     pub polardist: f64,
+    /// The current UCS's X axis, radians from world +X: ortho, polar and object snap tracking
+    /// work along the UCS axes. Filled in by [`Session::drafting_settings`]; not a setting.
+    #[serde(skip)]
+    pub ucs_angle: f64,
     /// AUDITCTL: 1 creates an audit report (.adt) file when AUDIT is run (default: 0).
     pub auditctl: bool,
     /// ATTREQ: 0 inserts blocks with their attributes' default values instead of asking for them
@@ -132,10 +160,29 @@ pub struct Settings {
     pub attreq: bool,
 }
 
+impl Settings {
+    /// The INSUNITS of a new drawing made without a template: MEASUREINIT's system, in
+    /// MEASUREINITUNITS when that is one of the system's units.
+    pub fn new_drawing_units(&self) -> i64 {
+        Settings::new_units_in(self.measureinit, self.measureinit_units)
+    }
+
+    /// [`Settings::new_drawing_units`] for MEASUREINIT `metric` and MEASUREINITUNITS `units`.
+    pub fn new_units_in(metric: bool, units: u8) -> i64 {
+        let units = i64::from(units);
+        match (metric, units) {
+            (true, 4..=6) | (false, 1 | 2) => units,
+            (true, _) => 4,
+            (false, _) => 1,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             osmode: 4133,
+            osmode3d: crate::snap::mode3d::DEFAULT,
             orthomode: false,
             polarmode: true,
             polarang: std::f64::consts::FRAC_PI_2,
@@ -147,6 +194,7 @@ impl Default for Settings {
             gridmajor: 5,
             zoomfactor: 60,
             measureinit: false,
+            measureinit_units: 4,
             view_layer_snapshot: true,
             dynmode: true,
             dyndigrip: 31,
@@ -161,6 +209,7 @@ impl Default for Settings {
             selection_cycling_display: 2,
             selectsimilarmode: 130,
             otrack: true,
+            ducs: true,
             pickbox: 3.0,
             aperture: 10.0,
             pickfirst: true,
@@ -168,8 +217,11 @@ impl Default for Settings {
             cmdecho: true,
             filedia: true,
             pickadd: true,
+            mbuttonpan: true,
             pickdrag: true,
             pickstyle: 1,
+            pickauto: 5,
+            layerdlgmode: true,
             gripsize: 5.0,
             cursorsize: 5.0,
             maxarray: 100_000,
@@ -180,6 +232,7 @@ impl Default for Settings {
             qpmode: false,
             highlight: true,
             selectioneffect: 1,
+            defaultgizmo: 0,
             selectionpreview: 3,
             previeweffect: 2,
             previewfilter: 3,
@@ -193,6 +246,7 @@ impl Default for Settings {
             polaraddang: Vec::new(),
             polarsnap: false,
             polardist: 0.0,
+            ucs_angle: 0.0,
             auditctl: false,
             attreq: true,
         }

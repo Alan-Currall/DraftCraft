@@ -24,11 +24,11 @@ pub fn route(app: &mut CadApp, id: &str) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "attach" | "imageattach" | "iat" | "pdfattach" | "pdfat" | "pdfimport" => {
-            let (label, exts, cmd): (&str, &[&str], &str) = match id {
-                "imageattach" | "iat" => ("Images (PNG, JPEG, BMP, TIFF)", &["png", "jpg", "jpeg", "bmp", "tif", "tiff"], "imageattach"),
-                "pdfattach" | "pdfat" => ("PDF files", &["pdf"], "pdfattach"),
-                "pdfimport" => ("PDF files", &["pdf"], "pdfimport"),
-                _ => ("Images and PDF files", &["pdf", "png", "jpg", "jpeg", "bmp", "tif", "tiff"], "attach"),
+            let cmd = match id {
+                "imageattach" | "iat" => "imageattach",
+                "pdfattach" | "pdfat" => "pdfattach",
+                "pdfimport" => "pdfimport",
+                _ => "attach",
             };
             if cmd == "pdfimport"
                 && let Some(h) = selected_underlay(app)
@@ -36,12 +36,14 @@ pub fn route(app: &mut CadApp, id: &str) -> Result<Value, String> {
                 return app.run("pdfimport", json!({ "handle": h }));
             }
             // Open purpose-built attach dialogs instead of a bare file picker.
-            app.ui.dialog = Some(match cmd {
-                "imageattach" => "attach.image",
-                "pdfattach" | "pdfimport" => "attach.pdf",
-                _ => "attach.image",
-            }
-            .into());
+            app.ui.dialog = Some(
+                match cmd {
+                    "imageattach" => "attach.image",
+                    "pdfattach" | "pdfimport" => "attach.pdf",
+                    _ => "attach.image", // default to image; PDF can be attached from its own dialog
+                }
+                .into(),
+            );
             Ok(Value::Null)
         }
         "pointcloudattach" | "pcattach" | "pointcloud" => {
@@ -62,6 +64,36 @@ pub fn route(app: &mut CadApp, id: &str) -> Result<Value, String> {
             let Some(pick) = app.services.pick_open.as_ref() else { return no_picker(app, "IMPORT", r#"import {"path": "parts.dxf"}"#) };
             match pick() {
                 Some(path) => app.run("import", json!({ "path": path })),
+                None => Ok(Value::Null),
+            }
+        }
+        // ACISIN: an ACIS file's solids; ACISOUT: the selected solids (else all) as one.
+        "acisin" => {
+            let Some(pick) = app.services.pick_file.as_ref() else { return no_picker(app, "ACISIN", r#"acisin {"path": "part.sab"}"#) };
+            match pick("ACIS models (SAT, SAB)", &["sat", "sab"]) {
+                Some(path) => app.run("acisin", json!({ "path": path })),
+                None => Ok(Value::Null),
+            }
+        }
+        "acisout" => {
+            let Some(pick) = app.services.pick_save.as_ref() else { return no_picker(app, "ACISOUT", r#"acisout {"path": "part.sab"}"#) };
+            match pick(&format!("{stem}.sab")) {
+                Some(path) => app.run("acisout", json!({ "path": path })),
+                None => Ok(Value::Null),
+            }
+        }
+        // NC1OUT: the file first, then the thickness and the outline at the command line.
+        "nc1out" => {
+            let Some(pick) = app.services.pick_save.as_ref() else {
+                app.start("nc1out");
+                return Ok(Value::Null);
+            };
+            match pick(&format!("{stem}.nc1")) {
+                Some(path) => {
+                    app.start("nc1out");
+                    let _ = app.session.input(draftcraft_engine::Input::Text(path));
+                    Ok(Value::Null)
+                }
                 None => Ok(Value::Null),
             }
         }
@@ -160,22 +192,24 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     };
     let (mut close, mut print) = (false, false);
     egui::Window::new("Plot Preview").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
-        match &preview.shown {
-            Ok((tex, info)) => {
-                ui.label(info);
-                let size = tex.size_vec2();
-                let k = (760.0 / size.x).min(540.0 / size.y).min(1.0);
-                ui.image((tex.id(), size * k));
+        crate::rtl::body(ui, |ui| {
+            match &preview.shown {
+                Ok((tex, info)) => {
+                    ui.label(info);
+                    let size = tex.size_vec2();
+                    let k = (760.0 / size.x).min(540.0 / size.y).min(1.0);
+                    ui.image((tex.id(), size * k));
+                }
+                Err(e) => {
+                    ui.label(e);
+                }
             }
-            Err(e) => {
-                ui.label(e);
-            }
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            print = ui.button("Print...").clicked();
-            close = ui.button("Close").clicked();
-        });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                print = ui.button("Print...").clicked();
+                close = ui.button("Close").clicked();
+            });
+        })
     });
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;

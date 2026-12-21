@@ -200,6 +200,15 @@
 	Drawing Limits	Limites du dessin
 	Drawing Utilities	Utilitaires de dessin
 	Drawings (DWG, DXF)	Dessins (DWG, DXF)
+	STEP models (STEP, STP)	Modèles STEP (STEP, STP)
+	STEP model (STEP)	Modèle STEP (STEP)
+	ACIS File...	Fichier ACIS...
+	ACIS File	Fichier ACIS
+	Export ACIS...	Exporter en ACIS...
+	Export ACIS	Exporter en ACIS
+	ACIS models (SAT, SAB)	Modèles ACIS (SAT, SAB)
+	ACIS model (SAB)	Modèle ACIS (SAB)
+	ACIS model (SAT)	Modèle ACIS (SAT)
 	Dynamic Dimensions	Cotations dynamiques
 	Dynamic Input	Saisie dynamique
 	Dynamic Input (F12)	Saisie dynamique (F12)
@@ -280,6 +289,7 @@
 	First	Premier
 	First commit	Première révision
 	Fit Points	Points d'ajustement
+	Fit to view	Ajuster à la vue
 	Fix	Fixation
 	Flatten Objects	Aplatir les objets
 	Format	Format
@@ -1027,3 +1037,913 @@
 	Text to find	Text to find
 	Whole words	Whole words
 	Nothing found	Nothing found
+# Block and Write Block dialogs, FIELD, lasso, Layout tab, DesignCenter, classic LPM: WithShalom (Shalom) with Claude Code (AI-assisted).
+	A block with this name already exists. Redefine it?	Un bloc portant ce nom existe déjà. Le redéfinir ?
+	Action Parameters	Paramètres d'action
+	Allow exploding	Autoriser la décomposition
+	Allow press and drag for Lasso	Autoriser l'appui et le glissement pour le lasso
+	Annotative	Annotatif
+	Base point	Point de base
+	Behavior	Comportement
+	Block unit:	Unité du bloc :
+	Block:	Bloc :
+	Change Case	Changer la casse
+	Close the text editor to pick an object for a field.	Fermez l'éditeur de texte pour choisir un objet pour un champ.
+	Convert to block	Convertir en bloc
+	Date & Time	Date et heure
+	Delete from drawing	Supprimer du dessin
+	Destination	Destination
+	Document	Document
+	Drag on the drawing to draw a freehand selection: rightwards a window, leftwards a crossing. Space switches to Fence.	Faites glisser sur le dessin pour tracer une sélection à main levée : vers la droite une fenêtre, vers la gauche une fenêtre de capture. La barre d'espace passe à Trajet.
+	Drag to move the text editor	Faites glisser pour déplacer l'éditeur de texte
+	Editor Settings	Paramètres de l'éditeur
+	Enter to finish	Entrée pour terminer
+	Export to PDF	Exporter en PDF
+	Field	Champ
+	Field...	Champ...
+	Field category:	Catégorie de champ :
+	Field expression:	Expression de champ :
+	Field names:	Noms de champ :
+	File name and path:	Nom et chemin du fichier :
+	Folders	Dossiers
+	Folders can't be browsed in the web build.	Les dossiers ne peuvent pas être parcourus dans la version web.
+	Format:	Format :
+	Hyperlink:	Lien hypertexte :
+	Layout Viewports	Fenêtres de présentation
+	Linear Parameter	Paramètre linéaire
+	Move Action	Action Déplacer
+	Name:	Nom :
+	Named Views	Vues nommées
+	No drawings here.	Aucun dessin ici.
+	No objects selected	Aucun objet sélectionné
+	No other drawing is open.	Aucun autre dessin n'est ouvert.
+	Object:	Objet :
+	Objects	Objets
+	Open Drawings	Dessins ouverts
+	Open in block editor	Ouvrir dans l'éditeur de blocs
+	Other	Autre
+	Page Setup	Mise en page
+	Pick point	Choisir un point
+	Point Parameter	Paramètre de point
+	Preview:	Aperçu :
+	Property:	Propriété :
+	Redefine	Redéfinir
+	Refresh	Actualiser
+	Retain	Conserver
+	Scale uniformly	Mise à l'échelle uniforme
+	Show Background	Afficher l'arrière-plan
+	Show Ruler	Afficher la règle
+	Show Toolbar	Afficher la barre d'outils
+	Source	Source
+	Stretch Action	Action Étirer
+	Symbol	Symbole
+	System variable:	Variable système :
+	That drawing is no longer open.	Ce dessin n'est plus ouvert.
+	The drawings you look at appear here.	Les dessins que vous consultez apparaissent ici.
+	Up one level	Niveau supérieur
+	Written to {path}	Écrit dans {path}
+	none	aucun
+	Objects selected: {n}	Objets sélectionnés : {n}
+	Insert Field...	Insérer un champ...
+	UPPERCASE	MAJUSCULES
+	lowercase	minuscules
+	Remove Formatting	Supprimer la mise en forme
+	Not equal	Différent
+	Almost equal	Presque égal
+	(none)	(aucun)
+	Uppercase	Majuscules
+	Lowercase	Minuscules
+	First capital	Première lettre en majuscule
+	Title case	Initiales en majuscules
+	Name and extension	Nom et extension
+	Name only	Nom seul
+	Full path	Chemin complet
+	Current units	Unités courantes
+	Decimal, 0 places	Décimal, 0 décimale
+	Decimal, 1 place	Décimal, 1 décimale
+	Decimal, 2 places	Décimal, 2 décimales
+	Decimal, 3 places	Décimal, 3 décimales
+	Decimal, 4 places	Décimal, 4 décimales
+	Layouts	Présentations
+	Dialog Pick	Sélection par boîte de dialogue
+	Insert View	Insérer une vue
+	VP Layer	Calque de la fenêtre
+	Update Fields	Mettre à jour les champs
+# Strings added since the original catalog: WithShalom (Shalom) with Claude Code (AI-assisted), 2026-11-30; not yet reviewed by a native speaker.
+	2D Wireframe	Filaire 2D
+	3D Mouse Navigation	Navigation à la souris 3D
+	3D Mouse...	Souris 3D...
+	A drawing opened from a file keeps that file's format.	Un dessin ouvert depuis un fichier conserve le format de ce fichier.
+	A new drawing in centimeters	Un nouveau dessin en centimètres
+	A new drawing in inches	Un nouveau dessin en pouces
+	A new drawing in millimeters	Un nouveau dessin en millimètres
+	A variable name starts with a letter and has only letters, digits and _	Un nom de variable commence par une lettre et ne contient que des lettres, des chiffres et _
+	Action	Action
+	Add Command	Ajouter une commande
+	Add Current Scale	Ajouter l'échelle courante
+	Add Drawing...	Ajouter un dessin...
+	Add to Drawing	Ajouter au dessin
+	Add/Delete Scales...	Ajouter/Supprimer des échelles...
+	Add: Pick points	Ajouter : choisir des points
+	Add: Select objects	Ajouter : sélectionner des objets
+	Additional angles	Angles supplémentaires
+	Add…	Ajouter…
+	Adjust...	Ajuster...
+	Alias	Alias
+	Alias file: {file}	Fichier d'alias : {file}
+	Align Multileaders	Aligner les repères multiples
+	All Annotation Objects	Tous les objets annotatifs
+	All Scales	Toutes les échelles
+	An array that would create more objects than this is refused.	Un réseau qui créerait plus d'objets que cette limite est refusé.
+	Analyze Usage	Analyser l'utilisation
+	Annotative Object Scale	Échelle d'objet annotatif
+	Annotative Update	Mise à jour annotative
+	Apply	Appliquer
+	Associative	Associative
+	Attach DWG...	Attacher un DWG...
+	Automatic save every	Enregistrement automatique toutes les
+	Automatic save file location	Emplacement des fichiers d'enregistrement automatique
+	Backup copy	Copie de sauvegarde
+	Bind	Lier
+	Bind...	Lier...
+	Block to create or edit	Bloc à créer ou à modifier
+	Bottom left	En bas à gauche
+	Bottom right	En bas à droite
+	Boundaries	Contours
+	Boundaries picked: {n}	Contours choisis : {n}
+	Break-line Symbol	Symbole de ligne de coupure
+	Bring Above Objects	Placer au-dessus des objets
+	Bring Annotations to Front	Placer les annotations au premier plan
+	Bulleted list	Liste à puces
+	CAD Standards	Normes CAO
+	Calibrate 3D Mouse	Étalonner la souris 3D
+	Centered	Centré
+	Change	Modifier
+	Change Properties	Modifier les propriétés
+	Changed: {n}	Modifiés : {n}
+	Changes apply at once and are kept for next time.	Les modifications s'appliquent immédiatement et sont conservées pour la prochaine fois.
+	Check for Updates...	Rechercher des mises à jour...
+	Choose the command the alias starts.	Choisissez la commande lancée par l'alias.
+	Clear Command History	Effacer l'historique des commandes
+	Clear History	Effacer l'historique
+	Clear Recent Files	Effacer les fichiers récents
+	Click the ruler to add a tab stop, right-click to remove one	Cliquez sur la règle pour ajouter une tabulation, cliquez avec le bouton droit pour en supprimer une
+	Click to set new origin	Cliquez pour définir la nouvelle origine
+	Clip	Découper
+	Clip Viewport	Découper la fenêtre
+	Clip Xref	Découper la xref
+	Close Array Editing	Fermer l'édition du réseau
+	Close Block Editor	Fermer l'éditeur de blocs
+	Close Comparison	Fermer la comparaison
+	Close DesignCenter	Fermer DesignCenter
+	Close Sheet Set Manager	Fermer le gestionnaire du jeu de feuilles
+	Close Text Editor	Fermer l'éditeur de texte
+	Close Tool Palettes	Fermer les palettes d'outils
+	Collapse Palettes	Réduire les palettes
+	Collect	Rassembler
+	Collect Multileaders	Rassembler les repères multiples
+	Color 1	Couleur 1
+	Color 2	Couleur 2
+	Command	Commande
+	Command Aliases	Alias de commandes
+	Command line history	Historique de la ligne de commande
+	Compare Drawings...	Comparer des dessins...
+	Conic	Conique
+	Convert	Convertir
+	Convert Text to Mtext	Convertir le texte en texte multiligne
+	Copy as JSON	Copier en JSON
+	Count List	Liste de comptage
+	Count Table	Table de comptage
+	Create Tool Palette	Créer une palette d'outils
+	Create backup copy with each save	Créer une copie de sauvegarde à chaque enregistrement
+	Create separate hatches	Créer des hachures distinctes
+	Crosshair size	Taille du réticule
+	Crossing selection color:	Couleur de la sélection par capture :
+	Current Scale Only	Échelle courante uniquement
+	Current Workspace	Espace de travail courant
+	Curved	Courbe
+	Customize	Personnaliser
+	Customize Interface	Personnaliser l'interface
+	Customize User Interface	Personnaliser l'interface utilisateur
+	DView	DView
+	DWG Reference...	Référence DWG...
+	Data Extraction...	Extraction de données...
+	Data Link...	Liaison de données...
+	Default Save Version	Version d'enregistrement par défaut
+	Default save version	Version d'enregistrement par défaut
+	Default to boundary extents	Par défaut, étendue du contour
+	Define each corner of the selection window with a separate click.	Définissez chaque coin de la fenêtre de sélection par un clic distinct.
+	Degrees of Freedom	Degrés de liberté
+	Degrees of freedom: {n}	Degrés de liberté : {n}
+	Delete Current Scale	Supprimer l'échelle courante
+	Delete Palette	Supprimer la palette
+	Delete Tool	Supprimer l'outil
+	DesignCenter	DesignCenter
+	Detach	Détacher
+	Dimension Break	Coupure de cote
+	Dimension Edit	Modifier la cote
+	Dimension Objects Only	Objets de cote uniquement
+	Discard	Abandonner
+	DraftCraft and the DraftCraft logo are trademarks of DraftCraft Engineering Ventures.	DraftCraft et le logo DraftCraft sont des marques de DraftCraft Engineering Ventures.
+	Copyright (c) 2026 DraftCraft Engineering Ventures, founded by SkryxDev and WithShalom Studios.	Copyright (c) 2026 DraftCraft Engineering Ventures, fondée par SkryxDev et WithShalom Studios.
+	DraftCraft keeps these preferences, object snap modes and drafting toggles for your user account and restores them when it starts.	DraftCraft conserve ces préférences, les modes d'accrochage aux objets et les options de dessin pour votre compte utilisateur et les restaure au démarrage.
+	Drag Dynamic Grip	Faire glisser une poignée dynamique
+	Drawing Recovery Manager...	Gestionnaire de récupération de dessins...
+	Drawing file	Fichier de dessin
+	Drawing units: {unit}, {format}	Unités du dessin : {unit}, {format}
+	Drawings with no file yet are saved in the default version. 0 minutes turns automatic save off.	Les dessins sans fichier sont enregistrés dans la version par défaut. 0 minute désactive l'enregistrement automatique.
+	Dynamic	Dynamique
+	Dynamic Block Data	Données de bloc dynamique
+	Dynamic Block Grips	Poignées de bloc dynamique
+	Dynamic Block Reference	Référence de bloc dynamique
+	Edit Array	Modifier le réseau
+	Edit Block Definition	Modifier la définition de bloc
+	Edit Command Aliases (PGP)...	Modifier les alias de commandes (PGP)...
+	Edit Multileader	Modifier le repère multiple
+	Edit Table Cell	Modifier la cellule de tableau
+	Edit…	Modifier…
+	End Object Isolation	Mettre fin à l'isolement des objets
+	Evaluate	Évaluer
+	Evaluate LISP	Évaluer LISP
+	Exclude:	Exclure :
+	Explode Attributes to Text	Décomposer les attributs en texte
+	Export Attribute Information...	Exporter les informations d'attributs...
+	Export Comparison	Exporter la comparaison
+	Export Settings...	Exporter les paramètres...
+	Export Table	Exporter le tableau
+	Express Tools	Express Tools
+	External Reference	Référence externe
+	External References	Références externes
+	Font	Police
+	Geographic Location...	Emplacement géographique...
+	Get from the Drawing	Obtenir du dessin
+	Grid snap	Accrochage à la grille
+	Grip Edit	Édition par poignées
+	Grip Option	Option de poignée
+	Grip size	Taille des poignées
+	Grips	Poignées
+	Group Options	Options de groupe
+	Group Selection	Sélection de groupe
+	Groups	Groupes
+	Hatch Patterns	Motifs de hachures
+	Hatch Pick	Choix de hachures
+	Hatch and Gradient	Hachures et dégradé
+	Hatch origin	Origine des hachures
+	Hatches	Hachures
+	Hemispherical	Hémisphérique
+	Hide Objects	Masquer les objets
+	History	Historique
+	Hold Shift to add to the selection	Maintenez Maj enfoncée pour ajouter à la sélection
+	Ignore	Ignorer
+	Image	Image
+	Image Adjust	Ajuster l'image
+	Image Clip	Découper l'image
+	Imperial (inches)	Impérial (pouces)
+	Implied Loops	Boucles implicites
+	Import Attribute Information...	Importer les informations d'attributs...
+	Import Settings...	Importer les paramètres...
+	Indicate selection area	Indiquez la zone de sélection
+	Infer Constraints	Déduire les contraintes
+	Insert Table Formula	Insérer une formule de tableau
+	Insert tab	Insérer une tabulation
+	Inspection	Inspection
+	Interface language	Langue de l'interface
+	Interface scale	Échelle de l'interface
+	Interface theme	Thème de l'interface
+	Interface...	Interface...
+	Inverted	Inversé
+	Island	Îlot
+	Island detection	Détection des îlots
+	Isolate Objects	Isoler les objets
+	Isometric Plane	Plan isométrique
+	Isometric snap	Accrochage isométrique
+	Italic	Italique
+	Jogged	Avec raccourci
+	Jogged Linear	Linéaire avec raccourci
+	Justify	Justifier
+	Keep the system cursor visible over the drawing area	Garder le curseur système visible dans la zone de dessin
+	Largest array	Plus grand réseau
+	Layer Translator	Convertisseur de calques
+	Layer Translator...	Convertisseur de calques...
+	Layer Walk	Parcours des calques
+	Layer Walk...	Parcours des calques...
+	Layout paper	Papier de la présentation
+	Leaders Only	Lignes de repère uniquement
+	Load Application...	Charger une application...
+	Lock viewport	Verrouiller la fenêtre
+	Make it a block of this drawing, keeping its layer names	En faire un bloc de ce dessin, en conservant ses noms de calques
+	Make it a block of this drawing; its layers become NAME$0$LAYER	En faire un bloc de ce dessin ; ses calques deviennent NAME$0$LAYER
+	Make or open a sheet set to list its sheets.	Créez ou ouvrez un jeu de feuilles pour en lister les feuilles.
+	Manage Tool Palettes	Gérer les palettes d'outils
+	Metric (centimetres)	Métrique (centimètres)
+	Metric (millimetres)	Métrique (millimètres)
+	Model background	Arrière-plan de l'espace objet
+	More than {n} aliases.	Plus de {n} alias.
+	Move Down	Descendre
+	Move Up	Monter
+	Move/Copy/Rotate	Déplacer/Copier/Faire pivoter
+	Multiline Style...	Style de multiligne...
+	Multiline text	Texte multiligne
+	Multiline...	Multiligne...
+	Multiple Insert	Insertion multiple
+	NEW DRAWING	NOUVEAU DESSIN
+	Named Views...	Vues nommées...
+	New Palette	Nouvelle palette
+	New Sheet Set...	Nouveau jeu de feuilles...
+	New and the first drawing at startup use these units unless a default template is set (QNEWTEMPLATE).	Nouveau et le premier dessin au démarrage utilisent ces unités, sauf si un gabarit par défaut est défini (QNEWTEMPLATE).
+	New block	Nouveau bloc
+	New from Template...	Nouveau à partir d'un gabarit...
+	Next Change	Modification suivante
+	No alias file loaded. REINIT replaces these aliases with a file's.	Aucun fichier d'alias chargé. REINIT remplace ces alias par ceux d'un fichier.
+	No external references are attached.	Aucune référence externe n'est attachée.
+	No sheets yet: add a drawing's layouts.	Aucune feuille pour l'instant : ajoutez les présentations d'un dessin.
+	No tool palettes.	Aucune palette d'outils.
+	Nothing of this kind in the file.	Rien de ce type dans le fichier.
+	Number	Numéro
+	Numbered list	Liste numérotée
+	OPEN	OUVRIR
+	Object Snap Tracking Settings	Paramètres du suivi de l'accrochage aux objets
+	Object grouping	Regroupement d'objets
+	Object selection limit for display of grips	Limite de sélection d'objets pour l'affichage des poignées
+	Object snap aperture	Ouverture de l'accrochage aux objets
+	Object snap marker size	Taille du marqueur d'accrochage aux objets
+	Objects on locked layers	Objets sur les calques verrouillés
+	Oblique	Oblique
+	Only in this drawing: {n}	Uniquement dans ce dessin : {n}
+	Only in {name}: {n}	Uniquement dans {name} : {n}
+	Open	Ouvrir
+	Open Recent	Ouvrir un fichier récent
+	Open Sheet Set...	Ouvrir un jeu de feuilles...
+	Open Xref	Ouvrir la xref
+	Open a drawing to see its blocks, layers and styles.	Ouvrez un dessin pour voir ses blocs, calques et styles.
+	Open in Block Editor	Ouvrir dans l'éditeur de blocs
+	Options	Options
+	Options...	Options...
+	Origin: {x}, {y}	Origine : {x}, {y}
+	Outer	Extérieur
+	Over-constrained	Surcontraint
+	Overlay	Superposition
+	Overline	Surligné
+	PDF Adjust	Ajuster le PDF
+	PDF Clip	Découper le PDF
+	PDF Import	Importer un PDF
+	PDF Underlay	Calque sous-jacent PDF
+	PDF Underlay...	Calque sous-jacent PDF...
+	Palettes	Palettes
+	Parameter	Paramètre
+	Paste to Command Line	Coller dans la ligne de commande
+	Pickbox size	Taille de la cible de sélection
+	Plot Window	Fenêtre de traçage
+	Plotter Manager	Gestionnaire des traceurs
+	Plotter Manager...	Gestionnaire des traceurs...
+	Point Cloud...	Nuage de points...
+	Polar angle measurement	Mesure des angles polaires
+	Polar distance	Distance polaire
+	PolarSnap	Accrochage polaire
+	Polygonal Viewport	Fenêtre polygonale
+	Preview	Aperçu
+	Previous Change	Modification précédente
+	Publish to PDF...	Publier en PDF...
+	QuickCalc Pick	Choix QuickCalc
+	Raster Image Reference...	Référence d'image raster...
+	Raster Images	Images raster
+	Recalculate Table Formulas	Recalculer les formules de tableau
+	Rectangular snap	Accrochage rectangulaire
+	Reference Manager	Gestionnaire de références
+	Reference Name	Nom de la référence
+	References: {n}	Références : {n}
+	Reinitialize	Réinitialiser
+	Relative to last segment	Relatif au dernier segment
+	Reload	Recharger
+	Reload All	Tout recharger
+	Remove Location	Supprimer l'emplacement
+	Reset Suggestion Order	Réinitialiser l'ordre des suggestions
+	Reset keeps the interface language.	La réinitialisation conserve la langue de l'interface.
+	Reset to Defaults	Rétablir les valeurs par défaut
+	Ribbon	Ruban
+	Run Script...	Exécuter un script...
+	Save Block	Enregistrer le bloc
+	Save Block As	Enregistrer le bloc sous
+	Save Current As...	Enregistrer l'espace courant sous...
+	Save Layout as Template	Enregistrer la présentation comme gabarit
+	Save Workspace	Enregistrer l'espace de travail
+	Save alias	Enregistrer l'alias
+	Save changes to block "{name}"?	Enregistrer les modifications du bloc "{name}" ?
+	Save new drawings as	Enregistrer les nouveaux dessins au format
+	Saved Path	Chemin enregistré
+	Scale List...	Liste des échelles...
+	Screen magnifiers, screen readers and recorders follow the system cursor.	Les loupes d'écran, les lecteurs d'écran et les enregistreurs suivent le curseur système.
+	Select Similar	Sélectionner les objets similaires
+	Select boundaries to remove	Sélectionner les contours à supprimer
+	Select objects first, then choose a command	Sélectionnez d'abord les objets, puis choisissez une commande
+	Select using two clicks only	Sélectionner avec deux clics uniquement
+	Selection Area Effect	Effet de la zone de sélection
+	Selection Preview Filter	Filtre de l'aperçu de sélection
+	Selection area opacity:	Opacité de la zone de sélection :
+	Selection effect color	Couleur de l'effet de sélection
+	Selection modes	Modes de sélection
+	Selection preview	Aperçu de la sélection
+	Send Hatches to Back	Placer les hachures à l'arrière-plan
+	Send Under Objects	Placer sous les objets
+	Set Current Viewport	Définir la fenêtre courante
+	Set Dynamic Property	Définir une propriété dynamique
+	Set Table Cell Style	Définir le style de cellule de tableau
+	Shape	Forme
+	Sheet Books to PDF...	Carnets de feuilles en PDF...
+	Sheet Set Manager	Gestionnaire du jeu de feuilles
+	Sheet set file	Fichier de jeu de feuilles
+	Show Annotative Objects	Afficher les objets annotatifs
+	Show Quick Properties for selected objects	Afficher les propriétés rapides des objets sélectionnés
+	Show and hide the tools of this category	Afficher et masquer les outils de cette catégorie
+	Show command prompting near the crosshairs	Afficher les messages de commande près du réticule
+	Show grips	Afficher les poignées
+	Show in Tool Sets	Afficher dans les ensembles d'outils
+	Snap type	Type d'accrochage
+	Snap, grid, polar tracking and Dynamic Input:	Accrochage, grille, recherche polaire et saisie dynamique :
+	Solid Editing	Édition de solides
+	Specified origin	Origine spécifiée
+	Spherical	Sphérique
+	Synchronize Multiple-scale Positions	Synchroniser les positions multi-échelles
+	Table Breaks	Coupures de tableau
+	Table Cell Style	Style de cellule de tableau
+	Tables	Tableaux
+	Text Objects Only	Objets texte uniquement
+	Text color	Couleur du texte
+	The aperture is how near the cursor must come to a point for an object snap to find it.	L'ouverture est la distance à laquelle le curseur doit s'approcher d'un point pour que l'accrochage aux objets le trouve.
+	This palette is empty: add a command below, or make a palette from DesignCenter.	Cette palette est vide : ajoutez une commande ci-dessous ou créez une palette depuis DesignCenter.
+	Time-sensitive right-click: a quick click is Enter, holding opens the menu	Clic droit temporisé : un clic rapide équivaut à Entrée, un appui prolongé ouvre le menu
+	Title	Titre
+	To	Jusqu'à
+	Tolerance...	Tolérance...
+	Tool Palettes	Palettes d'outils
+	Top	Haut
+	Top left	En haut à gauche
+	Top right	En haut à droite
+	Total Area and Length	Aire et longueur totales
+	Track orthogonally only	Suivi orthogonal uniquement
+	Track using all polar angle settings	Suivi selon tous les paramètres d'angles polaires
+	Turned off, a right-click while a command runs always opens the shortcut menu.	Désactivé, un clic droit pendant une commande ouvre toujours le menu contextuel.
+	Type an alias name.	Tapez un nom d'alias.
+	Underlay Layers	Calques des calques sous-jacents
+	Underline	Souligné
+	Unit	Unité
+	Type a keyword or phrase	Saisissez un mot-clé ou une expression
+	Units	Unités
+	Units Conversion	Conversion d'unités
+	Units of new drawings	Unités des nouveaux dessins
+	Unload	Décharger
+	Unlock viewport	Déverrouiller la fenêtre
+	Unsaved changes	Modifications non enregistrées
+	Update Data Links	Mettre à jour les liaisons de données
+	Use current origin	Utiliser l'origine courante
+	Variables	Variables
+	Version 2000	Version 2000
+	Version 2004	Version 2004
+	Version 2007	Version 2007
+	Version 2010	Version 2010
+	Version 2013	Version 2013
+	Version 2018	Version 2018
+	Viewport is locked	La fenêtre est verrouillée
+	Viewport scale	Échelle de la fenêtre
+	Visual Effect Settings	Paramètres des effets visuels
+	Visual Effect Settings...	Paramètres des effets visuels...
+	WORKSPACE	ESPACE DE TRAVAIL
+	What's New	Nouveautés
+	When a command is active	Lorsqu'une commande est active
+	When no command is active	Lorsqu'aucune commande n'est active
+	Window selection color:	Couleur de la sélection par fenêtre :
+	Workspace Settings	Paramètres de l'espace de travail
+	Workspace Settings...	Paramètres de l'espace de travail...
+	Workspaces	Espaces de travail
+	Xref	Xref
+	Xref Clip Frame	Cadre de découpe des xrefs
+	Xrefs	Xrefs
+	Zoom Dynamic	Zoom dynamique
+	Zoom Realtime	Zoom en temps réel
+	built-in	intégré
+	eTransmit...	eTransmit...
+	min	min
+	objects	objets
+	overrides built-in	remplace l'intégré
+	{alias} is already defined; select it and use Edit.	{alias} est déjà défini ; sélectionnez-le et utilisez Modifier.
+	{command} is an unknown command.	{command} est une commande inconnue.
+	Some phrases aren't translated into {language} yet. Show them in:	Certaines phrases ne sont pas encore traduites en {language}. Les afficher en :
+	When a phrase isn't translated, show it in:	Quand une phrase n'est pas traduite, l'afficher en :
+# Ribbon labels: WithShalom (Shalom) with Claude Code (AI-assisted), 2026-11-30; not yet reviewed by a native speaker.
+	2-Point	2 points
+	3-Point	3 points
+	Action Recorder	Enregistreur d'actions
+	Add-ins	Compléments
+	Add/Delete Scales	Ajouter/supprimer des échelles
+	Adjust	Ajuster
+	Adjust Space	Ajuster l'espacement
+	Annotate	Annoter
+	Annotation	Annotation
+	Annotation Scaling	Mise à l'échelle des annotations
+	Applications	Applications
+	AutoLISP	AutoLISP
+	Batch Plot	Tracé par lots
+	Blend Curves	Raccorder les courbes
+	Block Attribute Manager	Gestionnaire d'attributs de bloc
+	Block Definition	Définition de bloc
+	Blocks Palette	Palette Blocs
+	Clipping	Découpage
+	Collaborate	Collaborer
+	Commands	Commandes
+	Compare	Comparer
+	Convert to MText	Convertir en texte multiligne
+	Copy Clip	Copier le découpage
+	Create	Créer
+	Create Clipping Boundary	Créer un contour de découpage
+	Customization	Personnalisation
+	DWG Compare	Comparaison DWG
+	Data	Données
+	Data Link	Liaison de données
+	Dimension Style	Style de cote
+	Dimensional	Dimensionnelles
+	Dimensions	Cotes
+	Edit Aliases	Modifier les alias
+	Edit Attribute	Modifier l'attribut
+	Edit Attributes	Modifier les attributs
+	Edit Block	Modifier le bloc
+	Explode Attributes	Décomposer les attributs
+	Export Attributes	Exporter les attributs
+	Export PDF	Exporter en PDF
+	Export Settings	Exporter les paramètres
+	Export to DWF/PDF	Exporter en DWF/PDF
+	Extra Tools	Outils supplémentaires
+	Extract Data	Extraire les données
+	File Tabs	Onglets de fichier
+	Find	Rechercher
+	Find Text	Rechercher du texte
+	Formatting	Mise en forme
+	Four	Quatre
+	Geometric	Géométriques
+	Group Selection On/Off	Sélection de groupe oui/non
+	Hatch Editor	Éditeur de hachures
+	Import Attributes	Importer les attributs
+	Import Settings	Importer les paramètres
+	Inspect	Inspecter
+	Interface	Interface
+	Layer States	États de calque
+	Leaders	Repères
+	Limits	Limites
+	Load Application	Charger une application
+	Location	Emplacement
+	Manage	Gérer
+	Manage Attributes	Gérer les attributs
+	Markup	Annotations
+	Menu Bar	Barre de menus
+	Merge	Fusionner
+	Model Viewports	Fenêtres du modèle
+	Navigate	Naviguer
+	Open Reference	Ouvrir la référence
+	Open/Save	Ouvrir/Enregistrer
+	Output	Sortie
+	Overkill	Nettoyer les doublons
+	Paragraph	Paragraphe
+	Point Cloud	Nuage de points
+	Recover	Récupérer
+	Reference	Référence
+	Replace Block	Remplacer le bloc
+	Run Script	Exécuter un script
+	Scale List	Liste des échelles
+	Set Location	Définir l'emplacement
+	Settings	Paramètres
+	Share Drawing	Partager le dessin
+	Single	Unique
+	Single Line	Ligne simple
+	Spline CV	Spline par sommets
+	Spline Fit	Spline par lissage
+	Synchronize	Synchroniser
+	System Variables	Variables système
+	Table Style	Style de tableau
+	Text Angle	Angle du texte
+	Text Style	Style de texte
+	Text Window	Fenêtre de texte
+	Text to Front	Texte au premier plan
+	Text to MText	Texte en texte multiligne
+	Tolerance	Tolérance
+	Total Area	Aire totale
+	Two	Deux
+	Unisolate	Annuler l'isolement
+	Unlock	Déverrouiller
+	User Interface	Interface utilisateur
+	Utilities	Utilitaires
+	View Cube	ViewCube
+	Viewport Configuration	Configuration des fenêtres
+	Viewport Tools	Outils de fenêtre
+	3 Point	3 points
+	New UCS	Nouveau SCU
+	Origin	Origine
+	UCS	SCU
+	UCS Icon at Origin	Icône SCU à l'origine
+	World	Monde
+	Z	Z
+	Unnamed	Sans nom
+	Presspull	Appuyer/Tirer
+	3D Object Snap	Accrochage aux objets 3D
+	3D Object Snap (F4)	Accrochage aux objets 3D (F4)
+	Vertex	Sommet
+	Midpoint on edge	Milieu de l'arête
+	Center of face	Centre de la face
+	Knot	Nœud
+	Nearest to face	Proche de la face
+	Alignment	Alignement
+	Twist	Torsion
+	Guides	Guides
+	Path	Trajectoire
+	Cross sections only	Sections uniquement
+	Ruled	Réglée
+	Smooth fit	Ajustement lisse
+	Enter value	Entrez une valeur
+	Specify the point	Spécifiez le point
+	Select objects to sweep	Sélectionnez les objets à balayer
+	Select sweep path or	Sélectionnez la trajectoire de balayage ou
+	Specify extrusion height	Spécifiez la hauteur d'extrusion
+	Select object or bounded area	Sélectionnez un objet ou une zone délimitée
+	Surface fit between cross sections	Ajustement de surface entre les sections
+	Align sweep object perpendicular to path before sweep	Aligner l'objet perpendiculairement à la trajectoire avant le balayage
+	Select cross sections in lofting order or	Sélectionnez les sections dans l'ordre du lissage ou
+	No solid face or closed area there.	Aucune face de solide ni zone fermée à cet endroit.
+	Look at it from the side to set the height with a click, or type the height.	Regardez de côté pour définir la hauteur d'un clic, ou saisissez la hauteur.
+	Export NC1 Plate (DSTV)...	Exporter une tôle NC1 (DSTV)...
+	NC1 Plate	Tôle NC1
+	DSTV steel part (NC1)	Pièce acier DSTV (NC1)
+	DSTV steel parts (NC1, NC)	Pièces acier DSTV (NC1, NC)
+	Enter NC1 file name	Entrez le nom du fichier NC1
+	Specify plate thickness	Spécifiez l'épaisseur de la tôle
+	Select the plate outline <largest closed polyline>	Sélectionnez le contour de la tôle <plus grande polyligne fermée>
+	Apply to Selected Dimensions	Appliquer aux cotes sélectionnées
+	The selected dimensions take this style and show its units	Les cotes sélectionnées prennent ce style et affichent ses unités
+	Select dimensions in the drawing first	Sélectionnez d'abord des cotes dans le dessin
+	Precision	Précision
+	Unit suffix	Suffixe d'unité
+	Inches	Pouces
+	Feet	Pieds
+	Millimeters	Millimètres
+	Centimeters	Centimètres
+	Meters	Mètres
+	Custom	Personnalisé
+	Sample	Exemple
+	Enter a dimension style option	Entrez une option de style de cote
+	Enter name for new dimension style	Entrez le nom du nouveau style de cote
+	That name is already in use, redefine it?	Ce nom est déjà utilisé, le redéfinir ?
+	Enter a dimension style name	Entrez un nom de style de cote
+	Select dimension	Sélectionnez une cote
+# 3D Modeling (ribbon, ViewCube, visual styles, 3D commands): WithShalom (Shalom) with Claude Code (AI-assisted), 2026-12-04; not yet reviewed by a native speaker.
+	3D solids are not available in this build.	Les solides 3D ne sont pas disponibles dans cette version.
+	3D Modeling	Modélisation 3D
+	3D Solid	Solide 3D
+	Section	Section
+	Wedge	Biseau
+	Interference Checking	Vérification des interférences
+	Slice	Trancher
+	Shell	Coque
+	Fillet Edge	Raccorder l'arête
+	Fillet Edges	Raccorder les arêtes
+	Chamfer Edge	Chanfreiner l'arête
+	Chamfer Edges	Chanfreiner les arêtes
+	Flatshot	Projection à plat
+	Viewpoint	Point de vue
+	Visual Styles	Styles visuels
+	Plan View	Vue en plan
+	3D Views	Vues 3D
+	Constrained Orbit	Orbite contrainte
+	Wireframe	Filaire
+	Hidden	Lignes cachées
+	Realistic	Réaliste
+	Conceptual	Conceptuel
+	Shaded	Ombré
+	Shaded with edges	Ombré avec arêtes
+	Shades of Gray	Nuances de gris
+	X-Ray	Rayons X
+	Back	Arrière
+	Bottom	Bas
+	Front	Avant
+	NE Isometric	Isométrique NE
+	NW Isometric	Isométrique NO
+	SE Isometric	Isométrique SE
+	SW Isometric	Isométrique SO
+	Custom View	Vue personnalisée
+	Hide ViewCube	Masquer le ViewCube
+	Click to view from here; drag to orbit	Cliquez pour regarder d'ici ; faites glisser pour orbiter
+	BOTTOM	BAS
+	FRONT	AVANT
+	BACK	ARRIÈRE
+	LEFT	GAUCHE
+	RIGHT	DROITE
+	Visualize	Visualiser
+	Primitive	Primitives
+	Views	Vues
+	3D Move	Déplacer en 3D
+	3D Rotate	Pivoter en 3D
+	Rotate 3D	Rotation 3D
+	3D Scale	Échelle 3D
+	3D Mirror	Miroir 3D
+	3D Align	Aligner en 3D
+	3D Array	Réseau 3D
+	Dynamic UCS	SCU dynamique
+	Dynamic UCS (F6)	SCU dynamique (F6)
+	Free Orbit	Orbite libre
+	Perspective	Perspective
+	Parallel Projection	Projection parallèle
+	Perspective Projection	Projection en perspective
+	Lens Length	Longueur de focale
+	Move Gizmo	Gizmo de déplacement
+	Rotate Gizmo	Gizmo de rotation
+	Scale Gizmo	Gizmo de mise à l'échelle
+	No Gizmo	Aucun gizmo
+	Gizmo	Gizmo
+	Move along {axis}	Déplacer le long de {axis}
+	Move on the {plane} plane	Déplacer dans le plan {plane}
+	Move in the view plane	Déplacer dans le plan de vue
+	Rotate about {axis}	Faire pivoter autour de {axis}
+	Show ViewCube	Afficher le ViewCube
+	Show UCS Icon	Afficher l'icône du SCU
+	Hide UCS Icon	Masquer l'icône du SCU
+	Selection	Sélection
+	Backwards	Inversé
+	Upside down	Tête en bas
+	A new drawing in meters	Un nouveau dessin en mètres
+	A new drawing in feet	Un nouveau dessin en pieds
+	Imperial (feet)	Impérial (pieds)
+	Metric (metres)	Métrique (mètres)
+	Metric	Métrique
+	Imperial	Impérial
+	Not saved	Non enregistré
+	2D Drafting	Dessin 2D
+	AI	IA
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	Les applications d'IA comme Claude, ChatGPT et Cursor peuvent dessiner et modifier dans DraftCraft via MCP.
+	Accent	Accent
+	Active tab	Onglet actif
+	Add DraftCraft to an AI app	Ajouter DraftCraft à une application d'IA
+	Added to {app}. Restart {app} to use DraftCraft.	Ajouté à {app}. Redémarrez {app} pour utiliser DraftCraft.
+	Allow AI apps to connect	Autoriser les applications d'IA à se connecter
+	Bevels the corner between two lines	Biseaute l'angle entre deux lignes
+	Black	Noir
+	Breaks a compound object into its parts	Décompose un objet composé en ses éléments
+	Browses drawings for content	Parcourt les dessins à la recherche de contenu
+	Calculates values	Calcule des valeurs
+	Changes the length of lines and arcs	Modifie la longueur des lignes et des arcs
+	Changes which objects show in front	Modifie les objets affichés au premier plan
+	Classic	Classique
+	Clear All	Tout effacer
+	Colors	Couleurs
+	Command names separated by commas; - is a separator.	Noms de commandes séparés par des virgules ; - est un séparateur.
+	Connect AI	Connecter l'IA
+	Connect AI (MCP)	Connecter l'IA (MCP)
+	Connect AI (MCP)...	Connecter l'IA (MCP)...
+	Copied. Paste it in a terminal and press Return.	Copié. Collez-le dans un terminal et appuyez sur Entrée.
+	Copied. Paste it into your AI app's MCP settings.	Copié. Collez-le dans les réglages MCP de votre application d'IA.
+	Copies objects	Copie des objets
+	Copies objects in a pattern	Copie des objets selon un motif
+	Copies objects nested in blocks and references	Copie des objets imbriqués dans des blocs et des références
+	Copies objects to the clipboard	Copie des objets dans le presse-papiers
+	Copies properties from one object to others	Copie les propriétés d'un objet vers d'autres
+	Copy Claude Code command	Copier la commande Claude Code
+	Copy Full Path	Copier le chemin complet
+	Copy MCP settings	Copier les réglages MCP
+	Couldn't add DraftCraft to {app}: {error}	Impossible d'ajouter DraftCraft à {app} : {error}
+	Covers objects with a blank area	Masque des objets par une zone vide
+	Created	Créé
+	Crosshair	Réticule
+	Cuts objects to the clipboard	Coupe des objets vers le presse-papiers
+	DWG drawing	Dessin DWG
+	DXF drawing	Dessin DXF
+	Deletes duplicate and overlapping objects	Supprime les objets en double et superposés
+	Dimensions a diameter	Cote un diamètre
+	Dimensions a distance along its direction	Cote une distance selon sa direction
+	Dimensions a horizontal or vertical distance	Cote une distance horizontale ou verticale
+	Dimensions a radius	Cote un rayon
+	Dimensions an angle	Cote un angle
+	Don't Save	Ne pas enregistrer
+	DraftCraft can't listen for AI apps: {error}	DraftCraft ne peut pas écouter les applications d'IA : {error}
+	Draws a centerline between two lines	Dessine un axe entre deux lignes
+	Draws a circle	Dessine un cercle
+	Draws a freehand revision cloud	Dessine un nuage de révision à main levée
+	Draws a line of infinite length	Dessine une ligne de longueur infinie
+	Draws a polygonal revision cloud	Dessine un nuage de révision polygonal
+	Draws a rectangle	Dessine un rectangle
+	Draws a regular polygon	Dessine un polygone régulier
+	Draws a revision cloud	Dessine un nuage de révision
+	Draws a smooth curve from control vertices	Dessine une courbe lisse à partir de sommets de contrôle
+	Draws a smooth curve through fit points	Dessine une courbe lisse passant par des points d'ajustement
+	Draws a spiral	Dessine une spirale
+	Draws an arc	Dessine un arc
+	Draws an ellipse	Dessine une ellipse
+	Draws an elliptical arc	Dessine un arc elliptique
+	Draws connected lines and arcs as one object	Dessine des lignes et des arcs reliés en un seul objet
+	Draws straight line segments	Dessine des segments de droite
+	Each workspace has its own colours; icons are the same in every workspace.	Chaque espace de travail a ses propres couleurs ; les icônes sont les mêmes partout.
+	Edit Polyline	Modifier la polyligne
+	Edit Spline	Modifier la spline
+	Edits a hatch or a fill	Modifie une hachure ou un remplissage
+	Edits a spline	Modifie une spline
+	Edits polylines	Modifie des polylignes
+	Enlarges or reduces objects	Agrandit ou réduit des objets
+	Extends objects to meet others	Prolonge des objets jusqu'à d'autres
+	File not found	Fichier introuvable
+	Fills an area with a pattern or a fill	Remplit une zone d'un motif ou d'un remplissage
+	Freehand Revision Cloud	Nuage de révision à main levée
+	Grid	Grille
+	Grid lines	Lignes de grille
+	Grid major lines	Lignes principales de grille
+	Inactive tabs and buttons	Onglets et boutons inactifs
+	Inserts blocks from a palette	Insère des blocs depuis une palette
+	Joins objects into one	Joint des objets en un seul
+	Just now	À l'instant
+	Layers and Properties	Calques et propriétés
+	Locates a point at an offset from a base point	Repère un point décalé par rapport à un point de base
+	Make This My Default	En faire mon espace par défaut
+	Makes a block from objects	Crée un bloc à partir d'objets
+	Makes a mirrored copy of objects	Crée une copie en miroir d'objets
+	Makes a parallel copy at a distance	Crée une copie parallèle à une distance
+	Manages layers	Gère les calques
+	Manages sheet sets	Gère les jeux de feuilles
+	Modified	Modifié
+	More	Plus
+	Moves objects	Déplace des objets
+	No object snap for the next point	Aucun accrochage aux objets pour le point suivant
+	Object Snap Settings	Paramètres d'accrochage aux objets
+	Object snap modes	Modes d'accrochage aux objets
+	Object snap overrides work at a point prompt	Les accrochages ponctuels fonctionnent à une invite de point
+	Off: AI apps can't reach DraftCraft.	Désactivé : les applications d'IA ne peuvent pas joindre DraftCraft.
+	On: AI apps reach DraftCraft at {address}.	Activé : les applications d'IA joignent DraftCraft à {address}.
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	Un clic ajoute DraftCraft aux réglages MCP de l'application. Redémarrez-la ensuite : elle ouvrira DraftCraft quand il le faut.
+	Open Containing Folder	Ouvrir le dossier
+	Open Read-Only	Ouvrir en lecture seule
+	Opens a drawing	Ouvre un dessin
+	Panels	Panneaux
+	Pastes from the clipboard	Colle depuis le presse-papiers
+	Path copied.	Chemin copié.
+	Pin to List	Épingler à la liste
+	Places point objects	Place des objets point
+	Polar Angle Settings	Paramètres d'angle polaire
+	Polygonal Revision Cloud	Nuage de révision polygonal
+	Presets:	Préréglages :
+	Previews	Aperçus
+	Prints or plots the drawing	Imprime ou trace le dessin
+	Rectangular Revision Cloud	Nuage de révision rectangulaire
+	Redoes the last undone action	Rétablit la dernière action annulée
+	Remove from List	Retirer de la liste
+	Removes objects from the drawing	Supprime des objets du dessin
+	Removes part of an object between two points	Supprime la partie d'un objet entre deux points
+	Reset All to Default	Tout réinitialiser par défaut
+	Reset Toolbars	Réinitialiser les barres d'outils
+	Reset to Default	Réinitialiser par défaut
+	Ribbon and toolbars	Ruban et barres d'outils
+	Rotates objects around a base point	Fait pivoter des objets autour d'un point de base
+	Rounds the corner between two objects	Arrondit l'angle entre deux objets
+	Save changes to {name}?	Enregistrer les modifications de {name} ?
+	Saves the drawing	Enregistre le dessin
+	Sets the running object snaps	Définit les accrochages aux objets permanents
+	Show in Explorer	Afficher dans l'Explorateur
+	Show in Finder	Afficher dans le Finder
+	Shows and edits object properties	Affiche et modifie les propriétés des objets
+	Shows the Layers palette	Affiche la palette Calques
+	Shows the tool palettes	Affiche les palettes d'outils
+	Size	Taille
+	Snaps along the extension of a line or arc	Accroche le prolongement d'une ligne ou d'un arc
+	Snaps parallel to a line	Accroche parallèlement à une ligne
+	Snaps perpendicular to an object	Accroche perpendiculairement à un objet
+	Snaps to a point object	Accroche un objet point
+	Snaps to a quadrant point	Accroche un point de quadrant
+	Snaps to a tangent point	Accroche un point de tangence
+	Snaps to the center of an arc, circle or ellipse	Accroche le centre d'un arc, d'un cercle ou d'une ellipse
+	Snaps to the centroid of a closed polyline	Accroche le centre géométrique d'une polyligne fermée
+	Snaps to the closest endpoint	Accroche l'extrémité la plus proche
+	Snaps to the insertion point of a block or text	Accroche le point d'insertion d'un bloc ou d'un texte
+	Snaps to the midpoint	Accroche le milieu
+	Snaps to the nearest point on an object	Accroche le point le plus proche sur un objet
+	Snaps to where two objects appear to cross	Accroche l'endroit où deux objets semblent se croiser
+	Snaps to where two objects cross	Accroche l'intersection de deux objets
+	Splits an object at a point	Scinde un objet en un point
+	Starts a new drawing	Commence un nouveau dessin
+	Stretches objects crossed by a window	Étire les objets traversés par une fenêtre
+	Temporary track point	Point de repérage temporaire
+	Title bar	Barre de titre
+	Toolbars (Classic)	Barres d'outils (Classique)
+	Tracks from a temporary point	Effectue un repérage depuis un point temporaire
+	Trims objects at cutting edges	Ajuste des objets aux arêtes de coupe
+	Turns closed shapes into regions	Transforme des formes fermées en régions
+	Undoes the last action	Annule la dernière action
+	Unpin from List	Détacher de la liste
+	Use this preset's colours	Utiliser les couleurs de ce préréglage
+	Workspace	Espace de travail
+	Writes multiline text	Écrit un texte multiligne
+	Writes single-line text	Écrit un texte sur une ligne
+	Y	Y
+	Yesterday	Hier
+	Your changes will be lost if you don't save them.	Vos modifications seront perdues si vous ne les enregistrez pas.
+	{ext} file	Fichier {ext}
+	{name} Properties	Propriétés de {name}
+	{name} was not found: it was moved, renamed or deleted.	{name} est introuvable : il a été déplacé, renommé ou supprimé.
+	{n} days ago	il y a {n} jours
+	{n} h ago	il y a {n} h
+	{n} min ago	il y a {n} min
+	Switch to Command Line?	Passer à la ligne de commande ?
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	La ligne de commande n'affiche que le dessin, la ligne de commande et la barre d'état. Pour rétablir les barres d'outils, tapez WORKSPACE sur la ligne de commande, appuyez sur Entrée, puis saisissez Dessin 2D, Classique ou Modélisation 3D. Vous pouvez aussi cliquer sur Espace de travail dans la barre d'état.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	La ligne de commande n'affiche que le dessin, la ligne de commande et la barre d'état. Pour rétablir les barres d'outils, tapez WORKSPACE sur la ligne de commande, appuyez sur Entrée, puis saisissez Dessin 2D ou Classique. Vous pouvez aussi cliquer sur Espace de travail dans la barre d'état.
+	Switch	Passer
+	Enter workspace name	Entrez le nom de l'espace de travail
