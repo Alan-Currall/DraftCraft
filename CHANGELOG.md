@@ -14,6 +14,31 @@ How to write it (see AGENTS.md):
 ### Fixed
 - The grid and the command line now stay visible after you orbit into a 3D view: the grid lies on the current UCS, behind your model, follows the snap base, snap angle and isometric grid, and turns on and off with F7 as in the plan view.
 
+## 3.3.1
+
+### New
+- The Start page shows a preview of each recent drawing, as cards or as a list with the date and size; pinned drawings stay at the top.
+- Right-click a recent drawing on the Start page, or click its "⋯" button, to open it, open it read-only, pin it, copy its full path, show it in Finder or Explorer, see its properties, or remove it from the list. A drawing that was moved or deleted says so.
+- A drawing opened read-only is never saved over its file: Save asks for a new name, and the tab and title bar say "Read-only".
+
+### Improved
+- Drafting Settings has tabs: Snap and Grid, Polar Tracking, Object Snap and Dynamic Input, with switches, and each object snap mode shows the symbol it is marked with; Select All and Clear All set every mode at once.
+- Connect AI and the "Save changes?" box have a clearer layout, and the "Save changes?" box is fully translated.
+- Every window has a darker title bar, rounder corners and a soft shadow, and buttons, fields and menus are a little roomier.
+
+## 3.3.0
+
+### New
+- Connect AI (MCP), in the Tools menu and on the Add-ins tab: one switch lets AI apps such as Claude, ChatGPT and Cursor draw and edit in DraftCraft, with no command-line options, and one click adds DraftCraft to Claude Desktop, Cursor or Codex, or copies the setup for Claude Code and other apps. The AI app opens DraftCraft when it needs it, on macOS, Windows and Linux.
+
+### Fixed
+- SWEEP along a path with sharp corners (a polyline or 3D polyline with corners) makes the solid, mitered at each corner, instead of failing.
+- A ball cut by two or more flat faces (a sphere intersected with a box, for example) opens again from DWG and DXF files, and is saved without its seam so it reads back whatever side the cuts are on.
+- Solids with round edges that are not plain cylinders, such as a tapered extrusion, an extruded arc, a partial revolve, a filleted box or a sweep round a corner, open in AutoCAD again from DWG and DXF files saved by DraftCraft, instead of being dropped as damaged.
+- DWG 2007 files with many objects open in AutoCAD without errors or recovery: AutoCAD looked for some objects in the wrong storage page, which in 3D drawings could lose every solid.
+- DXF 2000 files saved from a drawing that came from a newer AutoCAD open in AutoCAD again, instead of being refused with an error in the drawing header.
+- 3DSCALE, SCALE, MOVE and the other transforms refuse to make a solid larger than 10,000,000 or smaller than 0.000001 units, which couldn't be saved exactly, instead of making one that came back from the file as a mesh.
+
 ## 3.2.1
 
 ### Improved
