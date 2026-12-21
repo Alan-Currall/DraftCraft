@@ -554,7 +554,7 @@ fn paint_symbol(ui: &egui::Ui, r: egui::Rect, cmd: &str) {
     let t = Tokens::get();
     let p = ui.painter();
     if let Some((_, Some(m), _)) = SNAPS.iter().find(|(s, _, _)| *s == cmd) {
-        icons::snap_glyph(p, r.center(), r.width() * 0.32, *m, egui::Stroke::new(1.4, t.icon_accent));
+        crate::ui_kit::snap_symbol(p, r.center(), *m, r.width() * 0.32, egui::Stroke::new(1.4, t.icon_accent));
         return;
     }
     match icon(cmd) {

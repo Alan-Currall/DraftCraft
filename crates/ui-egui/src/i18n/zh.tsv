@@ -2001,32 +2001,51 @@ menu	CAD Standards	CAD 标准
 	Imperial (feet)	英制（英尺）
 	Metric (metres)	公制（米）
 	Not saved	未保存
-	Black	黑色
+	AI	AI
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	Claude、ChatGPT 和 Cursor 等 AI 应用可以通过 MCP 在 DraftCraft 中绘图和编辑。
 	Accent	强调色
 	Active tab	活动选项卡
+	Add DraftCraft to an AI app	将 DraftCraft 添加到 AI 应用
+	Added to {app}. Restart {app} to use DraftCraft.	已添加到 {app}。重启 {app} 即可使用 DraftCraft。
+	Allow AI apps to connect	允许 AI 应用连接
 	Bevels the corner between two lines	在两条直线之间倒角
+	Black	黑色
 	Breaks a compound object into its parts	将复合对象分解为其组成部分
 	Browses drawings for content	浏览图形中的内容
 	Calculates values	计算数值
 	Changes the length of lines and arcs	更改直线和圆弧的长度
 	Changes which objects show in front	更改哪些对象显示在前面
 	Classic	经典
+	Clear All	全部清除
 	Colors	颜色
 	Command names separated by commas; - is a separator.	命令名称以逗号分隔；- 表示分隔符。
+	Connect AI	连接 AI
+	Connect AI (MCP)	连接 AI (MCP)
+	Connect AI (MCP)...	连接 AI (MCP)...
+	Copied. Paste it in a terminal and press Return.	已复制。粘贴到终端并按回车键。
+	Copied. Paste it into your AI app's MCP settings.	已复制。粘贴到你的 AI 应用的 MCP 设置中。
 	Copies objects	复制对象
 	Copies objects in a pattern	按阵列复制对象
 	Copies objects nested in blocks and references	复制嵌套在块和参照中的对象
 	Copies objects to the clipboard	将对象复制到剪贴板
 	Copies properties from one object to others	将一个对象的特性复制到其他对象
+	Copy Claude Code command	复制 Claude Code 命令
+	Copy Full Path	复制完整路径
+	Copy MCP settings	复制 MCP 设置
+	Couldn't add DraftCraft to {app}: {error}	无法将 DraftCraft 添加到 {app}：{error}
 	Covers objects with a blank area	用空白区域遮盖对象
+	Created	创建时间
 	Crosshair	十字光标
 	Cuts objects to the clipboard	将对象剪切到剪贴板
+	DWG drawing	DWG 图形
+	DXF drawing	DXF 图形
 	Deletes duplicate and overlapping objects	删除重复和重叠的对象
 	Dimensions a diameter	标注直径
 	Dimensions a distance along its direction	沿方向标注距离
 	Dimensions a horizontal or vertical distance	标注水平或垂直距离
 	Dimensions a radius	标注半径
 	Dimensions an angle	标注角度
+	DraftCraft can't listen for AI apps: {error}	DraftCraft 无法监听 AI 应用：{error}
 	Draws a centerline between two lines	在两条直线之间绘制中心线
 	Draws a circle	绘制圆
 	Draws a freehand revision cloud	绘制徒手修订云线
@@ -2051,13 +2070,16 @@ menu	CAD Standards	CAD 标准
 	Edits polylines	编辑多段线
 	Enlarges or reduces objects	放大或缩小对象
 	Extends objects to meet others	延伸对象以与其他对象相交
+	File not found	找不到文件
 	Fills an area with a pattern or a fill	用图案或填充填满区域
 	Freehand Revision Cloud	徒手修订云线
+	Grid	栅格
 	Grid lines	栅格线
 	Grid major lines	主栅格线
 	Inactive tabs and buttons	非活动选项卡和按钮
 	Inserts blocks from a palette	从选项板插入块
 	Joins objects into one	将对象合并为一个
+	Just now	刚刚
 	Layers and Properties	图层和特性
 	Locates a point at an offset from a base point	定位相对于基点偏移的点
 	Make This My Default	设为我的默认值
@@ -2066,19 +2088,32 @@ menu	CAD Standards	CAD 标准
 	Makes a parallel copy at a distance	在指定距离处创建平行副本
 	Manages layers	管理图层
 	Manages sheet sets	管理图纸集
+	Modified	修改时间
+	More	更多
 	Moves objects	移动对象
 	No object snap for the next point	下一点不使用对象捕捉
 	Object Snap Settings	对象捕捉设置
+	Object snap modes	对象捕捉模式
 	Object snap overrides work at a point prompt	对象捕捉替代仅在指定点提示时有效
+	Off: AI apps can't reach DraftCraft.	已关闭：AI 应用无法连接 DraftCraft。
+	On: AI apps reach DraftCraft at {address}.	已开启：AI 应用通过 {address} 连接 DraftCraft。
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	一键将 DraftCraft 添加到该应用的 MCP 设置。之后重启该应用：它会在需要时打开 DraftCraft。
+	Open Containing Folder	打开所在文件夹
+	Open Read-Only	以只读方式打开
 	Opens a drawing	打开图形
 	Panels	面板
 	Pastes from the clipboard	从剪贴板粘贴
+	Path copied.	已复制路径。
+	Pin to List	固定到列表
 	Places point objects	放置点对象
+	Polar Angle Settings	极轴角设置
 	Polygonal Revision Cloud	多边形修订云线
 	Presets:	预设：
+	Previews	预览
 	Prints or plots the drawing	打印或绘制图形
 	Rectangular Revision Cloud	矩形修订云线
 	Redoes the last undone action	重做上一个撤消的操作
+	Remove from List	从列表中删除
 	Removes objects from the drawing	从图形中删除对象
 	Removes part of an object between two points	删除对象在两点之间的部分
 	Reset All to Default	全部重置为默认值
@@ -2089,9 +2124,12 @@ menu	CAD Standards	CAD 标准
 	Rounds the corner between two objects	在两个对象之间圆角
 	Saves the drawing	保存图形
 	Sets the running object snaps	设置执行中的对象捕捉
+	Show in Explorer	在资源管理器中显示
+	Show in Finder	在访达中显示
 	Shows and edits object properties	显示和编辑对象特性
 	Shows the Layers palette	显示图层选项板
 	Shows the tool palettes	显示工具选项板
+	Size	大小
 	Snaps along the extension of a line or arc	捕捉直线或圆弧的延长线
 	Snaps parallel to a line	捕捉与直线平行
 	Snaps perpendicular to an object	捕捉与对象垂直
@@ -2115,6 +2153,14 @@ menu	CAD Standards	CAD 标准
 	Trims objects at cutting edges	在剪切边处修剪对象
 	Turns closed shapes into regions	将闭合形状转换为面域
 	Undoes the last action	撤消上一个操作
+	Unpin from List	从列表取消固定
 	Use this preset's colours	使用此预设的颜色
 	Writes multiline text	书写多行文字
 	Writes single-line text	书写单行文字
+	Yesterday	昨天
+	{ext} file	{ext} 文件
+	{name} Properties	{name} 属性
+	{name} was not found: it was moved, renamed or deleted.	找不到 {name}：它已被移动、重命名或删除。
+	{n} days ago	{n} 天前
+	{n} h ago	{n} 小时前
+	{n} min ago	{n} 分钟前

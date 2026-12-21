@@ -2015,32 +2015,51 @@
 	Imperial (feet)	אימפריאלי (רגל)
 	Metric (metres)	מטרי (מטרים)
 	Not saved	לא נשמר
-	Black	שחור
+	AI	בינה מלאכותית
+	AI apps such as Claude, ChatGPT and Cursor can draw and edit in DraftCraft through MCP.	יישומי בינה מלאכותית כמו Claude,‏ ChatGPT ו-Cursor יכולים לשרטט ולערוך ב-DraftCraft באמצעות MCP.
 	Accent	צבע הדגשה
 	Active tab	כרטיסייה פעילה
+	Add DraftCraft to an AI app	הוספת DraftCraft ליישום בינה מלאכותית
+	Added to {app}. Restart {app} to use DraftCraft.	נוסף ל-{app}. יש להפעיל מחדש את {app} כדי להשתמש ב-DraftCraft.
+	Allow AI apps to connect	לאפשר ליישומי בינה מלאכותית להתחבר
 	Bevels the corner between two lines	יוצר שיפוע בפינה בין שני קווים
+	Black	שחור
 	Breaks a compound object into its parts	מפרק אובייקט מורכב לחלקיו
 	Browses drawings for content	מעיין בשרטוטים לאיתור תוכן
 	Calculates values	מחשב ערכים
 	Changes the length of lines and arcs	משנה את אורך הקווים והקשתות
 	Changes which objects show in front	משנה אילו אובייקטים מוצגים בחזית
 	Classic	קלאסי
+	Clear All	נקה הכול
 	Colors	צבעים
 	Command names separated by commas; - is a separator.	שמות פקודות מופרדים בפסיקים; - הוא מפריד.
+	Connect AI	חיבור בינה מלאכותית
+	Connect AI (MCP)	חיבור בינה מלאכותית (MCP)
+	Connect AI (MCP)...	חיבור בינה מלאכותית (MCP)...
+	Copied. Paste it in a terminal and press Return.	הועתק. יש להדביק במסוף וללחוץ Return.
+	Copied. Paste it into your AI app's MCP settings.	הועתק. יש להדביק בהגדרות ה-MCP של יישום הבינה המלאכותית.
 	Copies objects	מעתיק אובייקטים
 	Copies objects in a pattern	מעתיק אובייקטים בתבנית
 	Copies objects nested in blocks and references	מעתיק אובייקטים המקוננים בבלוקים ובהפניות
 	Copies objects to the clipboard	מעתיק אובייקטים ללוח
 	Copies properties from one object to others	מעתיק מאפיינים מאובייקט אחד לאחרים
+	Copy Claude Code command	העתקת הפקודה ל-Claude Code
+	Copy Full Path	העתק נתיב מלא
+	Copy MCP settings	העתקת הגדרות MCP
+	Couldn't add DraftCraft to {app}: {error}	לא ניתן להוסיף את DraftCraft ל-{app}: {error}
 	Covers objects with a blank area	מכסה אובייקטים באזור ריק
+	Created	נוצר
 	Crosshair	צלב סמן
 	Cuts objects to the clipboard	גוזר אובייקטים ללוח
+	DWG drawing	שרטוט DWG
+	DXF drawing	שרטוט DXF
 	Deletes duplicate and overlapping objects	מוחק אובייקטים כפולים וחופפים
 	Dimensions a diameter	מוסיף מידה לקוטר
 	Dimensions a distance along its direction	מוסיף מידה למרחק לאורך כיוונו
 	Dimensions a horizontal or vertical distance	מוסיף מידה למרחק אופקי או אנכי
 	Dimensions a radius	מוסיף מידה לרדיוס
 	Dimensions an angle	מוסיף מידה לזווית
+	DraftCraft can't listen for AI apps: {error}	DraftCraft אינו יכול להאזין ליישומי בינה מלאכותית: {error}
 	Draws a centerline between two lines	משרטט קו מרכז בין שני קווים
 	Draws a circle	משרטט עיגול
 	Draws a freehand revision cloud	משרטט ענן עדכון ביד חופשית
@@ -2065,13 +2084,16 @@
 	Edits polylines	עורך קווים מרובים
 	Enlarges or reduces objects	מגדיל או מקטין אובייקטים
 	Extends objects to meet others	מאריך אובייקטים עד לאחרים
+	File not found	הקובץ לא נמצא
 	Fills an area with a pattern or a fill	ממלא אזור בתבנית או במילוי
 	Freehand Revision Cloud	ענן עדכון ביד חופשית
+	Grid	רשת
 	Grid lines	קווי רשת
 	Grid major lines	קווי רשת ראשיים
 	Inactive tabs and buttons	כרטיסיות ולחצנים לא פעילים
 	Inserts blocks from a palette	מוסיף בלוקים מלוח
 	Joins objects into one	מצרף אובייקטים לאחד
+	Just now	הרגע
 	Layers and Properties	שכבות ומאפיינים
 	Locates a point at an offset from a base point	מאתר נקודה בהיסט מנקודת בסיס
 	Make This My Default	הגדר כברירת המחדל שלי
@@ -2080,19 +2102,32 @@
 	Makes a parallel copy at a distance	יוצר העתק מקביל במרחק
 	Manages layers	מנהל שכבות
 	Manages sheet sets	מנהל ערכות גיליונות
+	Modified	שונה
+	More	עוד
 	Moves objects	מזיז אובייקטים
 	No object snap for the next point	ללא הצמדה לאובייקט עבור הנקודה הבאה
 	Object Snap Settings	הגדרות הצמדה לאובייקט
+	Object snap modes	מצבי הצמדה לאובייקטים
 	Object snap overrides work at a point prompt	עקיפות הצמדה פועלות כשמתבקשת נקודה
+	Off: AI apps can't reach DraftCraft.	כבוי: יישומי בינה מלאכותית אינם יכולים להגיע ל-DraftCraft.
+	On: AI apps reach DraftCraft at {address}.	פועל: יישומי בינה מלאכותית מגיעים ל-DraftCraft בכתובת {address}.
+	One click adds DraftCraft to the app's MCP settings. Restart the app afterwards: it opens DraftCraft when it needs it.	לחיצה אחת מוסיפה את DraftCraft להגדרות ה-MCP של היישום. לאחר מכן יש להפעיל מחדש את היישום: הוא יפתח את DraftCraft כשיצטרך.
+	Open Containing Folder	פתח את התיקייה
+	Open Read-Only	פתח לקריאה בלבד
 	Opens a drawing	פותח שרטוט
 	Panels	חלוניות
 	Pastes from the clipboard	מדביק מהלוח
+	Path copied.	הנתיב הועתק.
+	Pin to List	הצמד לרשימה
 	Places point objects	ממקם אובייקטי נקודה
+	Polar Angle Settings	הגדרות זווית קוטבית
 	Polygonal Revision Cloud	ענן עדכון מצולע
 	Presets:	הגדרות מוכנות:
+	Previews	תצוגות מקדימות
 	Prints or plots the drawing	מדפיס או משרטט את השרטוט
 	Rectangular Revision Cloud	ענן עדכון מלבני
 	Redoes the last undone action	מבצע שוב את הפעולה האחרונה שבוטלה
+	Remove from List	הסר מהרשימה
 	Removes objects from the drawing	מסיר אובייקטים מהשרטוט
 	Removes part of an object between two points	מסיר חלק מאובייקט בין שתי נקודות
 	Reset All to Default	אפס הכול לברירת המחדל
@@ -2103,9 +2138,12 @@
 	Rounds the corner between two objects	מעגל את הפינה בין שני אובייקטים
 	Saves the drawing	שומר את השרטוט
 	Sets the running object snaps	מגדיר הצמדות קבועות לאובייקטים
+	Show in Explorer	הצג בסייר הקבצים
+	Show in Finder	הצג ב-Finder
 	Shows and edits object properties	מציג ועורך מאפייני אובייקטים
 	Shows the Layers palette	מציג את לוח השכבות
 	Shows the tool palettes	מציג את לוחות הכלים
+	Size	גודל
 	Snaps along the extension of a line or arc	נצמד להמשך של קו או קשת
 	Snaps parallel to a line	נצמד במקביל לקו
 	Snaps perpendicular to an object	נצמד בניצב לאובייקט
@@ -2129,6 +2167,14 @@
 	Trims objects at cutting edges	גוזם אובייקטים בקצוות חיתוך
 	Turns closed shapes into regions	הופך צורות סגורות לאזורים
 	Undoes the last action	מבטל את הפעולה האחרונה
+	Unpin from List	בטל הצמדה לרשימה
 	Use this preset's colours	השתמש בצבעים של הגדרה זו
 	Writes multiline text	כותב טקסט מרובה שורות
 	Writes single-line text	כותב טקסט בשורה אחת
+	Yesterday	אתמול
+	{ext} file	קובץ {ext}
+	{name} Properties	מאפייני {name}
+	{name} was not found: it was moved, renamed or deleted.	{name} לא נמצא: הוא הועבר, שונה שמו או נמחק.
+	{n} days ago	לפני {n} ימים
+	{n} h ago	לפני {n} שע׳
+	{n} min ago	לפני {n} דק׳

@@ -25,6 +25,8 @@ pub enum Icon {
     Attach,
     Pdf,
     Share,
+    /// Connect AI (MCP): a speech bubble with a stroke being drawn in it.
+    Agents,
     ZoomWindow,
     Pan,
     Orbit,
@@ -972,6 +974,13 @@ fn paint_file_view(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, dim: bool)
         Share => {
             pen.poly(&[(4.0, 12.0), (20.0, 4.0), (14.0, 20.0), (11.0, 13.0)], true, a);
             pen.l(11.0, 13.0, 20.0, 4.0);
+        }
+        Agents => {
+            pen.poly(&[(3.0, 4.0), (21.0, 4.0), (21.0, 16.0), (11.0, 16.0), (6.0, 20.0), (7.0, 16.0), (3.0, 16.0)], true, b);
+            pen.la(7.0, 12.5, 12.0, 8.0);
+            pen.la(12.0, 8.0, 17.0, 11.0);
+            pen.dot(7.0, 12.5);
+            pen.dot(17.0, 11.0);
         }
         ZoomWindow => {
             pen.rect(3.0, 3.0, 12.0, 12.0, b);
@@ -2048,83 +2057,5 @@ fn paint_manager_tools(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32) {
             }
         }
         _ => {}
-    }
-}
-
-/// An object snap's marker (`mode`: a `snap::mode` bit; 0 or an unknown one is the Nearest
-/// hourglass) of half-size `s` at `at`: the same shape the drawing area shows at a snap point,
-/// which the Object Snap toolbar's buttons show too.
-pub fn snap_glyph(p: &Painter, at: egui::Pos2, s: f32, snap_mode: u32, st: egui::Stroke) {
-    use draftcraft_engine::snap::mode;
-    use egui::{Rect, Shape, vec2};
-    match snap_mode {
-        mode::END => {
-            p.rect_stroke(Rect::from_center_size(at, vec2(2.0 * s, 2.0 * s)), 0.0, st, egui::StrokeKind::Middle);
-        }
-        mode::MID => {
-            p.add(Shape::closed_line(vec![at + vec2(0.0, -s), at + vec2(s, s * 0.8), at + vec2(-s, s * 0.8)], st));
-        }
-        mode::CEN => {
-            p.circle_stroke(at, s, st);
-        }
-        mode::GCEN => {
-            // The centroid: a circle with a cross at its centre.
-            p.circle_stroke(at, s, st);
-            p.line_segment([at + vec2(-s * 0.45, 0.0), at + vec2(s * 0.45, 0.0)], st);
-            p.line_segment([at + vec2(0.0, -s * 0.45), at + vec2(0.0, s * 0.45)], st);
-        }
-        mode::EXT => {
-            // The extension: a short line, then dots carrying on from it.
-            p.line_segment([at + vec2(-s, s), at + vec2(-s * 0.2, s * 0.2)], st);
-            for k in 1..=3 {
-                let d = s * (0.2 - 0.5 * k as f32);
-                p.circle_filled(at + vec2(-d, d), st.width * 0.7, st.color);
-            }
-        }
-        mode::PAR => {
-            // Two parallel slashes.
-            p.line_segment([at + vec2(-s, s * 0.6), at + vec2(-s * 0.1, -s)], st);
-            p.line_segment([at + vec2(s * 0.1, s), at + vec2(s, -s * 0.6)], st);
-        }
-        mode::QUA => {
-            p.add(Shape::closed_line(vec![at + vec2(0.0, -s), at + vec2(s, 0.0), at + vec2(0.0, s), at + vec2(-s, 0.0)], st));
-        }
-        mode::INT | mode::APP => {
-            p.line_segment([at + vec2(-s, -s), at + vec2(s, s)], st);
-            p.line_segment([at + vec2(s, -s), at + vec2(-s, s)], st);
-            if snap_mode == mode::APP {
-                p.rect_stroke(Rect::from_center_size(at, vec2(2.0 * s, 2.0 * s)), 0.0, st, egui::StrokeKind::Middle);
-            }
-        }
-        mode::PER => {
-            p.line(vec![at + vec2(-s, -s), at + vec2(-s, s), at + vec2(s, s)], st);
-            p.line(vec![at + vec2(-s, 0.0), at + vec2(0.0, 0.0), at + vec2(0.0, s)], st);
-        }
-        mode::TAN => {
-            p.circle_stroke(at, s * 0.8, st);
-            p.line_segment([at + vec2(-s, -s), at + vec2(s, -s)], st);
-        }
-        mode::NOD => {
-            p.circle_stroke(at, s, st);
-            p.line_segment([at + vec2(-s, -s), at + vec2(s, s)], st);
-            p.line_segment([at + vec2(s, -s), at + vec2(-s, s)], st);
-        }
-        mode::INS => {
-            p.line(
-                vec![
-                    at + vec2(-s, -s),
-                    at + vec2(0.0, -s),
-                    at + vec2(0.0, 0.0),
-                    at + vec2(s, 0.0),
-                    at + vec2(s, s),
-                    at + vec2(-s, s),
-                    at + vec2(-s, -s),
-                ],
-                st,
-            );
-        }
-        _ => {
-            p.line(vec![at + vec2(-s, -s), at + vec2(s, -s), at + vec2(-s, s), at + vec2(s, s), at + vec2(-s, -s)], st);
-        }
     }
 }
