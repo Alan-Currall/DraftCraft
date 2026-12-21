@@ -18,6 +18,7 @@ How to write it (see AGENTS.md):
 - -IMAGEATTACH and -PDFATTACH at the command line, and IMAGEATTACH and PDFATTACH in scripts, ask for the file, the path type, the page of a PDF, the insertion point, the size and the rotation; Esc before the last answer attaches nothing, and Undo takes the whole attachment back in one step.
 
 ### Improved
+- A ribbon button with a drop-down list, such as Circle, Arc, Rectangle, Trim, Fillet or Array, now shows the tool you last picked from its list, and clicking the button runs that tool again; each button keeps its pick when DraftCraft restarts. Dimension, Measure and Visual Styles still show and run their own command.
 - A file the Attach Image or Attach PDF Underlay dialog can't attach keeps the dialog open and says why, so you can choose another; Esc closes the dialogs.
 
 ### Fixed
