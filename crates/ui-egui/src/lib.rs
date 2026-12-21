@@ -110,6 +110,12 @@ const SAVE_FORMAT_SET: u64 = 2;
 /// How many recently opened drawings are kept (AutoCAD's default for its file history).
 pub const RECENT_FILES: usize = 9;
 
+/// The most ribbon split-button picks read back from the preferences (the ribbon has a few dozen
+/// split buttons).
+const RIBBON_PICKS: usize = 64;
+/// The longest command name either side of a saved pick may have.
+const RIBBON_PICK_LEN: usize = 64;
+
 /// Persisted UI state (serde, so automation can read and set it).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -814,7 +820,14 @@ impl CadApp {
             self.ui.start_list_view = list;
         }
         if let Some(picks) = v.get("ribbonPicks").and_then(Value::as_object) {
-            self.ui.ribbon_picks = picks.iter().filter_map(|(button, tool)| Some((button.clone(), tool.as_str()?.to_string()))).collect();
+            // Command names only, and no more than the ribbon could have made: the file is input.
+            self.ui.ribbon_picks = picks
+                .iter()
+                .filter_map(|(button, tool)| Some((button, tool.as_str()?)))
+                .filter(|(button, tool)| button.len() <= RIBBON_PICK_LEN && tool.len() <= RIBBON_PICK_LEN)
+                .take(RIBBON_PICKS)
+                .map(|(button, tool)| (button.clone(), tool.to_string()))
+                .collect();
         }
         if let Some(dir) = v.get("lispDir").and_then(Value::as_str).filter(|d| !d.is_empty()) {
             self.ui.last_lisp_dir = Some(dir.to_string());
@@ -1598,6 +1611,30 @@ mod tests {
         assert_eq!(ctx.theme(), egui::Theme::Dark);
         let ui: UiState = serde_json::from_value(json!({ "theme": "system" })).unwrap_or_default();
         assert_eq!(ui.theme, ThemePref::System);
+    }
+
+    /// The saved split-button picks are input: a file with thousands of them, or a name thousands
+    /// of characters long, keeps no more than the ribbon could have made.
+    #[test]
+    fn saved_ribbon_picks_are_capped() {
+        let mut many = serde_json::Map::new();
+        // Too long on either side: passed over, not kept. They come first, sorted or as written.
+        many.insert("a".repeat(5000), json!("circle.2p"));
+        many.insert("arc".into(), json!("x".repeat(5000)));
+        for i in 0..5000 {
+            many.insert(format!("button{i}"), json!("circle.2p"));
+        }
+        let mut a = app();
+        a.load_prefs(&json!({ "ribbonPicks": many }).to_string());
+        assert_eq!(a.ui.ribbon_picks.len(), RIBBON_PICKS);
+        assert!(!a.ui.ribbon_picks.contains_key("arc"));
+        assert!(a.ui.ribbon_picks.iter().all(|(b, t)| b.len() <= RIBBON_PICK_LEN && t.len() <= RIBBON_PICK_LEN));
+        // Ordinary picks read back as they were saved.
+        let mut b = app();
+        b.ui.ribbon_picks.insert("circle".into(), "circle.ttr".into());
+        let mut c = app();
+        c.load_prefs(&b.prefs_json());
+        assert_eq!(c.ui.ribbon_picks, b.ui.ribbon_picks);
     }
 
     #[test]
