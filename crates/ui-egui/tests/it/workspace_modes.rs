@@ -272,7 +272,136 @@ fn command_line_mode_hides_the_ribbon_the_menus_and_the_toolbars() {
     assert!(h.query_by_label("File").is_none(), "no menu bar");
     let s = h.state();
     assert!(!workspaces::shows_app_bar(s) && !workspaces::shows_ribbon(s) && !workspaces::shows_toolbars(s) && !workspaces::shows_menu_bar(s));
-    assert!(s.ui.show_command_line && s.ui.show_status_bar && s.ui.show_file_tabs);
+    assert!(workspaces::shows_command_line(s) && workspaces::shows_status_bar(s));
+    assert!(!workspaces::shows_file_tabs(s) && !workspaces::shows_navigation(s));
+}
+
+fn history(app: &CadApp) -> String {
+    app.session.log.join("\n")
+}
+
+#[test]
+fn command_line_mode_shows_only_the_drawing_the_command_line_and_the_status_bar() {
+    // The probes find the file tab and the navigation bar where they show.
+    let mut h = harness(app());
+    assert!(h.query_all_by_label("Start").next().is_some(), "a file tab strip in 2D Drafting");
+    assert!(h.query_all_by_label("Zoom Extents").next().is_some(), "a navigation bar in 2D Drafting");
+    h.state_mut().run("workspace", json!({"name": "Command Line"})).unwrap();
+    // Whatever a saved workspace says, the mode decides.
+    h.state_mut().ui.show_command_line = false;
+    h.state_mut().ui.show_status_bar = false;
+    h.state_mut().ui.show_file_tabs = true;
+    h.state_mut().ui.show_viewcube = true;
+    h.run_steps(4);
+    assert!(h.query_all_by_label("Start").next().is_none(), "no file tabs");
+    assert!(h.query_all_by_label("Zoom Extents").next().is_none(), "no navigation bar");
+    assert!(h.query_all_by_label("Pan").next().is_none(), "no navigation bar");
+    assert!(h.query_all_by_label("Workspace").next().is_none(), "no title-bar workspace list");
+    let s = h.state();
+    assert!(workspaces::shows_command_line(s) && workspaces::shows_status_bar(s));
+    // Back out: everything returns.
+    h.state_mut().run("workspace", json!({"name": "2D Drafting"})).unwrap();
+    h.run_steps(4);
+    assert!(h.query_all_by_label("Start").next().is_some() && h.query_all_by_label("Zoom Extents").next().is_some());
+    assert!(h.query_by_role_and_label(Role::Tab, "Home").is_some());
+}
+
+#[test]
+fn choosing_command_line_in_the_interface_asks_first_and_cancel_changes_nothing() {
+    let mut h = harness(app());
+    h.get_by_label("Workspace").click();
+    h.run_steps(3);
+    let item = h.query_all_by_label("Command Line").find(|n| n.accesskit_node().role() != Role::Label);
+    item.expect("Command Line in the list").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Switch to Command Line?").is_some(), "the confirmation");
+    assert!(h.state().ui.pending_workspace.is_some());
+    assert_eq!(workspaces::current(h.state()), "2D Drafting", "nothing changes yet");
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Switch to Command Line?").is_none());
+    assert_eq!(workspaces::mode(h.state()), Mode::Drafting2D);
+    assert!(h.query_by_role_and_label(Role::Tab, "Home").is_some(), "the ribbon stays");
+    // Again, and Escape cancels too.
+    h.state_mut().ui.pending_workspace = None;
+    workspaces::request_switch(h.state_mut(), "command line");
+    h.run_steps(3);
+    assert!(h.query_by_label("Switch to Command Line?").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().ui.pending_workspace.is_none());
+    assert_eq!(workspaces::mode(h.state()), Mode::Drafting2D);
+    // Confirm switches.
+    workspaces::request_switch(h.state_mut(), "Command Line");
+    h.run_steps(3);
+    h.get_by_label("Switch").click();
+    h.run_steps(4);
+    assert_eq!(workspaces::mode(h.state()), Mode::CommandLine);
+    assert!(h.query_by_label("Switch to Command Line?").is_none());
+    assert!(history(h.state()).contains("type WORKSPACE"), "the history says how to get back");
+    // From Command Line, choosing it again (and any other mode) asks nothing.
+    workspaces::request_switch(h.state_mut(), "Command Line");
+    assert!(h.state().ui.pending_workspace.is_none());
+    workspaces::request_switch(h.state_mut(), "Classic");
+    assert_eq!(workspaces::mode(h.state()), Mode::Classic);
+    // A switch to another mode never asks.
+    workspaces::request_switch(h.state_mut(), "2D Drafting");
+    assert!(h.state().ui.pending_workspace.is_none());
+    assert_eq!(workspaces::mode(h.state()), Mode::Drafting2D);
+}
+
+#[test]
+fn typed_switches_into_command_line_need_no_confirmation_and_say_how_to_get_back() {
+    let mut app = app();
+    assert!(app.cmdline("workspace command line").is_none());
+    assert_eq!(workspaces::mode(&app), Mode::CommandLine);
+    assert!(app.ui.pending_workspace.is_none());
+    assert!(history(&app).contains("type WORKSPACE"));
+    // The JSON form and a script never ask either.
+    let mut b = CadApp::new(Session::default(), Services::default());
+    b.run("workspace", json!({"name": "Command Line"})).unwrap();
+    assert!(b.ui.pending_workspace.is_none());
+    assert_eq!(workspaces::mode(&b), Mode::CommandLine);
+}
+
+#[test]
+fn typed_workspace_switches_by_name_prefix_or_prompt_from_every_mode() {
+    let mut app = app();
+    app.run("workspace", json!({"name": "Command Line"})).unwrap();
+    // Name typed after the command, in full, any case.
+    assert!(app.cmdline("WORKSPACE classic").is_none());
+    assert_eq!(workspaces::mode(&app), Mode::Classic);
+    assert!(workspaces::shows_toolbars(&app) && workspaces::shows_menu_bar(&app));
+    // The prompt route, with a unique prefix, from Command Line.
+    app.run("workspace", json!({"name": "Command Line"})).unwrap();
+    assert!(app.cmdline("workspace").is_none());
+    let h = history(&app);
+    assert!(h.contains("Enter workspace name") && h.contains("2D Drafting, Classic"), "the prompt lists the choices: {h}");
+    assert!(app.ui.workspace_prompt);
+    assert!(app.cmdline("2d").is_none());
+    assert!(!app.ui.workspace_prompt);
+    assert_eq!(workspaces::mode(&app), Mode::Drafting2D);
+    assert!(workspaces::shows_ribbon(&app));
+    // WSCURRENT is the same.
+    app.run("workspace", json!({"name": "Command Line"})).unwrap();
+    assert!(app.cmdline("wscurrent").is_none());
+    assert!(app.cmdline("cla").is_none());
+    assert_eq!(workspaces::mode(&app), Mode::Classic);
+    // Unknown and ambiguous names are refused and keep the mode.
+    app.run("workspace", json!({"name": "Command Line"})).unwrap();
+    assert!(app.cmdline("workspace nowhere").is_some());
+    assert_eq!(workspaces::mode(&app), Mode::CommandLine);
+    assert!(app.cmdline("workspace").is_none());
+    assert!(app.cmdline("zzz").is_some());
+    assert!(!app.ui.workspace_prompt);
+    assert_eq!(workspaces::mode(&app), Mode::CommandLine);
+    app.run("workspace", json!({"name": "Classic"})).unwrap();
+    assert!(app.cmdline("workspace c").is_some(), "Classic and Command Line both start with C");
+    assert_eq!(workspaces::mode(&app), Mode::Classic);
+    // An empty answer keeps the workspace.
+    assert!(app.cmdline("workspace").is_none());
+    assert!(app.cmdline("").is_none());
+    assert_eq!(workspaces::mode(&app), Mode::Classic);
 }
 
 #[test]

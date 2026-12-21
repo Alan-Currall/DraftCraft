@@ -2178,3 +2178,8 @@
 	{n} days ago	hace {n} días
 	{n} h ago	hace {n} h
 	{n} min ago	hace {n} min
+	Switch to Command Line?	¿Cambiar a la línea de comandos?
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	La línea de comandos muestra solo el dibujo, la línea de comandos y la barra de estado. Para recuperar las barras de herramientas, escriba WORKSPACE en la línea de comandos, presione Enter e ingrese Dibujo 2D, Clásico o Modelado 3D. También puede hacer clic en Espacio de trabajo en la barra de estado.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	La línea de comandos muestra solo el dibujo, la línea de comandos y la barra de estado. Para recuperar las barras de herramientas, escriba WORKSPACE en la línea de comandos, presione Enter e ingrese Dibujo 2D o Clásico. También puede hacer clic en Espacio de trabajo en la barra de estado.
+	Switch	Cambiar
+	Enter workspace name	Escriba el nombre del espacio de trabajo

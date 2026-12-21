@@ -1992,3 +1992,8 @@ menu	View	عرض
 	{n} days ago	منذ {n} أيام
 	{n} h ago	منذ {n} ساعة
 	{n} min ago	منذ {n} دقيقة
+	Switch to Command Line?	هل تريد التبديل إلى سطر الأوامر؟
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	يعرض سطر الأوامر الرسم وسطر الأوامر وشريط الحالة فقط. لإعادة أشرطة الأدوات، اكتب WORKSPACE في سطر الأوامر ثم اضغط Enter وأدخل الرسم ثنائي الأبعاد, كلاسيكي أو النمذجة ثلاثية الأبعاد. يمكنك أيضًا النقر على مساحة العمل في شريط الحالة.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	يعرض سطر الأوامر الرسم وسطر الأوامر وشريط الحالة فقط. لإعادة أشرطة الأدوات، اكتب WORKSPACE في سطر الأوامر ثم اضغط Enter وأدخل الرسم ثنائي الأبعاد أو كلاسيكي. يمكنك أيضًا النقر على مساحة العمل في شريط الحالة.
+	Switch	التبديل
+	Enter workspace name	أدخل اسم مساحة العمل

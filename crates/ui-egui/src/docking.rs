@@ -607,7 +607,7 @@ fn navigation_corner(area: egui::Rect) -> egui::Rect {
 /// Whether a floating window would hide the ViewCube or the navigation bar. Floating palettes are
 /// windows of their own, above the drawing, so one placed there hides them completely.
 fn covers_navigation(app: &crate::CadApp, rect: egui::Rect) -> bool {
-    app.ui.show_viewcube && navigation_corner(visible_area(app)).intersects(rect)
+    app.ui.show_viewcube && crate::workspaces::shows_navigation(app) && navigation_corner(visible_area(app)).intersects(rect)
 }
 
 /// The tallest an on-demand palette opens.

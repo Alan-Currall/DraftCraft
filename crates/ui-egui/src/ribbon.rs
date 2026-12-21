@@ -1534,31 +1534,34 @@ fn app_bar(app: &mut CadApp, ui: &mut egui::Ui, bar: Rect, out: &mut Out) {
             x += 8.0;
         }
     }
-    // Workspace switcher.
-    x += 8.0;
-    let ws_ltr = Rect::from_min_size(pos2(x, cy - 11.0), vec2(170.0, 22.0));
-    let ws = f(ws_ltr);
-    let wresp = ui.interact(ws, ui.scope_id().with("workspace"), Sense::click());
-    p.rect_filled(ws, 2.0, if wresp.hovered() { t.control } else { t.chrome_dark });
-    p.rect_stroke(ws, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-    let current = crate::workspaces::current(app);
-    let shown = match crate::workspaces::built_in(&current) {
-        Some(b) => crate::i18n::t(b).to_string(),
-        None => current.clone(),
-    };
-    let (text_at, text_align, arrow_x) = if rtl {
-        (pos2(ws.right() - 7.0, cy), Align2::RIGHT_CENTER, ws.left() + 9.0)
-    } else {
-        (pos2(ws.left() + 7.0, cy), Align2::LEFT_CENTER, ws.right() - 9.0)
-    };
-    p.with_clip_rect(ws.shrink(2.0)).text(text_at, text_align, shown, label_font(), t.text);
-    arrow(&p, pos2(arrow_x, cy), t.text);
-    icons::describe_control(ui, &wresp, "Workspace", None, false);
-    let wresp = wresp.on_hover_text(crate::tl!("Workspace"));
-    if let Some(c) = crate::workspaces::switch_menu(app, &wresp) {
-        out.command = Some(c);
+    // Workspace switcher: not in Command Line, whose way back is the status bar.
+    let mut qat_end = x;
+    if crate::workspaces::shows_app_bar(app) {
+        x += 8.0;
+        let ws_ltr = Rect::from_min_size(pos2(x, cy - 11.0), vec2(170.0, 22.0));
+        let ws = f(ws_ltr);
+        let wresp = ui.interact(ws, ui.scope_id().with("workspace"), Sense::click());
+        p.rect_filled(ws, 2.0, if wresp.hovered() { t.control } else { t.chrome_dark });
+        p.rect_stroke(ws, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+        let current = crate::workspaces::current(app);
+        let shown = match crate::workspaces::built_in(&current) {
+            Some(b) => crate::i18n::t(b).to_string(),
+            None => current.clone(),
+        };
+        let (text_at, text_align, arrow_x) = if rtl {
+            (pos2(ws.right() - 7.0, cy), Align2::RIGHT_CENTER, ws.left() + 9.0)
+        } else {
+            (pos2(ws.left() + 7.0, cy), Align2::LEFT_CENTER, ws.right() - 9.0)
+        };
+        p.with_clip_rect(ws.shrink(2.0)).text(text_at, text_align, shown, label_font(), t.text);
+        arrow(&p, pos2(arrow_x, cy), t.text);
+        icons::describe_control(ui, &wresp, "Workspace", None, false);
+        let wresp = wresp.on_hover_text(crate::tl!("Workspace"));
+        if let Some(c) = crate::workspaces::switch_menu(app, &wresp) {
+            out.command = Some(c);
+        }
+        qat_end = ws_ltr.right() + 14.0;
     }
-    let qat_end = ws_ltr.right() + 14.0;
     // Search box on the right: typed text runs as a command, like the command line.
     let search_w = 220.0;
     let sr_ltr = Rect::from_min_size(pos2(within.right() - search_w - 14.0, cy - 11.0), vec2(search_w, 22.0));

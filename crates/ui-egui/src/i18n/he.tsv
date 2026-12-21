@@ -2178,3 +2178,8 @@
 	{n} days ago	לפני {n} ימים
 	{n} h ago	לפני {n} שע׳
 	{n} min ago	לפני {n} דק׳
+	Switch to Command Line?	לעבור לשורת הפקודה?
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	שורת הפקודה מציגה רק את השרטוט, את שורת הפקודה ואת שורת המצב. כדי להחזיר את סרגלי הכלים, הקלידו WORKSPACE בשורת הפקודה, לחצו Enter והזינו שרטוט דו-ממדי, קלאסי או מידול תלת-ממדי. אפשר גם ללחוץ על סביבת עבודה בשורת המצב.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	שורת הפקודה מציגה רק את השרטוט, את שורת הפקודה ואת שורת המצב. כדי להחזיר את סרגלי הכלים, הקלידו WORKSPACE בשורת הפקודה, לחצו Enter והזינו שרטוט דו-ממדי או קלאסי. אפשר גם ללחוץ על סביבת עבודה בשורת המצב.
+	Switch	עבור
+	Enter workspace name	הזינו את שם סביבת העבודה

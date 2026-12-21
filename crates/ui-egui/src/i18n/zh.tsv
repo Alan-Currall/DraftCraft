@@ -2164,3 +2164,8 @@ menu	CAD Standards	CAD 标准
 	{n} days ago	{n} 天前
 	{n} h ago	{n} 小时前
 	{n} min ago	{n} 分钟前
+	Switch to Command Line?	切换到命令行？
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	命令行模式只显示图形、命令行和状态栏。要恢复工具栏，请在命令行中输入 WORKSPACE，按 Enter，然后输入二维绘图、经典或三维建模。您也可以单击状态栏中的“工作空间”。
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	命令行模式只显示图形、命令行和状态栏。要恢复工具栏，请在命令行中输入 WORKSPACE，按 Enter，然后输入二维绘图或经典。您也可以单击状态栏中的“工作空间”。
+	Switch	切换
+	Enter workspace name	输入工作空间名称

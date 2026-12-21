@@ -539,10 +539,8 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
         let name = crate::i18n::t("Workspace").to_string();
         combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
     });
-    if let Some(name) = chosen
-        && let Err(e) = crate::workspaces::set_current(app, &name)
-    {
-        app.set_status(e);
+    if let Some(name) = chosen {
+        crate::workspaces::request_switch(app, &name);
     }
     let main = Rect::from_min_max(pos2(left.right() + 36.0, r.top() + 32.0), r.max);
     crate::start_recent::show(app, ui, main);

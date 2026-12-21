@@ -21,8 +21,6 @@ pub const TITLE_H: f32 = 30.0;
 pub const MENU_INSET: f32 = 6.0;
 /// Width of each window button, as Windows draws them.
 const BUTTON_W: f32 = 46.0;
-/// The workspace list at the start of the title bar in Command Line mode.
-const WORKSPACE_LIST_W: f32 = 150.0;
 /// How far in from the window's edge a press resizes it.
 const EDGE: f32 = 5.0;
 /// Corners reach this far along each edge.
@@ -66,7 +64,6 @@ enum Caption {
 pub fn title_bar(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     let mut clicked = None;
-    let mut workspace_command = None;
     egui::Panel::top("cc_window_title").exact_size(TITLE_H).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
         let r = ui.max_rect();
         let buttons = Rect::from_min_max(pos2(r.right() - BUTTON_W * 3.0, r.top()), r.max);
@@ -83,30 +80,15 @@ pub fn title_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         if !crate::workspaces::shows_app_bar(app) {
             // Command Line hides the application bar, which shows the title and the workspace
-            // list: the title bar keeps both, the title centred and the list at its start.
+            // list: the title bar keeps the title, centred; the status bar's Workspace button is the way back.
             let galley = ui.painter().layout_no_wrap(title, crate::theme::body(), t.text_dim);
             let at = pos2(r.center().x - galley.size().x / 2.0, r.center().y - galley.size().y / 2.0);
-            if galley.size().x < free.width() - 2.0 * WORKSPACE_LIST_W {
+            if galley.size().x < free.width() - 24.0 {
                 ui.painter().galley(at, galley, t.text_dim);
             }
-            let list = crate::ribbon::flip(
-                ui.style().right_to_left,
-                free,
-                Rect::from_min_size(pos2(r.left() + 6.0, r.top()), vec2(WORKSPACE_LIST_W, r.height())),
-            );
-            let resp = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    ui.add(egui::Button::new(format!("{} ⏷", crate::workspaces::label(&crate::workspaces::current(app)))).frame(false).truncate())
-                })
-                .inner
-                .on_hover_text(crate::tl!("Workspace"));
-            workspace_command = crate::workspaces::switch_menu(app, &resp);
         }
         caption_buttons(ui, buttons);
     });
-    if let Some(cmd) = workspace_command {
-        app.start(cmd);
-    }
     if let Some(id) = clicked {
         crate::menus::activate(app, &id);
     }

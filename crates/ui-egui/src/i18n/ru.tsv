@@ -1942,3 +1942,8 @@
 	{n} days ago	{n} дн. назад
 	{n} h ago	{n} ч назад
 	{n} min ago	{n} мин назад
+	Switch to Command Line?	Перейти в командную строку?
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	Режим «Командная строка» показывает только чертёж, командную строку и строку состояния. Чтобы вернуть панели инструментов, введите WORKSPACE в командной строке, нажмите Enter и введите 2D-черчение, Классический или 3D-моделирование. Также можно нажать «Рабочее пространство» в строке состояния.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	Режим «Командная строка» показывает только чертёж, командную строку и строку состояния. Чтобы вернуть панели инструментов, введите WORKSPACE в командной строке, нажмите Enter и введите 2D-черчение или Классический. Также можно нажать «Рабочее пространство» в строке состояния.
+	Switch	Перейти
+	Enter workspace name	Введите имя рабочего пространства

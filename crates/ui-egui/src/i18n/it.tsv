@@ -2129,3 +2129,8 @@ menu	Workspaces	Aree di lavoro
 	{n} days ago	{n} giorni fa
 	{n} h ago	{n} h fa
 	{n} min ago	{n} min fa
+	Switch to Command Line?	Passare alla riga di comando?
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.	La riga di comando mostra solo il disegno, la riga di comando e la barra di stato. Per riavere le barre degli strumenti, digita WORKSPACE nella riga di comando, premi Invio e inserisci Disegno 2D, Classico o Modellazione 3D. Puoi anche fare clic su Area di lavoro nella barra di stato.
+	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	La riga di comando mostra solo il disegno, la riga di comando e la barra di stato. Per riavere le barre degli strumenti, digita WORKSPACE nella riga di comando, premi Invio e inserisci Disegno 2D o Classico. Puoi anche fare clic su Area di lavoro nella barra di stato.
+	Switch	Passa
+	Enter workspace name	Inserisci il nome dell'area di lavoro

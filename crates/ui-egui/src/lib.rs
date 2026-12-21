@@ -182,6 +182,10 @@ pub struct UiState {
     pub workspaces: Vec<workspaces::SavedWorkspace>,
     /// The current workspace's name; empty: the built-in one.
     pub current_workspace: String,
+    /// A switch into Command Line waiting for the user to confirm it ([`workspaces::request_switch`]).
+    pub pending_workspace: Option<String>,
+    /// A typed WORKSPACE waiting for the name at the command line.
+    pub workspace_prompt: bool,
     /// The workspace DraftCraft starts in; empty: 2D Drafting.
     pub default_workspace: String,
     /// The theme the user had before the Classic workspace put the black one on; leaving it
@@ -285,6 +289,8 @@ impl Default for UiState {
             hidden_tabs: Vec::new(),
             workspaces: Vec::new(),
             current_workspace: String::new(),
+            pending_workspace: None,
+            workspace_prompt: false,
             default_workspace: String::new(),
             theme_before: None,
             toolbars: None,
@@ -622,6 +628,11 @@ impl CadApp {
     /// [`Self::cmdline_or`], telling what ran: `Ok(true)` when `text` was unknown and `fallback`
     /// ran instead, `Ok(false)` when `text` ran, `Err` when it failed (the error is echoed).
     pub fn cmdline_or_ran(&mut self, text: &str, fallback: Option<&str>) -> Result<bool, String> {
+        // The name a typed WORKSPACE asked for.
+        if self.ui.workspace_prompt && !self.session.prompting() {
+            self.session.echo(text.to_string());
+            return workspaces::answer(self, text).map(|()| false);
+        }
         if !self.session.prompting() {
             // A plain-English question opens Help instead of trying to run a command.
             if help::is_question(text) {
@@ -631,6 +642,10 @@ impl CadApp {
             let first = text.split_whitespace().next().unwrap_or("");
             // `cmd {json}` is a programmatic call: the engine runs it with those parameters.
             let json_form = text.trim_start().get(first.len()..).is_some_and(|rest| rest.trim_start().starts_with('{'));
+            if !json_form && matches!(first.to_ascii_lowercase().as_str(), "workspace" | "-workspace" | "wscurrent") {
+                let rest = text.trim_start().get(first.len()..).unwrap_or("");
+                return workspaces::typed(self, first.trim_start_matches('-'), rest).map(|()| false);
+            }
             if !first.is_empty()
                 && !json_form
                 && let Some(r) = menus::run_ui_command(self, &first.to_ascii_lowercase(), &Value::Null)
@@ -1085,7 +1100,7 @@ impl CadApp {
     /// floating panels' own OS windows take no input meanwhile (egui's `Modal` blocks only the
     /// main window). The app's other dialogs are ordinary windows that leave the drawing usable.
     pub fn shows_modal(&self) -> bool {
-        self.close_prompt().is_some() || self.save_loss.is_some() || !self.recovery.items.is_empty()
+        self.close_prompt().is_some() || self.ui.pending_workspace.is_some() || self.save_loss.is_some() || !self.recovery.items.is_empty()
     }
 
     /// Input hook: refresh the raw surface snapshot, put in keys forwarded from floating panels'
@@ -1309,10 +1324,10 @@ impl CadApp {
             menus::menu_bar(self, ui);
         }
         toolbars::show(self, ui);
-        if self.ui.show_status_bar {
+        if workspaces::shows_status_bar(self) {
             chrome::status_bar(self, ui);
         }
-        if self.ui.show_file_tabs {
+        if workspaces::shows_file_tabs(self) {
             chrome::file_tabs(self, ui);
         }
         let docs = (self.session.docs.len(), self.session.active);
@@ -1340,6 +1355,7 @@ impl CadApp {
         dialogs::show(self, ui.ctx());
         palettes::patterns::prompt_picker(self, ui.ctx());
         closing::prompt(self, ui.ctx());
+        workspaces::confirm_prompt(self, ui.ctx());
         save_loss::prompt(self, ui.ctx());
         save_loss::refused(self, ui.ctx());
         autosave::show(self, ui.ctx());

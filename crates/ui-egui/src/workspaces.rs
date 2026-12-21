@@ -109,6 +109,27 @@ pub fn shows_app_bar(app: &CadApp) -> bool {
     mode(app) != Mode::CommandLine
 }
 
+/// Whether the status bar shows: always in Command Line (its Workspace button is the way back),
+/// otherwise as the user chose.
+pub fn shows_status_bar(app: &CadApp) -> bool {
+    mode(app) == Mode::CommandLine || app.ui.show_status_bar
+}
+
+/// Whether the command line shows: always in Command Line, otherwise as the user chose.
+pub fn shows_command_line(app: &CadApp) -> bool {
+    mode(app) == Mode::CommandLine || app.ui.show_command_line
+}
+
+/// Whether the file tabs (Start and the drawings) show: never in Command Line.
+pub fn shows_file_tabs(app: &CadApp) -> bool {
+    mode(app) != Mode::CommandLine && app.ui.show_file_tabs
+}
+
+/// Whether the ViewCube and the navigation bar show: never in Command Line.
+pub fn shows_navigation(app: &CadApp) -> bool {
+    mode(app) != Mode::CommandLine
+}
+
 /// Put on or take off the theme `mode` brings: Classic shows the black theme, and leaving it
 /// gives back the theme the user had (unless they chose another one meanwhile).
 fn enter_mode(app: &mut CadApp, mode: Mode) {
@@ -116,6 +137,7 @@ fn enter_mode(app: &mut CadApp, mode: Mode) {
         // Command Line hides the menus and the workspace list: the status bar's workspace button
         // must stay as the way back, whatever a saved workspace says.
         app.ui.show_status_bar = true;
+        app.ui.show_command_line = true;
     }
     if mode == Mode::Classic {
         if app.ui.theme != ThemePref::Black {
@@ -246,7 +268,8 @@ impl Default for SavedWorkspace {
 impl SavedWorkspace {
     /// The layout a built-in mode starts with: 2D Drafting and 3D Modeling DraftCraft's default one;
     /// Classic the Properties palette docked right (the Draw toolbar takes Tool Sets' place);
-    /// Command Line the drawing alone, with the command line, the file tabs and the status bar.
+    /// Command Line the drawing alone, with the command line and the status bar (its file tabs
+    /// flag stays on but the mode never shows them).
     pub fn built_in_default(mode: Mode) -> Self {
         let ui = crate::UiState::default();
         let mut w = SavedWorkspace::capture(mode.name(), mode, &ui);
@@ -376,7 +399,146 @@ pub fn set_current(app: &mut CadApp, name: &str) -> Result<Value, String> {
     }
     enter_mode(app, mode(app));
     app.set_info(format!("{} {}", crate::i18n::t("Workspace:"), label(&current(app))));
+    if mode(app) == Mode::CommandLine {
+        // However it was reached, the history says how to get back.
+        app.session.echo(way_back());
+    }
     Ok(listing(app))
+}
+
+/// How to leave Command Line mode, in the user's language (the confirmation's text, and the line
+/// the command history shows on entering it).
+pub fn way_back() -> String {
+    if cfg!(feature = "solids") {
+        crate::tl!("Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting, Classic or 3D Modeling. You can also click Workspace in the status bar.").to_string()
+    } else {
+        crate::tl!("Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.").to_string()
+    }
+}
+
+/// The user chose workspace `name` in the interface (a list, a menu or the status bar): switch to
+/// it, but ask first when it would leave the toolbars behind for Command Line. Typed commands, the
+/// JSON forms and the start-up restore call [`set_current`] and never ask.
+pub fn request_switch(app: &mut CadApp, name: &str) {
+    let target = built_in(name).map(str::to_string).or_else(|| find(app, name).and_then(|i| app.ui.workspaces.get(i)).map(|w| w.name.clone()));
+    if let Some(t) = target
+        && mode_of(app, &t) == Mode::CommandLine
+        && mode(app) != Mode::CommandLine
+    {
+        app.ui.pending_workspace = Some(t);
+        return;
+    }
+    if let Err(e) = set_current(app, name) {
+        app.set_status(e);
+    }
+}
+
+/// The confirmation a [`request_switch`] into Command Line waits for: Switch (or Enter) goes,
+/// Cancel (or Escape) leaves everything as it was.
+pub fn confirm_prompt(app: &mut CadApp, ctx: &egui::Context) {
+    let Some(name) = app.ui.pending_workspace.clone() else { return };
+    let t = Tokens::get();
+    let mut go: Option<bool> = None;
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(12);
+    crate::modal::instant(ctx, egui::Id::unique("cc_workspace_confirm")).frame(frame).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 20, bottom: 16 }).show(ui, |ui| {
+            crate::rtl::body(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(crate::tl!("Switch to Command Line?")).size(15.0).strong().color(t.text)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(way_back()).color(t.text_dim)).wrap());
+            });
+        });
+        let footer = egui::Frame::new()
+            .fill(t.chrome_dark)
+            .corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 12, se: 12 })
+            .inner_margin(egui::Margin::symmetric(16, 12));
+        footer.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ok = egui::Button::new(egui::RichText::new(crate::tl!("Switch")).strong().color(egui::Color32::WHITE))
+                    .fill(t.accent)
+                    .corner_radius(6)
+                    .min_size(egui::vec2(96.0, 28.0));
+                if ui.add(ok).clicked() {
+                    go = Some(true);
+                }
+                if ui.add(egui::Button::new(crate::tl!("Cancel")).corner_radius(6).min_size(egui::vec2(96.0, 28.0))).clicked() {
+                    go = Some(false);
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !ui.ctx().egui_wants_keyboard_input() {
+                    go = Some(true);
+                }
+            });
+        });
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            go = Some(false);
+        }
+    });
+    if let Some(yes) = go {
+        app.ui.pending_workspace = None;
+        if yes && let Err(e) = set_current(app, &name) {
+            app.set_status(e);
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// The workspace a typed name means: in full or as a unique prefix, in any case, in English or as
+/// the interface shows it.
+pub fn resolve(app: &CadApp, text: &str) -> Result<String, String> {
+    let q = text.trim();
+    let all = names(app);
+    let same = |n: &str| n.eq_ignore_ascii_case(q) || label(n).to_lowercase() == q.to_lowercase();
+    if let Some(n) = all.iter().find(|n| same(n)) {
+        return Ok(n.clone());
+    }
+    if q.is_empty() {
+        return Err("no workspace named".into());
+    }
+    let lq = q.to_lowercase();
+    let hits: Vec<&String> = all.iter().filter(|n| n.to_lowercase().starts_with(&lq) || label(n).to_lowercase().starts_with(&lq)).collect();
+    match hits.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] if !cfg!(feature = "solids") && crate::ribbon::WORKSPACE_3D.to_lowercase().starts_with(&lq) => {
+            Err(format!("\"{}\": 3D solids are not available in this build", crate::ribbon::WORKSPACE_3D))
+        }
+        [] => Err(format!("no workspace \"{q}\"")),
+        many => Err(format!(
+            "\"{q}\" matches more than one workspace ({}): type more of the name",
+            many.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
+        )),
+    }
+}
+
+/// WORKSPACE or WSCURRENT typed at the command line: with a name after it, switch to it; without,
+/// list the workspaces and ask for the name (the next line typed answers). Typing never asks for
+/// confirmation.
+pub fn typed(app: &mut CadApp, command: &str, rest: &str) -> Result<(), String> {
+    app.session.echo(format!("Command: {}", command.to_ascii_uppercase()));
+    if rest.trim().is_empty() {
+        app.ui.workspace_prompt = true;
+        let list = names(app).join(", ");
+        app.session.echo(format!("{} [{list}] <{}>:", crate::tl!("Enter workspace name"), current(app)));
+        return Ok(());
+    }
+    answer(app, rest)
+}
+
+/// The line typed after [`typed`]'s prompt: a workspace name switches to it, an empty line keeps
+/// the current one, an unknown name is refused and leaves the mode as it is.
+pub fn answer(app: &mut CadApp, text: &str) -> Result<(), String> {
+    app.ui.workspace_prompt = false;
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    match resolve(app, text).and_then(|n| set_current(app, &n)) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            app.session.echo(e.clone());
+            Err(e)
+        }
+    }
 }
 
 /// The workspace switching menu under `resp`, the same from the Quick Access Toolbar's list and
@@ -418,10 +580,8 @@ pub fn switch_menu(app: &mut CadApp, resp: &egui::Response) -> Option<&'static s
             }
         }
     });
-    if let Some(n) = switch_to
-        && let Err(e) = set_current(app, &n)
-    {
-        app.set_status(e);
+    if let Some(n) = switch_to {
+        request_switch(app, &n);
     }
     if default_to && let Err(e) = make_default(app, &current) {
         app.set_status(e);
