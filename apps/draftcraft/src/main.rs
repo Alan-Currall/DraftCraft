@@ -27,6 +27,9 @@ mod spacemouse;
 mod system_animations;
 mod workspace;
 
+#[cfg(any(target_os = "macos", test))]
+mod system_pasteboard;
+
 use draftcraft_engine::Session;
 use draftcraft_ui_egui::switch::Switch;
 use draftcraft_ui_egui::{CadApp, Services, i18n};
@@ -87,6 +90,11 @@ impl eframe::App for App {
         self.cad.system_animations = self.system_animations.current();
         // Consume control/open/screenshot queues and time-based autosave, including hidden ticks.
         self.cad.guarded_logic(ctx);
+        // Mirror a new in-app clipboard copy to the system pasteboard (macOS: DWG + UTF‑8).
+        #[cfg(target_os = "macos")]
+        {
+            crate::system_pasteboard::mirror_if_new(&self.cad.session);
+        }
         // Host frame work runs here, once per frame, and so also on a hidden logic-only tick (which
         // never reaches `App::ui`): native menus stay current, the spacemouse still navigates and a
         // workspace changed while hidden is persisted. `current_pass_index()` is zero on the first
@@ -150,6 +158,7 @@ pub fn install_io() {
     draftcraft_engine::cmd::file::set_pdf_hooks(draftcraft_engine::cmd::file::PdfHooks {
         pages: |b| draftcraft_io::pdf_read::pages(b).map_err(|e| e.to_string()),
         rasterize: |b, page, dpi| draftcraft_io::pdf_read::rasterize(b, page, dpi).map_err(|e| e.to_string()),
+        rasterize_region: |b, page, ppp, r| draftcraft_io::pdf_read::rasterize_region(b, page, ppp, r).map_err(|e| e.to_string()),
         import: draftcraft_io::pdf_read::import_flat,
     });
     draftcraft_engine::cmd::file::set_write_as(|d, name, o| {
@@ -165,15 +174,32 @@ pub fn install_io() {
 fn services() -> Services {
     Services {
         pick_open: Some(Box::new(|| {
-            rfd::FileDialog::new()
+            let dialog = rfd::FileDialog::new()
                 .add_filter(i18n::t("Drawings (DWG, DXF)"), &["dwg", "dxf", "dwt"])
                 .add_filter(i18n::t("SVG drawings (SVG, SVGZ)"), &["svg", "svgz"])
-                .add_filter(i18n::t("All files"), &["*"])
-                .pick_file()
-                .map(|p| p.to_string_lossy().to_string())
+                .add_filter(i18n::t("DSTV steel parts (NC1, NC)"), &["nc1", "nc"]);
+            // STEP solid models open and import with 3D solids.
+            let dialog = if cfg!(feature = "solids") {
+                dialog.add_filter(i18n::t("STEP models (STEP, STP)"), &["step", "stp"]).add_filter(i18n::t("ACIS models (SAT, SAB)"), &["sat", "sab"])
+            } else {
+                dialog
+            };
+            dialog.add_filter(i18n::t("All files"), &["*"]).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
         pick_save: Some(Box::new(|name: &str| {
             filters_for_save(name)
+                .iter()
+                .fold(rfd::FileDialog::new().set_file_name(name), |d, (label, ext)| d.add_filter(i18n::t(label), &[*ext]))
+                .save_file()
+                .map(|p| p.to_string_lossy().to_string())
+        })),
+        // Save As: the types this drawing can be saved as, the suggested name's first (see
+        // `filters_for_save` for why the order matters).
+        pick_save_as: Some(Box::new(|name: &str, types: &[(&'static str, &'static str)]| {
+            let lower = name.to_ascii_lowercase();
+            let mut types = types.to_vec();
+            types.sort_by_key(|(_, ext)| !lower.ends_with(&format!(".{ext}")));
+            types
                 .iter()
                 .fold(rfd::FileDialog::new().set_file_name(name), |d, (label, ext)| d.add_filter(i18n::t(label), &[*ext]))
                 .save_file()
@@ -193,6 +219,8 @@ fn services() -> Services {
                 .map(|p| p.to_string_lossy().to_string())
         })),
         no_file_system: false,
+        // The desktop reads installed and embedded fonts; nothing is downloaded.
+        fetch: None,
     }
 }
 
@@ -200,8 +228,8 @@ fn services() -> Services {
 /// filter's extension, and macOS accepts only listed extensions, replacing any other with the
 /// first one. DWG must be listed for a `.dwg` name to survive, and a drawing opened from DWG
 /// then defaults to DWG; other names keep DXF first.
-fn filters_for_save(name: &str) -> [(&'static str, &'static str); 10] {
-    let mut filters = [
+fn filters_for_save(name: &str) -> Vec<(&'static str, &'static str)> {
+    let mut filters = vec![
         ("Drawing (DXF)", "dxf"),
         ("Drawing (DWG)", "dwg"),
         ("Drawing Template (DWT)", "dwt"),
@@ -214,7 +242,16 @@ fn filters_for_save(name: &str) -> [(&'static str, &'static str); 10] {
         ("Text, tab-delimited (TXT)", "txt"),
         // CONFIGEXPORT's settings file.
         ("DraftCraft settings (TOML)", "toml"),
+        // NC1OUT's steel plate.
+        ("DSTV steel part (NC1)", "nc1"),
     ];
+    // EXPORT's STEP file of the drawing's 3D solids.
+    if cfg!(feature = "solids") {
+        filters.push(("STEP model (STEP)", "step"));
+        // ACISOUT's and EXPORT's ACIS file.
+        filters.push(("ACIS model (SAB)", "sab"));
+        filters.push(("ACIS model (SAT)", "sat"));
+    }
     let lower = name.to_ascii_lowercase();
     filters.sort_by_key(|(_, ext)| !lower.ends_with(&format!(".{ext}")));
     filters
@@ -262,12 +299,15 @@ fn window_options(restoring: bool) -> eframe::NativeOptions {
     }
 }
 
-const APP_ID: &str = "dev.skryx.draftcraft";
-/// The app ID before 2.0, when DraftCraft was called RustDraft: its window state and preferences.
-const OLD_APP_ID: &str = "dev.skryx.rustdraft";
+const APP_ID: &str = "dev.draftcraft.draftcraft";
+/// The app IDs DraftCraft had before, newest first: the first start under [`APP_ID`] adopts the
+/// eframe storage (window state and preferences) of the newest one found. `dev.skryx.draftcraft`
+/// until DraftCraft's maker became DraftCraft Engineering Ventures; `dev.skryx.rustdraft` before
+/// 2.0, when DraftCraft was called RustDraft.
+const OLD_APP_IDS: [&str; 2] = ["dev.skryx.draftcraft", "dev.skryx.rustdraft"];
 
-/// The first time 2.0 starts, the settings folder and eframe's storage (window state, options)
-/// from before move to today's names.
+/// The first start under today's names adopts the settings folder and eframe's storage (window
+/// state, options) from before. Nothing that exists already is overwritten; a failure is logged.
 fn adopt_old_folders(config_dir: Option<&std::path::Path>) {
     if let Some(dir) = config_dir {
         match draftcraft_engine::settings_dir::adopt_old_folder(dir) {
@@ -276,13 +316,31 @@ fn adopt_old_folders(config_dir: Option<&std::path::Path>) {
             Err(e) => log::warn!("could not move the RustDraft settings to {}: {e}", dir.display()),
         }
     }
-    if let (Some(new), Some(old)) = (eframe::storage_dir(APP_ID), eframe::storage_dir(OLD_APP_ID))
-        && !new.exists()
-        && old.is_dir()
-        && let Err(e) = std::fs::rename(&old, &new)
-    {
-        log::warn!("could not move the RustDraft window state to {}: {e}", new.display());
+    let Some(new) = eframe::storage_dir(APP_ID) else { return };
+    let olds: Vec<std::path::PathBuf> = OLD_APP_IDS.iter().copied().filter_map(eframe::storage_dir).collect();
+    if let Some(old) = storage_to_adopt(new.exists(), &olds, std::path::Path::is_dir) {
+        // On Windows the storage is %APPDATA%<id>data: the new <id> folder must exist first.
+        if let Some(parent) = new.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            log::warn!("could not create {} for the window state and preferences: {e}", parent.display());
+            return;
+        }
+        match std::fs::rename(old, &new) {
+            Ok(()) => log::info!("window state and preferences moved from {} to {}", old.display(), new.display()),
+            Err(e) => log::warn!("could not move the window state and preferences from {} to {}: {e}", old.display(), new.display()),
+        }
     }
+}
+
+/// Which earlier eframe storage folder the first start under [`APP_ID`] adopts: none when today's
+/// folder exists already (it is never overwritten), else the first of `olds` (newest first) that
+/// `is_dir`.
+fn storage_to_adopt(new_exists: bool, olds: &[std::path::PathBuf], is_dir: impl Fn(&std::path::Path) -> bool) -> Option<&std::path::Path> {
+    if new_exists {
+        return None;
+    }
+    olds.iter().map(std::path::PathBuf::as_path).find(|&p| is_dir(p))
 }
 
 /// The key eframe saves the main window state under in its storage.
@@ -350,6 +408,8 @@ fn main() -> eframe::Result {
         }
     }
     install_io();
+    #[cfg(target_os = "macos")]
+    system_pasteboard::install();
     draftcraft_engine::settings_dir::set(vars.config_dir.clone());
     if let Some(dir) = &vars.config_dir {
         draftcraft_ui_egui::fault::install_report_hook(dir.join(draftcraft_ui_egui::fault::REPORT_DIR));
@@ -460,9 +520,16 @@ fn main() -> eframe::Result {
             if let Some(rs) = &cc.wgpu_render_state {
                 app.set_wgpu(rs, eframe::egui_wgpu::depth_format_from_bits(0, STENCIL_BITS));
             }
+            // Connect AI (MCP) opens the control channel from the app; `--control` opens it at once.
+            let ctx = cc.egui_ctx.clone();
+            app.set_control_starter(Box::new(move |port| control_server::try_start(port, ctx.clone())));
             if let Some(port) = control_port {
                 let rx = control_server::start(port, cc.egui_ctx.clone());
-                app = app.with_control(rx);
+                app = app.with_control_port(rx, port);
+            } else if app.agents_on()
+                && let Err(e) = draftcraft_ui_egui::agents::start(&mut app)
+            {
+                log::warn!("AI connection not opened: {e}");
             }
             if sample {
                 let _ = app.run("ui.sample", serde_json::json!({}));
@@ -512,7 +579,22 @@ mod tests {
         assert!(!super::is_bundle_executable(Path::new("DraftCraft")));
     }
 
-    use super::{filters_for_save, follow_desktop, saved_window, window_options};
+    use super::{filters_for_save, follow_desktop, saved_window, storage_to_adopt, window_options};
+
+    /// The window state and preferences of the newest earlier app ID are adopted, never over a
+    /// folder today's app ID has already.
+    #[test]
+    fn the_newest_earlier_storage_is_adopted_once() {
+        use std::path::{Path, PathBuf};
+        let olds = [PathBuf::from("dev.skryx.draftcraft"), PathBuf::from("dev.skryx.rustdraft")];
+        let all = |_: &Path| true;
+        assert_eq!(storage_to_adopt(false, &olds, all), Some(Path::new("dev.skryx.draftcraft")));
+        let only_rustdraft = |p: &Path| p == Path::new("dev.skryx.rustdraft");
+        assert_eq!(storage_to_adopt(false, &olds, only_rustdraft), Some(Path::new("dev.skryx.rustdraft")));
+        assert_eq!(storage_to_adopt(false, &olds, |_: &Path| false), None);
+        assert_eq!(storage_to_adopt(true, &olds, all), None, "today's folder is never overwritten");
+        assert_eq!(storage_to_adopt(false, &[], all), None);
+    }
 
     #[test]
     fn save_dialog_offers_dwg_with_the_drawing_format_first() {
@@ -527,6 +609,11 @@ mod tests {
         assert_eq!(first("Project.dcss"), "dcss");
         assert_eq!(first("Floorplan.txt"), "txt");
         assert_eq!(first("draftcraft-settings.toml"), "toml");
+        assert_eq!(first("plate.nc1"), "nc1");
+        // EXPORT to STEP, with 3D solids.
+        if cfg!(feature = "solids") {
+            assert_eq!(first("bracket.step"), "step");
+        }
         for name in ["a.dwg", "b.dxf", "c"] {
             let exts: Vec<_> = filters_for_save(name).iter().map(|(_, e)| *e).collect();
             assert!(exts.contains(&"dwg") && exts.contains(&"dxf"), "{name}");

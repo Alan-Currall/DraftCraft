@@ -4,6 +4,10 @@
 //! flat list of [`Tag`]s, splits them into sections and entities, and writes tags back. Mapping
 //! tags to a drawing model is left to the caller. Written from Autodesk's published DXF
 //! Reference; depends on nothing else in the workspace.
+//!
+//! The section and record slices (`section_slices`, `record_slices`, `SectionRef`, `Tag::str_ref`) are
+//! adapted, and changed, from storytold/craft-libs (MIT OR Apache-2.0; Copyright (c) 2026 ArtCraft Team
+//! and the craft-libs contributors). See NOTICE and ATTRIBUTION.md, "Ported code".
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -93,6 +97,13 @@ impl Tag {
     }
     pub fn str(&self) -> String {
         self.value.as_str()
+    }
+    /// The text of a string or binary-chunk value without copying it; `None` for a number or flag.
+    pub fn str_ref(&self) -> Option<&str> {
+        match &self.value {
+            Value::Str(s) | Value::Hex(s) => Some(s),
+            _ => None,
+        }
     }
     pub fn f64(&self) -> f64 {
         self.value.as_f64()
@@ -194,6 +205,29 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Tag>> {
     parse_with_limit(bytes, max_tags())
 }
 
+/// Lines that end with a carriage return alone (classic Mac OS, and programs that still write it,
+/// some with a few lines ended `\r\n` among them) are lines like any other. In a file where more
+/// lines end that way than with a line feed, every `\r` and `\r\n` becomes `\n`; `None` for
+/// any other file, which is read as it is.
+fn relined_carriage_returns(bytes: &[u8]) -> Option<Vec<u8>> {
+    let feeds = bytes.iter().filter(|&&b| b == b'\n').count();
+    let lone = bytes.windows(2).filter(|w| w.first() == Some(&b'\r') && w.get(1) != Some(&b'\n')).count() + usize::from(bytes.last() == Some(&b'\r'));
+    if lone <= feeds {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut it = bytes.iter().peekable();
+    while let Some(&b) = it.next() {
+        if b == b'\r' {
+            it.next_if_eq(&&b'\n');
+            out.push(b'\n');
+        } else {
+            out.push(b);
+        }
+    }
+    Some(out)
+}
+
 /// [`parse`] with an explicit group-code limit. For ASCII DXF the limit is checked up front from
 /// the line count, before the text is decoded or any tag allocated, so an oversized file fails in
 /// milliseconds instead of after it has filled memory.
@@ -201,6 +235,14 @@ pub fn parse_with_limit(bytes: &[u8], max_tags: usize) -> Result<Vec<Tag>> {
     if let Some(body) = bytes.strip_prefix(BINARY_SENTINEL) {
         return parse_binary_with_limit(body, max_tags);
     }
+    let relined;
+    let bytes = match relined_carriage_returns(bytes) {
+        Some(v) => {
+            relined = v;
+            relined.as_slice()
+        }
+        None => bytes,
+    };
     // Count nonblank group-code/value pairs, stopping at EOF just as the parser does.
     let mut lines = bytes.split(|&b| b == b'\n');
     let mut tags = 0;
@@ -256,7 +298,7 @@ fn mif_escape_at(chars: &[char], i: usize) -> Option<char> {
 /// escapes), and the `\M+nXXXX` sequences for double-byte East Asian characters. Malformed
 /// escapes, unpaired surrogates and unknown `\M+` code pages are kept as literal text.
 pub fn unescape_unicode(s: &str) -> String {
-    if !s.contains("\\U+") && !s.contains("\\M+") {
+    if !has_escape(s) {
         return s.to_string();
     }
     let mut out = String::with_capacity(s.len());
@@ -289,6 +331,16 @@ pub fn unescape_unicode(s: &str) -> String {
     out
 }
 
+/// [`unescape_unicode`] for a string the caller owns: without escapes (nearly always) it is
+/// returned as it is, with no copy.
+fn unescape_owned(s: String) -> String {
+    if has_escape(&s) { unescape_unicode(&s) } else { s }
+}
+
+fn has_escape(s: &str) -> bool {
+    s.contains("\\U+") || s.contains("\\M+")
+}
+
 pub fn parse_ascii(text: &str) -> Result<Vec<Tag>> {
     parse_ascii_counted(text, max_tags(), 0)
 }
@@ -310,16 +362,17 @@ fn parse_ascii_counted(text: &str, max_tags: usize, expected: usize) -> Result<V
         }
         let code: i32 = ct.parse().map_err(|_| DxfError::BadCode { line: ln + 1, text: ct.chars().take(40).collect() })?;
         let Some((_, val)) = lines.next() else { return Err(DxfError::Eof) };
-        let v = typed(code, val);
-        let v = match v {
-            Value::Str(s) => Value::Str(unescape_unicode(&s)),
+        let v = match typed(code, val) {
+            // Only text with a backslash can hold an escape; the rest moves in as it is.
+            Value::Str(s) => Value::Str(unescape_owned(s)),
             o => o,
         };
+        let eof = code == 0 && matches!(&v, Value::Str(s) if s == "EOF");
         tags.push(Tag { code, value: v });
         if tags.len() > max_tags {
             return Err(DxfError::TooLarge { tags: tags.len(), limit: max_tags });
         }
-        if code == 0 && tags.last().is_some_and(|t| t.str() == "EOF") {
+        if eof {
             break;
         }
     }
@@ -379,20 +432,40 @@ impl<'a> Cur<'a> {
     }
 }
 
-/// Binary DXF (R13+: 2-byte group codes).
+/// Binary DXF, the body after the sentinel: R13+ (2-byte group codes) or R12 and earlier (1-byte
+/// group codes, where 255 is followed by a 2-byte code).
 pub fn parse_binary(b: &[u8]) -> Result<Vec<Tag>> {
     parse_binary_with_limit(b, max_tags())
+}
+
+/// Whether a binary DXF body uses the pre-R13 layout with 1-byte group codes, told from its first
+/// tag: R13+ starts with a 2-byte code (`00 00` for the usual `0 SECTION`, `E7 03` for a 999
+/// comment), the old layout with a 1-byte `00` followed by the string's first character, or with
+/// the 255 escape and a code that needs it (255 to 1071; an R13+ file whose first group is code 255
+/// has the string's first character there instead).
+fn legacy_binary_layout(b: &[u8]) -> bool {
+    match b {
+        [0, next, ..] => *next != 0,
+        [255, lo, hi, ..] => (255..=1071).contains(&u16::from_le_bytes([*lo, *hi])),
+        _ => false,
+    }
 }
 
 fn parse_binary_with_limit(b: &[u8], max_tags: usize) -> Result<Vec<Tag>> {
     let mut c = Cur { b, p: 0 };
     let mut text = codepage::BinaryText::default();
     let mut tags = Vec::new();
+    let legacy = legacy_binary_layout(b);
     while c.p < b.len() {
-        let mut code = i32::from(c.i16()?);
-        if code == 255 {
-            code = i32::from(c.i16()?);
-        }
+        // 255 escapes a 2-byte code only in the 1-byte layout; in R13+ it is an ordinary code.
+        let code = if legacy {
+            match c.u8()? {
+                255 => i32::from(c.i16()?),
+                x => i32::from(x),
+            }
+        } else {
+            i32::from(c.i16()?)
+        };
         let v = match kind_of(code) {
             Kind::Str => Value::Str(unescape_unicode(&text.string(code, c.cstr()?))),
             Kind::Real => Value::Real(c.f64()?),
@@ -646,21 +719,39 @@ pub struct Section {
     pub tags: Vec<Tag>,
 }
 
-/// Split a tag stream into sections.
+/// Split a tag stream into sections, each with its own copy of its tags. A reader that keeps the
+/// stream while it reads should take [`section_slices`] instead.
 pub fn sections(tags: &[Tag]) -> Vec<Section> {
+    section_slices(tags).into_iter().map(|s| Section { name: s.name.to_string(), tags: s.tags.to_vec() }).collect()
+}
+
+/// A section borrowed from the tag stream it was split from: [`Section`] without the copy.
+#[derive(Clone, Copy, Debug)]
+pub struct SectionRef<'a> {
+    pub name: &'a str,
+    pub tags: &'a [Tag],
+}
+
+/// [`sections`] without copying the tags: each section is a slice of `tags`. A large file's tags
+/// take gigabytes (40 bytes a tag, 25 million tags in a 0.5 GB DXF), so a reader that holds the
+/// stream while it reads the sections takes them this way.
+///
+/// `SECTION`, `ENDSEC` and the section name are matched without trailing spaces, and a section
+/// cut short (no `ENDSEC`) ends at the `EOF`, which is not one of its records.
+pub fn section_slices(tags: &[Tag]) -> Vec<SectionRef<'_>> {
+    let is = |t: &Tag, word: &str| t.code == 0 && t.str_ref().is_some_and(|s| s.trim_end() == word);
     let mut out = Vec::new();
     let mut i = 0;
     while i < tags.len() {
-        let is_sec = tags.get(i).is_some_and(|t| t.code == 0 && t.str() == "SECTION");
-        if is_sec {
-            let name = tags.get(i + 1).filter(|t| t.code == 2).map(Tag::str).unwrap_or_default();
-            let start = i + 2;
+        if tags.get(i).is_some_and(|t| is(t, "SECTION")) {
+            let name = tags.get(i + 1).filter(|t| t.code == 2).and_then(Tag::str_ref).unwrap_or_default().trim_end();
+            let start = i.saturating_add(2);
             let mut j = start;
-            while j < tags.len() && !(tags.get(j).is_some_and(|t| t.code == 0 && t.str() == "ENDSEC")) {
+            while j < tags.len() && !tags.get(j).is_some_and(|t| is(t, "ENDSEC") || is(t, "EOF")) {
                 j += 1;
             }
-            out.push(Section { name, tags: tags.get(start..j).unwrap_or(&[]).to_vec() });
-            i = j + 1;
+            out.push(SectionRef { name, tags: tags.get(start..j).unwrap_or(&[]) });
+            i = j.saturating_add(1);
         } else {
             i += 1;
         }
@@ -670,20 +761,42 @@ pub fn sections(tags: &[Tag]) -> Vec<Section> {
 
 /// Split a run of tags into records starting at each code-0 tag: (type, tags after the 0).
 pub fn records(tags: &[Tag]) -> Vec<(String, Vec<Tag>)> {
-    let mut out: Vec<(String, Vec<Tag>)> = Vec::new();
-    for t in tags {
-        if t.code == 0 {
-            out.push((t.str(), Vec::new()));
-        } else if let Some(last) = out.last_mut() {
-            last.1.push(t.clone());
-        }
-    }
-    out
+    record_slices(tags).into_iter().map(|(kind, tags)| (kind, tags.to_vec())).collect()
+}
+
+/// [`records`] without copying the tags: each record's tags are a slice of `tags`.
+pub fn record_slices(tags: &[Tag]) -> Vec<(String, &[Tag])> {
+    let starts: Vec<usize> = tags.iter().enumerate().filter(|(_, t)| t.code == 0).map(|(i, _)| i).collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &i)| {
+            let end = starts.get(n + 1).copied().unwrap_or(tags.len());
+            (tags.get(i).map(Tag::str).unwrap_or_default(), tags.get(i + 1..end).unwrap_or(&[]))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file whose lines end with a carriage return alone (classic Mac OS line endings; files
+    /// like this come from CAM and nesting programs) reads like the same file with line feeds.
+    #[test]
+    fn carriage_return_line_endings_read() {
+        let lf = "  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\n0\n 10\n1.5\n 20\n2\n 11\n3\n 21\n4\n  0\nENDSEC\n  0\nEOF\n";
+        let cr = lf.replace('\n', "\r");
+        let want = parse(lf.as_bytes()).unwrap();
+        assert_eq!(parse(cr.as_bytes()).unwrap(), want);
+        assert_eq!(want.len(), 10);
+        // A text value keeps no stray carriage return, and CR LF files are unchanged.
+        assert_eq!(parse(lf.replace('\n', "\r\n").as_bytes()).unwrap(), want);
+        // A file ended by carriage returns with a few CR LF lines among them, as some programs
+        // write: each is one line end.
+        let mixed = cr.replacen("\rLINE\r", "\rLINE\r\n", 1).replacen("\rEOF\r", "\rEOF\r\n", 1);
+        assert_eq!(parse(mixed.as_bytes()).unwrap(), want);
+    }
 
     #[test]
     fn literal_escape_text_roundtrips() {
@@ -696,6 +809,74 @@ mod tests {
                 assert_eq!(back[1..], tags[..], "binary utf8={utf8} {text}");
             }
         }
+    }
+
+    #[test]
+    fn borrowed_sections_match_the_copies() {
+        let text = "999\nstray\n  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1015\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n  5\n1A\n  0\nLINE\n  8\n0\n 10\n1.5\n  0\nCIRCLE\n 40\n2.0\n  0\nENDSEC\n  0\nEOF\n";
+        let tags = parse(text.as_bytes()).unwrap();
+        let (copies, slices) = (sections(&tags), section_slices(&tags));
+        assert_eq!(slices.iter().map(|s| s.name).collect::<Vec<_>>(), ["HEADER", "ENTITIES"]);
+        assert_eq!(copies.len(), slices.len());
+        for (c, s) in copies.iter().zip(&slices) {
+            assert_eq!(c.name, s.name);
+            assert_eq!(c.tags.as_slice(), s.tags);
+            let (rc, rs) = (records(&c.tags), record_slices(s.tags));
+            assert_eq!(rc.len(), rs.len());
+            for ((kc, tc), (ks, ts)) in rc.iter().zip(&rs) {
+                assert_eq!((kc, tc.as_slice()), (ks, *ts));
+            }
+        }
+        // Tags before the first record start none, as in `records`.
+        assert_eq!(record_slices(slices[1].tags).iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["LINE", "CIRCLE"]);
+        assert_eq!(slices[1].tags[0].str_ref(), Some("1A"));
+        assert_eq!(Tag::f(10, 1.5).str_ref(), None);
+    }
+
+    #[test]
+    fn ascii_strings_without_escapes_move_in_and_escapes_still_decode() {
+        assert_eq!(unescape_owned("plain \\P text".to_string()), "plain \\P text");
+        assert_eq!(unescape_owned("a\\U+00E9b".to_string()), "a\u{e9}b");
+        let tags = parse("  1\nCaf\\U+00E9\n  1\nplain\n  0\nEOF\n  1\nafter\n".as_bytes()).unwrap();
+        assert_eq!(tags, vec![Tag::s(1, "Caf\u{e9}"), Tag::s(1, "plain"), Tag::s(0, "EOF")], "reading stops at the EOF");
+    }
+
+    #[test]
+    fn a_section_without_endsec_ends_at_eof() {
+        let tags = vec![Tag::s(0, "SECTION"), Tag::s(2, "ENTITIES"), Tag::s(0, "LINE"), Tag::s(8, "0"), Tag::s(0, "EOF")];
+        let secs = section_slices(&tags);
+        assert_eq!(secs.len(), 1);
+        assert_eq!(secs[0].name, "ENTITIES");
+        assert_eq!(secs[0].tags, &tags[2..4], "the EOF is not a record of the section");
+        assert_eq!(sections(&tags)[0].tags.as_slice(), &tags[2..4]);
+        // Cut off before any EOF: the section runs to the end of the stream.
+        let cut = &tags[..4];
+        assert_eq!(section_slices(cut)[0].tags, &tags[2..4]);
+        // A SECTION as the last tag, with no name, gives an empty section and no panic.
+        let last = [Tag::s(0, "SECTION")];
+        let secs = section_slices(&last);
+        assert_eq!((secs.len(), secs[0].name, secs[0].tags.len()), (1, "", 0));
+    }
+
+    #[test]
+    fn section_words_match_with_trailing_spaces() {
+        let tags = vec![
+            Tag::s(0, "SECTION  "),
+            Tag::s(2, "HEADER "),
+            Tag::s(9, "$ACADVER"),
+            Tag::s(0, "ENDSEC  "),
+            Tag::s(0, "SECTION"),
+            Tag::s(2, "ENTITIES"),
+            Tag::s(0, "LINE"),
+            Tag::s(0, "ENDSEC"),
+            Tag::s(0, "EOF "),
+        ];
+        let secs = section_slices(&tags);
+        assert_eq!(secs.iter().map(|s| s.name).collect::<Vec<_>>(), ["HEADER", "ENTITIES"]);
+        assert_eq!(secs[0].tags, &tags[2..3]);
+        assert_eq!(secs[1].tags, &tags[6..7]);
+        // A number under group 0 is not a section word.
+        assert!(section_slices(&[Tag::i(0, 1), Tag::s(2, "X")]).is_empty());
     }
 
     #[test]
@@ -745,6 +926,83 @@ mod tests {
         let tags = parse(&b).unwrap();
         assert_eq!(tags[1], Tag::f(10, 3.25));
         assert_eq!(tags[2], Tag::i(62, 5));
+    }
+
+    /// A pre-R13 binary body: 1-byte group codes, 255 escaping a 2-byte code (1001 here).
+    fn r12_binary() -> Vec<u8> {
+        let mut b = BINARY_SENTINEL.to_vec();
+        let push_str = |b: &mut Vec<u8>, code: u8, s: &str| {
+            b.push(code);
+            b.extend_from_slice(s.as_bytes());
+            b.push(0);
+        };
+        push_str(&mut b, 0, "SECTION");
+        push_str(&mut b, 2, "ENTITIES");
+        push_str(&mut b, 0, "LINE");
+        push_str(&mut b, 8, "RAILROAD");
+        b.push(10);
+        b.extend_from_slice(&3.25f64.to_le_bytes());
+        b.push(62);
+        b.extend_from_slice(&5i16.to_le_bytes());
+        b.push(255);
+        b.extend_from_slice(&1001i16.to_le_bytes());
+        b.extend_from_slice(b"APP\0");
+        push_str(&mut b, 0, "ENDSEC");
+        push_str(&mut b, 0, "EOF");
+        b
+    }
+
+    #[test]
+    fn r12_binary_parse() {
+        let tags = parse(&r12_binary()).unwrap();
+        assert_eq!(tags[0], Tag::s(0, "SECTION"));
+        assert_eq!(tags[3], Tag::s(8, "RAILROAD"));
+        assert_eq!(tags[4], Tag::f(10, 3.25));
+        assert_eq!(tags[5], Tag::i(62, 5));
+        assert_eq!(tags[6], Tag::s(1001, "APP"));
+        assert_eq!(tags.last(), Some(&Tag::s(0, "EOF")));
+    }
+
+    #[test]
+    fn r13_binary_code_255_is_ordinary() {
+        let mut b = BINARY_SENTINEL.to_vec();
+        for (code, s) in [(0i16, "LINE"), (255, "x"), (0, "EOF")] {
+            b.extend_from_slice(&code.to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+            b.push(0);
+        }
+        let tags = parse(&b).unwrap();
+        assert_eq!(tags.get(1).map(|t| t.code), Some(255));
+        assert_eq!(tags.len(), 3);
+    }
+
+    #[test]
+    fn binary_layout_detection() {
+        assert!(legacy_binary_layout(b"\0SECTION\0"));
+        assert!(legacy_binary_layout(&[255, 0xE7, 0x03]));
+        assert!(!legacy_binary_layout(b"\0\0SECTION\0"));
+        assert!(!legacy_binary_layout(&[0xE7, 0x03, b'x', 0]));
+        assert!(!legacy_binary_layout(b""));
+        assert!(!legacy_binary_layout(&[0]));
+        // R13+ code 255 with the string "x": not the escape
+        assert!(!legacy_binary_layout(&[255, 0, b'x', 0]));
+        assert!(!legacy_binary_layout(&[255, 0xE7]));
+    }
+
+    #[test]
+    fn truncated_r12_binary_never_panics() {
+        let b = r12_binary();
+        for n in 0..b.len() {
+            let _ = parse(b.get(..n).unwrap_or(&[]));
+        }
+        // Empty body, and a 255 escape cut off at the end of the file.
+        assert!(parse(BINARY_SENTINEL).is_err());
+        let mut cut = BINARY_SENTINEL.to_vec();
+        cut.extend_from_slice(&[0, b'S', 0, 255, 0x10]);
+        assert!(parse(&cut).is_err());
+        let mut cut = BINARY_SENTINEL.to_vec();
+        cut.extend_from_slice(&[0, b'S', 0, 255]);
+        assert!(parse(&cut).is_err());
     }
 
     #[test]

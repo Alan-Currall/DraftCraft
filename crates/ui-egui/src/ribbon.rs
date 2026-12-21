@@ -91,9 +91,9 @@ const ARC_MORE: &[Tool] = &[
 ];
 const RECT_MORE: &[Tool] = &[(Icon::Rectangle, "rectang", "Rectangle"), (Icon::Polygon, "polygon", "Polygon")];
 const ELLIPSE_MORE: &[Tool] =
-    &[(Icon::Ellipse, "ellipse", "Center"), (Icon::Ellipse, "ellipse.axis", "Axis, End"), (Icon::Ellipse, "ellipse.arc", "Elliptical Arc")];
+    &[(Icon::Ellipse, "ellipse", "Center"), (Icon::Ellipse, "ellipse.axis", "Axis, End"), (Icon::EllipseArc, "ellipse.arc", "Elliptical Arc")];
 const SPLINE_MORE: &[Tool] =
-    &[(Icon::Spline, "spline", "Spline Fit"), (Icon::Spline, "spline.cv", "Spline CV"), SEP, (Icon::Conic, "conic", "Conic")];
+    &[(Icon::Spline, "spline", "Spline Fit"), (Icon::SplineCv, "spline.cv", "Spline CV"), SEP, (Icon::Conic, "conic", "Conic")];
 const HATCH_MORE: &[Tool] = &[(Icon::Hatch, "hatch", "Hatch"), (Icon::Gradient, "gradient", "Gradient"), (Icon::Boundary, "boundary", "Boundary")];
 const TRIM_MORE: &[Tool] = &[(Icon::Trim, "trim", "Trim"), (Icon::Extend, "extend", "Extend")];
 const FILLET_MORE: &[Tool] = &[(Icon::Fillet, "fillet", "Fillet"), (Icon::Chamfer, "chamfer", "Chamfer"), (Icon::Spline, "blend", "Blend Curves")];
@@ -120,7 +120,7 @@ const LEADER_MORE: &[Tool] = &[
     (Icon::AlignLeaders, "mleaderalign", "Align"),
     (Icon::MLeader, "mleadercollect", "Collect"),
 ];
-const INSERT_MORE: &[Tool] = &[(Icon::Insert, "insert", "Insert"), (Icon::Blocks, "ui.dialog.blocks", "Blocks Palette")];
+const INSERT_MORE: &[Tool] = &[(Icon::Blocks, "blockspalette", "Blocks Palette"), (Icon::Insert, "insert", "Insert")];
 const ATT_MORE: &[Tool] = &[
     (Icon::AttDef, "attedit", "Single"),
     (Icon::List, "battman", "Block Attribute Manager"),
@@ -170,14 +170,14 @@ const SLIDE_OUTS: &[(&str, &str, &[Tool])] = &[
         "Modify",
         &[
             (Icon::Break, "break", "Break"),
-            (Icon::Break, "breakatpoint", "Break at Point"),
+            (Icon::BreakAtPoint, "breakatpoint", "Break at Point"),
             (Icon::Join, "join", "Join"),
             (Icon::Lengthen, "lengthen", "Lengthen"),
             (Icon::Chamfer, "chamfer", "Chamfer"),
             (Icon::Spline, "blend", "Blend Curves"),
             SEP,
-            (Icon::Polyline, "pedit", "Edit Polyline"),
-            (Icon::Spline, "splinedit", "Edit Spline"),
+            (Icon::EditPolyline, "pedit", "Edit Polyline"),
+            (Icon::EditSpline, "splinedit", "Edit Spline"),
             (Icon::Move, "align", "Align"),
             (Icon::Redo, "reverse", "Reverse"),
             (Icon::Erase, "overkill", "Delete Duplicate Objects"),
@@ -233,38 +233,320 @@ fn slide_out(tab: &str, title: &str) -> &'static [Tool] {
     SLIDE_OUTS.iter().find(|(t, p, _)| *t == tab && *p == title).map_or(&[], |s| s.2)
 }
 
-pub(crate) const TABS: &[RibbonTab] = &[
+/// Every ribbon tab: those of the 2D Drafting workspace, then those only the 3D Modeling
+/// workspace shows (built with solids). Tools are looked up here.
+pub(crate) fn tabs() -> impl Iterator<Item = &'static RibbonTab> + Clone {
+    TABS.iter().chain(SOLID_TABS)
+}
+
+/// The built-in 3D workspace (built with solids), as AutoCAD's: its own Home tab, then Solid
+/// and Visualize, then the other tabs of 2D Drafting.
+pub const WORKSPACE_3D: &str = "3D Modeling";
+
+/// The tabs of the current workspace, in order: in 3D Modeling the 3D tabs take the place of
+/// 2D Drafting's Home tab; every other workspace has 2D Drafting's tabs.
+pub(crate) fn workspace_tabs(app: &CadApp) -> Vec<&'static RibbonTab> {
+    let in_3d = !SOLID_TABS.is_empty() && crate::workspaces::mode(app) == crate::workspaces::Mode::Modeling3D;
+    if in_3d {
+        SOLID_TABS.iter().chain(TABS.iter().skip(1)).collect()
+    } else {
+        // 2D Drafting keeps its Home tab and puts the Solid and Visualize tabs right after it, so
+        // the 3D tools are one click away without changing workspace (hide them in CUI).
+        let mut tabs: Vec<&'static RibbonTab> = TABS.iter().take(1).collect();
+        tabs.extend(SOLID_TABS.iter().filter(|t| t.name != "Home"));
+        tabs.extend(TABS.iter().skip(1));
+        tabs
+    }
+}
+
+/// 3D solids (docs/solids.md): the tabs AutoCAD's 3D Modeling workspace puts first.
+#[cfg(feature = "solids")]
+const SOLID_TABS: &[RibbonTab] = &[
     RibbonTab {
         name: "Home",
         panels: &[
             RibbonPanel {
-                title: "Draw",
+                title: "Modeling",
                 cols: &[
-                    Large(b(Icon::Line, "line", "Line")),
-                    Large(b(Icon::Polyline, "pline", "Polyline")),
-                    Large(d(Icon::Circle, "circle", "Circle", CIRCLE_MORE)),
-                    Large(d(Icon::Arc, "arc", "Arc", ARC_MORE)),
-                    Icons(&[
-                        d(Icon::Rectangle, "rectang", "Rectangle", RECT_MORE),
-                        d(Icon::Ellipse, "ellipse", "Ellipse", ELLIPSE_MORE),
-                        d(Icon::Hatch, "hatch", "Hatch", HATCH_MORE),
-                    ]),
-                    Icons(&[d(Icon::Spline, "spline", "Spline Fit", SPLINE_MORE), b(Icon::Conic, "conic", "Conic")]),
+                    Large(d(Icon::Box3d, "box", "Box", PRIMITIVE_MORE)),
+                    Large(d(Icon::Extrude, "extrude", "Extrude", SWEEP_MORE)),
+                    Icons(&[b(Icon::Revolve, "revolve", "Revolve"), b(Icon::Sweep, "sweep", "Sweep"), b(Icon::Loft, "loft", "Loft")]),
+                    Icons(&[b(Icon::Cylinder, "cylinder", "Cylinder"), b(Icon::Cone, "cone", "Cone"), b(Icon::Sphere, "sphere", "Sphere")]),
+                    Large(b(Icon::PressPull, "presspull", "Presspull")),
                 ],
             },
             RibbonPanel {
-                title: "Modify",
+                title: "Solid Editing",
                 cols: &[
-                    Small(&[b(Icon::Move, "move", "Move"), b(Icon::Copy, "copy", "Copy"), b(Icon::Stretch, "stretch", "Stretch")]),
-                    Small(&[b(Icon::Rotate, "rotate", "Rotate"), b(Icon::Mirror, "mirror", "Mirror"), b(Icon::Scale, "scale", "Scale")]),
+                    Large(d(Icon::Union, "union", "Union", BOOLEAN_MORE)),
                     Icons(&[
-                        d(Icon::Trim, "trim", "Trim", TRIM_MORE),
-                        d(Icon::Fillet, "fillet", "Fillet", FILLET_MORE),
-                        d(Icon::ArrayRect, "arrayrect", "Array", ARRAY_MORE),
+                        b(Icon::Subtract, "subtract", "Subtract"),
+                        b(Icon::Intersect, "intersect", "Intersect"),
+                        b(Icon::Slice, "slice", "Slice"),
                     ]),
-                    Icons(&[b(Icon::Erase, "erase", "Erase"), b(Icon::Explode, "explode", "Explode"), b(Icon::Offset, "offset", "Offset")]),
+                    Icons(&[
+                        b(Icon::FilletEdge, "filletedge", "Fillet Edge"),
+                        b(Icon::ChamferEdge, "chamferedge", "Chamfer Edge"),
+                        b(Icon::Shell, "solidedit", "Shell"),
+                    ]),
+                    Large(b(Icon::Interfere, "interfere", "Interference Checking")),
                 ],
             },
+            HOME_DRAW,
+            HOME_MODIFY_3D,
+            SELECTION_3D,
+            RibbonPanel {
+                title: "Section",
+                cols: &[Large(b(Icon::SectionCut, "section", "Section")), Icons(&[b(Icon::Flatshot, "flatshot", "Flatshot")])],
+            },
+            RibbonPanel {
+                title: "View",
+                cols: &[
+                    Large(d(Icon::VisualStyle, "vscurrent", "Visual Styles", STYLE_MORE)),
+                    Icons(&[
+                        d(Icon::ViewIso, "vpoint.seiso", "SE Isometric", VIEW_MORE),
+                        b(Icon::Orbit, "3dorbit", "Orbit"),
+                        b(Icon::PlanView, "plan", "Plan View"),
+                    ]),
+                ],
+            },
+            HOME_LAYERS,
+        ],
+    },
+    RibbonTab {
+        name: "Solid",
+        panels: &[
+            RibbonPanel {
+                title: "Primitive",
+                cols: &[
+                    Large(d(Icon::Box3d, "box", "Box", PRIMITIVE_MORE)),
+                    Icons(&[b(Icon::Cylinder, "cylinder", "Cylinder"), b(Icon::Cone, "cone", "Cone"), b(Icon::Sphere, "sphere", "Sphere")]),
+                    Icons(&[b(Icon::Wedge, "wedge", "Wedge"), b(Icon::Torus, "torus", "Torus")]),
+                ],
+            },
+            RibbonPanel {
+                title: "Solid",
+                cols: &[
+                    Large(b(Icon::Extrude, "extrude", "Extrude")),
+                    Large(b(Icon::Loft, "loft", "Loft")),
+                    Icons(&[b(Icon::Revolve, "revolve", "Revolve"), b(Icon::Sweep, "sweep", "Sweep"), b(Icon::PressPull, "presspull", "Presspull")]),
+                ],
+            },
+            RibbonPanel {
+                title: "Boolean",
+                cols: &[
+                    Large(b(Icon::Union, "union", "Union")),
+                    Icons(&[
+                        b(Icon::Subtract, "subtract", "Subtract"),
+                        b(Icon::Intersect, "intersect", "Intersect"),
+                        b(Icon::Interfere, "interfere", "Interference Checking"),
+                    ]),
+                ],
+            },
+            RibbonPanel {
+                title: "Solid Editing",
+                cols: &[
+                    Large(b(Icon::Slice, "slice", "Slice")),
+                    Icons(&[
+                        b(Icon::FilletEdge, "filletedge", "Fillet Edge"),
+                        b(Icon::ChamferEdge, "chamferedge", "Chamfer Edge"),
+                        b(Icon::Shell, "solidedit", "Shell"),
+                    ]),
+                ],
+            },
+            SOLID_MODIFY,
+            SELECTION_3D,
+            RibbonPanel {
+                title: "Section",
+                cols: &[Large(b(Icon::SectionCut, "section", "Section")), Large(b(Icon::Flatshot, "flatshot", "Flatshot"))],
+            },
+        ],
+    },
+    RibbonTab {
+        name: "Visualize",
+        panels: &[
+            RibbonPanel {
+                title: "Views",
+                cols: &[
+                    Large(d(Icon::ViewIso, "vpoint.seiso", "SE Isometric", VIEW_MORE)),
+                    Icons(&[
+                        b(Icon::ViewTop, "vpoint.top", "Top"),
+                        b(Icon::ViewFront, "vpoint.front", "Front"),
+                        b(Icon::ViewRight, "vpoint.right", "Right"),
+                    ]),
+                    Icons(&[b(Icon::ViewIso, "vpoint", "Viewpoint"), b(Icon::Orbit, "3dorbit", "Orbit"), b(Icon::Orbit, "3dforbit", "Free Orbit")]),
+                    Icons(&[
+                        b(Icon::PlanView, "plan", "Plan View"),
+                        b(Icon::Perspective, "perspective", "Perspective"),
+                        b(Icon::Lens, "lenslength", "Lens Length"),
+                    ]),
+                ],
+            },
+            RibbonPanel {
+                title: "Visual Styles",
+                cols: &[
+                    Large(d(Icon::VisualStyle, "vscurrent", "Visual Styles", STYLE_MORE)),
+                    Icons(&[
+                        b(Icon::VisualStyle, "vscurrent.wireframe", "Wireframe"),
+                        b(Icon::VisualStyle, "vscurrent.hidden", "Hidden"),
+                        b(Icon::VisualStyle, "vscurrent.realistic", "Realistic"),
+                    ]),
+                ],
+            },
+        ],
+    },
+];
+#[cfg(not(feature = "solids"))]
+const SOLID_TABS: &[RibbonTab] = &[];
+
+#[cfg(feature = "solids")]
+const VIEW_MORE: &[Tool] = &[
+    (Icon::ViewTop, "vpoint.top", "Top"),
+    (Icon::ViewTop, "vpoint.bottom", "Bottom"),
+    (Icon::ViewRight, "vpoint.left", "Left"),
+    (Icon::ViewRight, "vpoint.right", "Right"),
+    (Icon::ViewFront, "vpoint.front", "Front"),
+    (Icon::ViewFront, "vpoint.back", "Back"),
+    SEP,
+    (Icon::ViewIso, "vpoint.swiso", "SW Isometric"),
+    (Icon::ViewIso, "vpoint.seiso", "SE Isometric"),
+    (Icon::ViewIso, "vpoint.neiso", "NE Isometric"),
+    (Icon::ViewIso, "vpoint.nwiso", "NW Isometric"),
+];
+#[cfg(feature = "solids")]
+const STYLE_MORE: &[Tool] = &[
+    (Icon::VisualStyle, "vscurrent.2dwireframe", "2D Wireframe"),
+    (Icon::VisualStyle, "vscurrent.wireframe", "Wireframe"),
+    (Icon::VisualStyle, "vscurrent.hidden", "Hidden"),
+    (Icon::VisualStyle, "vscurrent.realistic", "Realistic"),
+    (Icon::VisualStyle, "vscurrent.conceptual", "Conceptual"),
+    (Icon::VisualStyle, "vscurrent.shaded", "Shaded"),
+    (Icon::VisualStyle, "vscurrent.shadedwithedges", "Shaded with edges"),
+    (Icon::VisualStyle, "vscurrent.shadesofgray", "Shades of Gray"),
+    (Icon::VisualStyle, "vscurrent.xray", "X-Ray"),
+];
+
+#[cfg(feature = "solids")]
+const PRIMITIVE_MORE: &[Tool] = &[
+    (Icon::Box3d, "box", "Box"),
+    (Icon::Cylinder, "cylinder", "Cylinder"),
+    (Icon::Cone, "cone", "Cone"),
+    (Icon::Sphere, "sphere", "Sphere"),
+    (Icon::Wedge, "wedge", "Wedge"),
+    (Icon::Torus, "torus", "Torus"),
+];
+#[cfg(feature = "solids")]
+const SWEEP_MORE: &[Tool] =
+    &[(Icon::Extrude, "extrude", "Extrude"), (Icon::Loft, "loft", "Loft"), (Icon::Revolve, "revolve", "Revolve"), (Icon::Sweep, "sweep", "Sweep")];
+#[cfg(feature = "solids")]
+const BOOLEAN_MORE: &[Tool] =
+    &[(Icon::Union, "union", "Union"), (Icon::Subtract, "subtract", "Subtract"), (Icon::Intersect, "intersect", "Intersect")];
+
+/// The 3D Modeling Home tab's Modify panel: the 3D tools, then 2D Drafting's.
+#[cfg(feature = "solids")]
+const HOME_MODIFY_3D: RibbonPanel = RibbonPanel {
+    title: "Modify",
+    cols: &[
+        Large(b(Icon::Move3d, "3dmove", "3D Move")),
+        Icons(&[b(Icon::Rotate3d, "3drotate", "3D Rotate"), b(Icon::Align3d, "3dalign", "3D Align"), b(Icon::Scale3d, "3dscale", "3D Scale")]),
+        Icons(&[b(Icon::Mirror3d, "mirror3d", "3D Mirror"), b(Icon::Array3d, "3darray", "3D Array"), b(Icon::Erase, "erase", "Erase")]),
+        Small(&[b(Icon::Move, "move", "Move"), b(Icon::Copy, "copy", "Copy"), b(Icon::Stretch, "stretch", "Stretch")]),
+        Small(&[b(Icon::Rotate, "rotate", "Rotate"), b(Icon::Mirror, "mirror", "Mirror"), b(Icon::Scale, "scale", "Scale")]),
+        Icons(&[
+            d(Icon::Trim, "trim", "Trim", TRIM_MORE),
+            d(Icon::Fillet, "fillet", "Fillet", FILLET_MORE),
+            d(Icon::ArrayRect, "arrayrect", "Array", ARRAY_MORE),
+        ]),
+    ],
+};
+
+/// The Solid tab's Modify panel: moving, turning, scaling, aligning, mirroring and arraying in
+/// space, so 2D Drafting (whose Home tab has the 2D tools) reaches them too.
+#[cfg(feature = "solids")]
+const SOLID_MODIFY: RibbonPanel = RibbonPanel {
+    title: "Modify",
+    cols: &[
+        Large(b(Icon::Move3d, "3dmove", "3D Move")),
+        Large(b(Icon::Rotate3d, "3drotate", "3D Rotate")),
+        Icons(&[b(Icon::Scale3d, "3dscale", "3D Scale"), b(Icon::Align3d, "3dalign", "3D Align"), b(Icon::Mirror3d, "mirror3d", "3D Mirror")]),
+        Icons(&[b(Icon::Array3d, "3darray", "3D Array")]),
+    ],
+};
+
+/// The Selection panel: which gizmo objects selected in a 3D view show (DEFAULTGIZMO), the one
+/// in use lit.
+#[cfg(feature = "solids")]
+const SELECTION_3D: RibbonPanel = RibbonPanel {
+    title: "Selection",
+    cols: &[
+        Small(&[
+            b(Icon::GizmoMove, "defaultgizmo.move", "Move Gizmo"),
+            b(Icon::GizmoRotate, "defaultgizmo.rotate", "Rotate Gizmo"),
+            b(Icon::GizmoScale, "defaultgizmo.scale", "Scale Gizmo"),
+        ]),
+        Small(&[b(Icon::GizmoNone, "defaultgizmo.none", "No Gizmo")]),
+    ],
+};
+
+/// The Home tab's panels that the 3D Modeling workspace's Home tab shows too.
+const HOME_DRAW: RibbonPanel = RibbonPanel {
+    title: "Draw",
+    cols: &[
+        Large(b(Icon::Line, "line", "Line")),
+        Large(b(Icon::Polyline, "pline", "Polyline")),
+        Large(d(Icon::Circle, "circle", "Circle", CIRCLE_MORE)),
+        Large(d(Icon::Arc, "arc", "Arc", ARC_MORE)),
+        Icons(&[
+            d(Icon::Rectangle, "rectang", "Rectangle", RECT_MORE),
+            d(Icon::Ellipse, "ellipse", "Ellipse", ELLIPSE_MORE),
+            d(Icon::Hatch, "hatch", "Hatch", HATCH_MORE),
+        ]),
+        Icons(&[d(Icon::Spline, "spline", "Spline Fit", SPLINE_MORE), b(Icon::Conic, "conic", "Conic")]),
+    ],
+};
+const HOME_MODIFY: RibbonPanel = RibbonPanel {
+    title: "Modify",
+    cols: &[
+        Small(&[b(Icon::Move, "move", "Move"), b(Icon::Copy, "copy", "Copy"), b(Icon::Stretch, "stretch", "Stretch")]),
+        Small(&[b(Icon::Rotate, "rotate", "Rotate"), b(Icon::Mirror, "mirror", "Mirror"), b(Icon::Scale, "scale", "Scale")]),
+        Icons(&[
+            d(Icon::Trim, "trim", "Trim", TRIM_MORE),
+            d(Icon::Fillet, "fillet", "Fillet", FILLET_MORE),
+            d(Icon::ArrayRect, "arrayrect", "Array", ARRAY_MORE),
+        ]),
+        Icons(&[b(Icon::Erase, "erase", "Erase"), b(Icon::Explode, "explode", "Explode"), b(Icon::Offset, "offset", "Offset")]),
+    ],
+};
+const HOME_LAYERS: RibbonPanel = RibbonPanel {
+    title: "Layers",
+    cols: &[
+        Large(b(Icon::LayerProps, "ui.dialog.layers", "Layer Properties")),
+        Layers(
+            [
+                &[
+                    b(Icon::LayerOff, "layoff", "Off"),
+                    b(Icon::LayerIso, "layiso", "Isolate"),
+                    b(Icon::LayerFreeze, "layfrz", "Freeze"),
+                    b(Icon::LayerLock, "laylck", "Lock"),
+                ],
+                &[
+                    b(Icon::Bulb, "layon", "Turn All Layers On"),
+                    b(Icon::LayerPrev, "layuniso", "Unisolate"),
+                    b(Icon::Sun, "laythw", "Thaw All Layers"),
+                    b(Icon::Unlock, "layulk", "Unlock"),
+                ],
+            ],
+            [b(Icon::MakeCurrent, "laymcur", "Make Current"), b(Icon::LayerMatch, "laymch", "Match Layer")],
+        ),
+    ],
+};
+
+const TABS: &[RibbonTab] = &[
+    RibbonTab {
+        name: "Home",
+        panels: &[
+            HOME_DRAW,
+            HOME_MODIFY,
             RibbonPanel {
                 title: "Annotation",
                 cols: &[
@@ -277,33 +559,11 @@ pub(crate) const TABS: &[RibbonTab] = &[
                     ]),
                 ],
             },
-            RibbonPanel {
-                title: "Layers",
-                cols: &[
-                    Large(b(Icon::LayerProps, "ui.dialog.layers", "Layer Properties")),
-                    Layers(
-                        [
-                            &[
-                                b(Icon::LayerOff, "layoff", "Off"),
-                                b(Icon::LayerIso, "layiso", "Isolate"),
-                                b(Icon::LayerFreeze, "layfrz", "Freeze"),
-                                b(Icon::LayerLock, "laylck", "Lock"),
-                            ],
-                            &[
-                                b(Icon::Bulb, "layon", "Turn All Layers On"),
-                                b(Icon::LayerPrev, "layuniso", "Unisolate"),
-                                b(Icon::Sun, "laythw", "Thaw All Layers"),
-                                b(Icon::Unlock, "layulk", "Unlock"),
-                            ],
-                        ],
-                        [b(Icon::MakeCurrent, "laymcur", "Make Current"), b(Icon::LayerMatch, "laymch", "Match Layer")],
-                    ),
-                ],
-            },
+            HOME_LAYERS,
             RibbonPanel {
                 title: "Block",
                 cols: &[
-                    Large(d(Icon::Insert, "insert", "Insert", INSERT_MORE)),
+                    Large(d(Icon::Insert, "blockspalette", "Insert", INSERT_MORE)),
                     Icons(&[
                         b(Icon::BlockCreate, "block", "Create"),
                         b(Icon::BlockEdit, "bedit", "Edit"),
@@ -351,12 +611,12 @@ pub(crate) const TABS: &[RibbonTab] = &[
             RibbonPanel {
                 title: "Block",
                 cols: &[
-                    Large(d(Icon::Insert, "insert", "Insert", INSERT_MORE)),
+                    Large(d(Icon::Insert, "blockspalette", "Insert", INSERT_MORE)),
                     Large(b(Icon::BlockCreate, "block", "Create Block")),
                     Small(&[
                         b(Icon::BlockEdit, "bedit", "Block Editor"),
                         b(Icon::Save, "wblock", "Write Block"),
-                        b(Icon::Blocks, "ui.dialog.blocks", "Blocks"),
+                        b(Icon::Blocks, "ui.panel.blocks", "Blocks"),
                     ]),
                 ],
             },
@@ -392,6 +652,7 @@ pub(crate) const TABS: &[RibbonTab] = &[
                         b(Icon::Pdf, "pdfattach", "PDF Underlay"),
                         b(Icon::List, "ulayers", "Underlay Layers"),
                     ]),
+                    Small(&[b(Icon::AcisIn, "acisin", "ACIS File")]),
                 ],
             },
             RibbonPanel { title: "Point Cloud", cols: &[Large(b(Icon::PointCloud, "pointcloudattach", "Attach"))] },
@@ -399,8 +660,13 @@ pub(crate) const TABS: &[RibbonTab] = &[
             RibbonPanel {
                 title: "Data",
                 cols: &[
+                    Large(b(Icon::Field, "field", "Field")),
                     Large(b(Icon::Table, "datalink", "Data Link")),
-                    Small(&[b(Icon::Table, "dataextraction", "Extract Data"), b(Icon::Redo, "datalinkupdate", "Update Fields")]),
+                    Small(&[
+                        b(Icon::Redo, "updatefield", "Update Fields"),
+                        b(Icon::Table, "dataextraction", "Extract Data"),
+                        b(Icon::Redo, "datalinkupdate", "Update Data Links"),
+                    ]),
                 ],
             },
         ],
@@ -438,6 +704,7 @@ pub(crate) const TABS: &[RibbonTab] = &[
                         b(Icon::Text, "dimtedit", "Text Angle"),
                         b(Icon::Search, "diminspect", "Inspect"),
                     ]),
+                    Icons(&[b(Icon::DimUpdate, "dimstyle.update", "Update")]),
                 ],
             },
             RibbonPanel {
@@ -530,7 +797,7 @@ pub(crate) const TABS: &[RibbonTab] = &[
                 title: "Viewport Tools",
                 cols: &[
                     Large(b(Icon::Osnap, "ui.toggle.ucsicon", "UCS Icon")),
-                    Large(b(Icon::Orbit, "ui.toggle.viewcube", "View Cube")),
+                    Large(b(Icon::ViewCube, "ui.toggle.viewcube", "View Cube")),
                     Large(b(Icon::Menu, "ui.toggle.history", "Text Window")),
                 ],
             },
@@ -560,7 +827,7 @@ pub(crate) const TABS: &[RibbonTab] = &[
                         b(Icon::DesignCenter, "adcenter", "DesignCenter"),
                         b(Icon::Table, "ui.toggle.quickcalc", "QuickCalc"),
                     ]),
-                    Small(&[b(Icon::Attach, "xref", "External References"), b(Icon::Blocks, "ui.dialog.blocks", "Blocks")]),
+                    Small(&[b(Icon::Attach, "xref", "External References"), b(Icon::Blocks, "ui.panel.blocks", "Blocks")]),
                 ],
             },
             RibbonPanel {
@@ -633,20 +900,28 @@ pub(crate) const TABS: &[RibbonTab] = &[
                 title: "Export to DWF/PDF",
                 cols: &[
                     Large(b(Icon::Export, "exportpdf", "Export PDF")),
-                    Small(&[b(Icon::Export, "export", "Export"), b(Icon::Publish, "publish", "Batch Plot")]),
+                    Small(&[
+                        b(Icon::Export, "export", "Export"),
+                        b(Icon::Publish, "publish", "Batch Plot"),
+                        b(Icon::Nc1Plate, "nc1out", "NC1 Plate"),
+                    ]),
+                    Small(&[b(Icon::AcisOut, "acisout", "Export ACIS")]),
                 ],
             },
         ],
     },
     RibbonTab {
         name: "Add-ins",
-        panels: &[RibbonPanel {
-            title: "Applications",
-            cols: &[
-                Large(b(Icon::Open, "appload", "Load Application")),
-                Small(&[b(Icon::Text, "script", "Run Script"), b(Icon::Text, "lisp", "AutoLISP")]),
-            ],
-        }],
+        panels: &[
+            RibbonPanel {
+                title: "Applications",
+                cols: &[
+                    Large(b(Icon::Open, "appload", "Load Application")),
+                    Small(&[b(Icon::Text, "script", "Run Script"), b(Icon::Text, "lisp", "AutoLISP")]),
+                ],
+            },
+            RibbonPanel { title: "AI", cols: &[Large(b(Icon::Agents, "ui.dialog.agents", "Connect AI"))] },
+        ],
     },
     RibbonTab {
         name: "Collaborate",
@@ -683,7 +958,7 @@ pub(crate) const TABS: &[RibbonTab] = &[
                 cols: &[Small(&[
                     b(Icon::Join, "overkill", "Delete Duplicate Objects"),
                     b(Icon::Break, "breakline", "Break-line Symbol"),
-                    b(Icon::Copy, "ncopy", "Copy Nested Objects"),
+                    b(Icon::CopyNested, "ncopy", "Copy Nested Objects"),
                 ])],
             },
             RibbonPanel {
@@ -848,12 +1123,18 @@ fn first_icon(panel: &RibbonPanel) -> Icon {
 }
 
 /// Every command a panel reaches, for its collapsed button and its title menu.
-/// The icon the ribbon shows for `cmd`, if it has a button there.
+/// The icon the ribbon (or the Quick Access Toolbar, or the application menu) shows for `cmd`, if
+/// it has a button there.
 pub(crate) fn icon_for(cmd: &str) -> Option<Icon> {
-    TABS.iter().flat_map(|t| t.panels.iter()).flat_map(all_tools).find(|(_, c, _)| c.eq_ignore_ascii_case(cmd)).map(|(icon, _, _)| icon)
+    QAT.iter()
+        .chain(APP_MENU)
+        .copied()
+        .chain(tabs().flat_map(|t| t.panels.iter()).flat_map(all_tools))
+        .find(|(_, c, _)| c.eq_ignore_ascii_case(cmd))
+        .map(|(icon, _, _)| icon)
 }
 
-fn all_tools(panel: &RibbonPanel) -> Vec<Tool> {
+pub(crate) fn all_tools(panel: &RibbonPanel) -> Vec<Tool> {
     let mut out: Vec<Tool> = Vec::new();
     let mut push = |b: &Btn| {
         out.push((b.icon, b.cmd, b.label));
@@ -1125,7 +1406,17 @@ fn paint_app_button(p: &egui::Painter, r: Rect, hovered: bool) {
 /// Application bar, ribbon tabs and the active tab's panels.
 pub fn title_and_ribbon(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
-    let ribbon_h = if app.ui.show_toolbar { TAB_ROW + if app.ui.ribbon_minimized { 0.0 } else { BODY + PANEL_TITLE + 4.0 } } else { 0.0 };
+    // The ribbon shows in the 2D Drafting and 3D Modeling workspaces; the application bar everywhere
+    // but Command Line (where a macOS integrated title bar still needs it to move the window).
+    let ribbon_h = if app.ui.show_toolbar && crate::workspaces::shows_ribbon(app) {
+        TAB_ROW + if app.ui.ribbon_minimized { 0.0 } else { BODY + PANEL_TITLE + 4.0 }
+    } else {
+        0.0
+    };
+    if !crate::workspaces::shows_app_bar(app) && !app.integrated_titlebar {
+        context::update(app);
+        return;
+    }
     let mut out = Out { picks: app.ui.ribbon_picks.clone(), ..Out::default() };
     context::update(app);
     egui::Panel::top("cc_title_ribbon").exact_size(APP_BAR + ribbon_h).frame(egui::Frame::NONE.fill(bar_color(&t))).show(ui, |ui| {
@@ -1135,6 +1426,53 @@ pub fn title_and_ribbon(app: &mut CadApp, ui: &mut egui::Ui) {
             ribbon(app, ui, Rect::from_min_max(pos2(r.left(), r.top() + APP_BAR), r.max), &mut out);
         }
     });
+    finish(app, out);
+}
+
+/// The Classic Layers and Properties toolbar's lists, in one row: the layer list, then the
+/// colour, linetype and lineweight lists (each after its small symbol), the same controls as the
+/// ribbon's Layers and Properties panels. Widths in points.
+pub(crate) const LAYER_LIST_W: f32 = 200.0;
+pub(crate) const PROPERTY_LIST_WS: [f32; 3] = [130.0, 140.0, 130.0];
+/// The room in front of a property list for its symbol, and between two lists.
+const PROPERTY_SYMBOL_W: f32 = 22.0;
+const PROPERTY_GAP: f32 = 6.0;
+pub(crate) const PROPERTY_LISTS_W: f32 =
+    LAYER_LIST_W + PROPERTY_GAP + PROPERTY_SYMBOL_W * 3.0 + PROPERTY_LIST_WS[0] + PROPERTY_LIST_WS[1] + PROPERTY_LIST_WS[2] + PROPERTY_GAP * 2.0;
+/// The lists' height: a toolbar row's.
+pub(crate) const PROPERTY_LISTS_H: f32 = 22.0;
+
+/// Draw the layer and property lists in one row in `r` (see [`PROPERTY_LISTS_W`]) and act on a pick.
+pub(crate) fn property_lists(app: &mut CadApp, ui: &mut egui::Ui, r: Rect) {
+    let mut out = Out::default();
+    let id = ui.scope_id().with("dc_property_lists");
+    let h = PROPERTY_LISTS_H.min(r.height());
+    let top = r.center().y - h / 2.0;
+    // Right to left, the row is laid out left to right and each rect reflected inside `r`: the
+    // layer list at the right.
+    let rtl = ui.style().right_to_left;
+    let lr = Rect::from_min_size(pos2(r.left(), top), vec2(LAYER_LIST_W, h));
+    match layer_list(app, ui, flip(rtl, r, lr), id.with("list")) {
+        Some(LayerPick::Layer(name)) => {
+            out.prop = Some(Prop { key: "layer", value: json!(name), current: ("layer.current", json!({ "name": name })) });
+        }
+        Some(LayerPick::Toggle(params)) => out.run = Some(("layer.set", params)),
+        None => {}
+    }
+    let mut x = lr.right() + PROPERTY_GAP;
+    let rows = PROPERTY_LIST_WS.map(|w| {
+        let icon = pos2(x + PROPERTY_SYMBOL_W / 2.0 - 1.0, lr.center().y);
+        let list = Rect::from_min_size(pos2(x + PROPERTY_SYMBOL_W, top), vec2(w, h));
+        x = list.right() + PROPERTY_GAP;
+        let icon = flip(rtl, r, Rect::from_center_size(icon, egui::Vec2::ZERO)).center();
+        (icon, flip(rtl, r, list))
+    });
+    props_lists_at(app, ui, rows, id, &mut out);
+    finish(app, out);
+}
+
+/// Do what the ribbon (or a toolbar's lists) asked for this frame.
+fn finish(app: &mut CadApp, out: Out) {
     remember_pick(app, out.pick);
     if let Some(prop) = out.prop {
         set_property(app, prop);
@@ -1161,8 +1499,19 @@ fn app_bar(app: &mut CadApp, ui: &mut egui::Ui, bar: Rect, out: &mut Out) {
     let p = ui.painter().clone();
     let cy = bar.center().y;
     let mut x = bar.left() + if app.integrated_titlebar { MAC_CONTENT_LEFT } else { 8.0 };
+    // Right to left, the bar is laid out left to right and each rect reflected: the application
+    // button and Quick Access Toolbar at the right, the search box at the left. The window
+    // buttons of an integrated macOS title bar stay at the left, so the mirror leaves them room.
+    let rtl = ui.style().right_to_left;
+    let within = if rtl && app.integrated_titlebar { Rect::from_min_max(pos2(bar.left() + MAC_CONTENT_LEFT - 8.0, bar.top()), bar.max) } else { bar };
+    if rtl && app.integrated_titlebar {
+        x = within.left() + 8.0;
+    }
+    let f = |r: Rect| flip(rtl, within, r);
+    let fx = |px: f32| if rtl { within.left() + within.right() - px } else { px };
     // Application button and menu.
-    let ab = Rect::from_min_size(pos2(x, cy - 11.0), vec2(36.0, 22.0));
+    let ab_ltr = Rect::from_min_size(pos2(x, cy - 11.0), vec2(36.0, 22.0));
+    let ab = f(ab_ltr);
     let aresp = ui.interact(ab, ui.scope_id().with("app_button"), Sense::click());
     paint_app_button(&p, ab, aresp.hovered());
     icons::describe_control(ui, &aresp, "Application Menu", None, false);
@@ -1189,76 +1538,74 @@ fn app_bar(app: &mut CadApp, ui: &mut egui::Ui, bar: Rect, out: &mut Out) {
         });
     });
     aresp.on_hover_text(crate::tl!("Application Menu"));
-    x = ab.right() + 10.0;
+    x = ab_ltr.right() + 10.0;
     // Quick Access Toolbar.
     for (icon, cmd, label) in &qat_tools(app) {
         if !known(cmd) {
             continue;
         }
-        let br = Rect::from_min_size(pos2(x, cy - 12.0), vec2(24.0, 24.0));
+        let br = f(Rect::from_min_size(pos2(x, cy - 12.0), vec2(24.0, 24.0)));
         let resp = hit(ui, br, ui.scope_id().with(("qat", *cmd)), label, cmd, true);
-        icons::paint(&p, br.shrink(3.5), *icon, false);
+        // Undo's arrow points back, which is to the right in a right-to-left interface.
+        let icon = match (rtl, icon) {
+            (true, Icon::Undo) => Icon::Redo,
+            (true, Icon::Redo) => Icon::Undo,
+            (_, icon) => *icon,
+        };
+        icons::paint(&p, br.shrink(3.5), icon, false);
         if resp.clicked() {
             out.command = Some(cmd);
         }
         x += 26.0;
         if *cmd == "u" || *cmd == "redo" {
             // Undo and Redo carry a history arrow in the Windows toolbar.
-            arrow(&p, pos2(x + 1.0, cy), t.text_dim);
+            arrow(&p, pos2(fx(x + 1.0), cy), t.text_dim);
             x += 8.0;
         }
     }
-    // Workspace switcher.
-    x += 8.0;
-    let ws = Rect::from_min_size(pos2(x, cy - 11.0), vec2(170.0, 22.0));
-    let wresp = ui.interact(ws, ui.scope_id().with("workspace"), Sense::click());
-    p.rect_filled(ws, 2.0, if wresp.hovered() { t.control } else { t.chrome_dark });
-    p.rect_stroke(ws, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-    let current = crate::workspaces::current(app);
-    let shown = if current == crate::workspaces::BUILT_IN { crate::i18n::t(crate::workspaces::BUILT_IN).to_string() } else { current.clone() };
-    p.with_clip_rect(ws.shrink(2.0)).text(pos2(ws.left() + 7.0, cy), Align2::LEFT_CENTER, shown, label_font(), t.text);
-    arrow(&p, pos2(ws.right() - 9.0, cy), t.text);
-    icons::describe_control(ui, &wresp, "Workspace", None, false);
-    let names = crate::workspaces::names(app);
-    let mut switch_to: Option<String> = None;
-    egui::Popup::menu(&wresp).show(|ui| {
-        for n in &names {
-            let label = if n == crate::workspaces::BUILT_IN { crate::i18n::t(n).to_string() } else { n.clone() };
-            if ui.selectable_label(*n == current, label).clicked() && *n != current {
-                switch_to = Some(n.clone());
-                ui.close();
-            }
+    // Workspace switcher: not in Command Line, whose way back is the status bar.
+    let mut qat_end = x;
+    if crate::workspaces::shows_app_bar(app) {
+        x += 8.0;
+        let ws_ltr = Rect::from_min_size(pos2(x, cy - 11.0), vec2(170.0, 22.0));
+        let ws = f(ws_ltr);
+        let wresp = ui.interact(ws, ui.scope_id().with("workspace"), Sense::click());
+        p.rect_filled(ws, 2.0, if wresp.hovered() { t.control } else { t.chrome_dark });
+        p.rect_stroke(ws, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+        let current = crate::workspaces::current(app);
+        let shown = match crate::workspaces::built_in(&current) {
+            Some(b) => crate::i18n::t(b).to_string(),
+            None => current.clone(),
+        };
+        let (text_at, text_align, arrow_x) = if rtl {
+            (pos2(ws.right() - 7.0, cy), Align2::RIGHT_CENTER, ws.left() + 9.0)
+        } else {
+            (pos2(ws.left() + 7.0, cy), Align2::LEFT_CENTER, ws.right() - 9.0)
+        };
+        p.with_clip_rect(ws.shrink(2.0)).text(text_at, text_align, shown, label_font(), t.text);
+        arrow(&p, pos2(arrow_x, cy), t.text);
+        icons::describe_control(ui, &wresp, "Workspace", None, false);
+        let wresp = wresp.on_hover_text(crate::tl!("Workspace"));
+        if let Some(c) = crate::workspaces::switch_menu(app, &wresp) {
+            out.command = Some(c);
         }
-        ui.separator();
-        if ui.button(crate::tl!("Save Current As...")).clicked() {
-            out.command = Some("cui");
-            ui.close();
-        }
-        if ui.button(crate::tl!("Customize...")).clicked() {
-            out.command = Some("cui");
-            ui.close();
-        }
-        if ui.button(crate::tl!("Reset Palettes")).clicked() {
-            out.command = Some("ui.dock.reset");
-            ui.close();
-        }
-    });
-    if let Some(n) = switch_to
-        && let Err(e) = crate::workspaces::set_current(app, &n)
-    {
-        app.set_status(e);
+        qat_end = ws_ltr.right() + 14.0;
     }
-    let qat_end = ws.right() + 14.0;
     // Search box on the right: typed text runs as a command, like the command line.
     let search_w = 220.0;
-    let sr = Rect::from_min_size(pos2(bar.right() - search_w - 14.0, cy - 11.0), vec2(search_w, 22.0));
-    if sr.left() > qat_end + 120.0 {
+    let sr_ltr = Rect::from_min_size(pos2(within.right() - search_w - 14.0, cy - 11.0), vec2(search_w, 22.0));
+    let sr = f(sr_ltr);
+    if sr_ltr.left() > qat_end + 120.0 {
         let id = ui.scope_id().with("ribbon_search");
         let mut scratch: Scratch = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         p.rect_filled(sr, 2.0, t.field);
         p.rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-        icons::paint(&p, Rect::from_center_size(pos2(sr.right() - 12.0, cy), vec2(14.0, 14.0)), Icon::Search, false);
-        let field = Rect::from_min_max(sr.min + vec2(4.0, 2.0), sr.max - vec2(24.0, 2.0));
+        let (icon_x, field) = if rtl {
+            (sr.left() + 12.0, Rect::from_min_max(sr.min + vec2(24.0, 2.0), sr.max - vec2(4.0, 2.0)))
+        } else {
+            (sr.right() - 12.0, Rect::from_min_max(sr.min + vec2(4.0, 2.0), sr.max - vec2(24.0, 2.0)))
+        };
+        icons::paint(&p, Rect::from_center_size(pos2(icon_x, cy), vec2(14.0, 14.0)), Icon::Search, false);
         let resp = ui.put(
             field,
             egui::TextEdit::singleline(&mut scratch.search)
@@ -1279,13 +1626,26 @@ fn app_bar(app: &mut CadApp, ui: &mut egui::Ui, bar: Rect, out: &mut Out) {
         }
         ui.data_mut(|d| d.insert_temp(id, scratch));
     }
+    // Help button near the search box: opens the Help panel.
+    let help_r = Rect::from_min_size(pos2(sr.left() - 28.0, cy - 12.0), vec2(24.0, 24.0));
+    let help_resp = ui.interact(help_r, ui.scope_id().with("help_button"), Sense::click());
+    if help_resp.hovered() {
+        p.rect_filled(help_r, 2.0, t.control_hover.gamma_multiply(0.55));
+        p.rect_stroke(help_r, 2.0, Stroke::new(1.0, t.control_hover), egui::StrokeKind::Inside);
+    }
+    icons::paint(&p, help_r.shrink(4.0), Icon::Help, false);
+    icons::describe_control(ui, &help_resp, "Help", None, false);
+    if help_resp.on_hover_text(crate::tl!("Help")).clicked() {
+        out.command = Some("ui.panel.help");
+    }
     // Window title, centred, between the toolbar and the search box.
     let title = crate::chrome::window_title(app);
     let galley = p.layout_no_wrap(title, FontId::proportional(13.0), t.text);
-    let right_limit = if sr.left() > qat_end + 120.0 { sr.left() - 10.0 } else { bar.right() - 8.0 };
-    let tx = (bar.center().x - galley.size().x / 2.0).max(qat_end);
+    let right_limit = if sr_ltr.left() > qat_end + 120.0 { sr_ltr.left() - 10.0 } else { within.right() - 8.0 };
+    let tx = (within.center().x - galley.size().x / 2.0).max(qat_end);
     if tx + galley.size().x < right_limit {
-        p.galley(pos2(tx, cy - galley.size().y / 2.0), galley, t.text);
+        let tr = f(Rect::from_min_size(pos2(tx, cy - galley.size().y / 2.0), galley.size()));
+        p.galley(tr.min, galley, t.text);
     }
 }
 
@@ -1324,12 +1684,18 @@ fn fit_panels(p: &egui::Painter, tab: &RibbonTab, available: f32, picks: &Picks)
 /// The tabs the ribbon shows now: the standard ones, then the contextual tab the app's state
 /// calls for ([`context`]).
 fn shown_tabs(app: &CadApp) -> Vec<&'static RibbonTab> {
-    TABS.iter().filter(|tab| !app.ui.hidden_tabs.iter().any(|h| h == tab.name)).chain(context::current(app)).collect()
+    workspace_tabs(app).into_iter().filter(|tab| !app.ui.hidden_tabs.iter().any(|h| h == tab.name)).chain(context::current(app)).collect()
 }
 
 /// The standard ribbon tabs' names (CUI shows or hides them).
 pub(crate) fn tab_names() -> Vec<&'static str> {
-    TABS.iter().map(|tab| tab.name).collect()
+    let mut names: Vec<&'static str> = Vec::new();
+    for t in tabs() {
+        if !names.contains(&t.name) {
+            names.push(t.name);
+        }
+    }
+    names
 }
 
 /// The Quick Access Toolbar's tools: the customized ones (CUI), else the standard ones.
@@ -1351,7 +1717,7 @@ fn qat_tool(id: &str) -> Option<Tool> {
     if let Some(t) = QAT.iter().chain(APP_MENU).find(|t| t.1.eq_ignore_ascii_case(id)) {
         return Some(*t);
     }
-    if let Some(t) = TABS.iter().flat_map(|t| t.panels.iter()).flat_map(all_tools).find(|t| t.1.eq_ignore_ascii_case(id)) {
+    if let Some(t) = tabs().flat_map(|t| t.panels.iter()).flat_map(all_tools).find(|t| t.1.eq_ignore_ascii_case(id)) {
         return Some(t);
     }
     if let Some(c) = draftcraft_engine::find_command(id) {
@@ -1361,16 +1727,57 @@ fn qat_tool(id: &str) -> Option<Tool> {
 }
 
 /// The ribbon tab names and the minimize switch after them.
+/// `r` mirrored across `within` in a right-to-left interface (the ribbon is placed by explicit
+/// coordinates, laid out left to right; this reflects each placed rect), unchanged otherwise.
+pub(crate) fn flip(rtl: bool, within: Rect, r: Rect) -> Rect {
+    if !rtl {
+        return r;
+    }
+    let left = within.left() + within.right() - r.right();
+    Rect::from_min_size(pos2(left, r.top()), r.size())
+}
+
+/// A click on a ribbon tab (`tab`) or the empty tab row (`None`). A single click selects the tab, and
+/// opens a collapsed ribbon on it; it never collapses. A double-click, as in AutoCAD, toggles the
+/// collapse once: the first click of the pair may already have opened the ribbon, so the state from
+/// before that click is remembered and the toggle goes from there.
+fn tab_click(app: &mut CadApp, ui: &egui::Ui, resp: &egui::Response, tab: Option<&'static str>) {
+    let id = egui::Id::unique("ribbon_minimized_before_click");
+    if resp.triple_clicked() {
+        return;
+    }
+    if resp.double_clicked() {
+        let before = ui.ctx().data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(app.ui.ribbon_minimized);
+        app.ui.ribbon_minimized = !before;
+        if let Some(name) = tab {
+            app.ui.ribbon_tab = name.to_string();
+        }
+    } else if resp.clicked() {
+        let now = app.ui.ribbon_minimized;
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+        if let Some(name) = tab {
+            // A minimized ribbon opens again from any of its tabs, on that tab.
+            app.ui.ribbon_tab = name.to_string();
+            app.ui.ribbon_minimized = false;
+        }
+    }
+}
+
 fn ribbon_tabs(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, tabs: &[&'static RibbonTab], active: usize) {
     let t = Tokens::get();
     let p = ui.painter().clone();
     let tabs_top = area.top();
-    // Tabs.
+    // Tabs, from the right in a right-to-left interface.
+    let rtl = ui.style().right_to_left;
     let mut tx = area.left() + 6.0;
+    // The whole tab row first, so the tabs and the switch above it take their own clicks and the
+    // empty part answers a double-click.
+    let strip = ui.interact(Rect::from_min_size(area.min, vec2(area.width(), TAB_ROW)), ui.scope_id().with("ribbon_strip"), Sense::click());
+    tab_click(app, ui, &strip, None);
     for (i, tab) in tabs.iter().enumerate() {
         let name = crate::i18n::t(tab.name);
         let w = text_w(&p, name) + 22.0;
-        let tr = Rect::from_min_size(pos2(tx, tabs_top + 2.0), vec2(w, TAB_ROW - 2.0));
+        let tr = flip(rtl, area, Rect::from_min_size(pos2(tx, tabs_top + 2.0), vec2(w, TAB_ROW - 2.0)));
         let resp = ui.interact(tr, ui.scope_id().with(("ribbon_tab", i)), Sense::click());
         let selected = i == active;
         let contextual = context::is_contextual(tab.name);
@@ -1396,25 +1803,11 @@ fn ribbon_tabs(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, tabs: &[&'static
         };
         p.text(tr.center(), Align2::CENTER_CENTER, name, FontId::proportional(12.5), color);
         icons::describe_control(ui, &resp, tab.name, Some(selected), true);
-        if resp.clicked() {
-            if app.ui.ribbon_minimized {
-                // A minimized ribbon opens again from any of its tabs, on that tab.
-                app.ui.ribbon_tab = tab.name.to_string();
-                app.ui.ribbon_minimized = false;
-            } else if selected {
-                app.ui.ribbon_minimized = true;
-            } else {
-                app.ui.ribbon_tab = tab.name.to_string();
-            }
-        }
-        // A double-click's two clicks toggle twice; the double-click itself makes it one toggle.
-        if resp.double_clicked() {
-            app.ui.ribbon_minimized = !app.ui.ribbon_minimized;
-        }
+        tab_click(app, ui, &resp, Some(tab.name));
         tx += w + 1.0;
     }
     // The ribbon's minimize switch after the tabs.
-    let mr = Rect::from_min_size(pos2(tx + 8.0, tabs_top + 5.0), vec2(30.0, 17.0));
+    let mr = flip(rtl, area, Rect::from_min_size(pos2(tx + 8.0, tabs_top + 5.0), vec2(30.0, 17.0)));
     let mresp = ui.interact(mr, ui.scope_id().with("ribbon_min"), Sense::click());
     if mresp.hovered() {
         p.rect_filled(mr, 2.0, t.control_hover.gamma_multiply(0.5));
@@ -1451,10 +1844,18 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
         return;
     }
     let Some(tab) = tabs.get(active).copied() else { return };
+    let body = Rect::from_min_max(pos2(area.left(), body_top + 2.0), pos2(area.right(), area.bottom() - 2.0));
+
+    // Hatch Creation has its own body (gallery, colour, scale, angle, …), not only command buttons.
+    if tab.name == context::HATCH_CREATION {
+        crate::hatchbar::ribbon_body(app, ui, body);
+        return;
+    }
 
     let (compacts, widths, small, collapsed) = fit_panels(&p, tab, area.width() - 8.0, &app.ui.ribbon_picks);
-    let body = Rect::from_min_max(pos2(area.left(), body_top + 2.0), pos2(area.right(), area.bottom() - 2.0));
     let clip = p.with_clip_rect(body);
+    // Panels, and the columns and buttons in them, from the right in a right-to-left interface.
+    let rtl = ui.style().right_to_left;
     let mut px = area.left() + 4.0;
     for (pi, panel) in tab.panels.iter().enumerate() {
         let is_collapsed = collapsed.get(pi).copied().unwrap_or(false);
@@ -1462,10 +1863,12 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
         if px > area.right() {
             break;
         }
-        let prect = Rect::from_min_size(pos2(px, body.top()), vec2(pw, body.height()));
-        // Panel separator on the right edge.
-        clip.vline(prect.right() - 0.5, prect.y_range().shrink(2.0), Stroke::new(1.0, t.border));
-        clip.vline(prect.right() + 0.5, prect.y_range().shrink(2.0), Stroke::new(1.0, t.tab_active.gamma_multiply(0.6)));
+        let laid = Rect::from_min_size(pos2(px, body.top()), vec2(pw, body.height()));
+        let prect = flip(rtl, body, laid);
+        // Panel separator on the trailing edge: right, or left in a right-to-left interface.
+        let (edge, outward) = if rtl { (prect.left(), -1.0) } else { (prect.right(), 1.0) };
+        clip.vline(edge - 0.5 * outward, prect.y_range().shrink(2.0), Stroke::new(1.0, t.border));
+        clip.vline(edge + 0.5 * outward, prect.y_range().shrink(2.0), Stroke::new(1.0, t.tab_active.gamma_multiply(0.6)));
         let title_r = Rect::from_min_max(pos2(prect.left(), prect.bottom() - PANEL_TITLE), pos2(prect.right() - 1.0, prect.bottom()));
         let title_id = ui.scope_id().with(("ribbon_title", tab.name, pi));
         if is_collapsed {
@@ -1499,8 +1902,10 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
         }
         let title = crate::i18n::t(panel.title);
         let tw = text_w(&p, title);
-        clip.text(pos2(title_r.center().x - 6.0, title_r.center().y), Align2::CENTER_CENTER, title, label_font(), t.text_dim);
-        arrow(&clip, pos2(title_r.center().x - 6.0 + tw / 2.0 + 9.0, title_r.center().y), t.text_dim);
+        // The expand arrow after the title: on its right, or on its left right to left.
+        let side = if rtl { -1.0 } else { 1.0 };
+        clip.text(pos2(title_r.center().x - 6.0 * side, title_r.center().y), Align2::CENTER_CENTER, title, label_font(), t.text_dim);
+        arrow(&clip, pos2(title_r.center().x + side * (-6.0 + tw / 2.0 + 9.0), title_r.center().y), t.text_dim);
         icons::describe_control(ui, &tresp, &panel_name(panel.title), None, false);
         // The title opens the panel's slide-out, or for a panel without one, its commands.
         let more = slide_out(tab.name, panel.title);
@@ -1519,22 +1924,24 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
             let cw = col_width(&p, col, compact, &app.ui.ribbon_picks);
             let id = ui.scope_id().with(("ribbon", tab.name, pi, ci));
             match col {
-                Large(btn) => large_button(app, ui, &clip, Rect::from_min_size(pos2(cx, top), vec2(cw - 3.0, body_h)), btn, id, out),
+                Large(btn) => {
+                    large_button(app, ui, &clip, flip(rtl, prect, Rect::from_min_size(pos2(cx, top), vec2(cw - 3.0, body_h))), btn, id, out)
+                }
                 Small(btns) => {
                     for (ri, btn) in btns.iter().enumerate().take(3) {
-                        let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(cw - 3.0, ROW));
-                        small_button(ui, &clip, r, btn, !compact, id.with(ri), out);
+                        let r = flip(rtl, prect, Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(cw - 3.0, ROW)));
+                        small_button(app, ui, &clip, r, btn, !compact, id.with(ri), out);
                     }
                 }
                 Icons(btns) => {
                     for (ri, btn) in btns.iter().enumerate().take(3) {
                         let w = MINI + if btn.more.is_empty() { 0.0 } else { ARROW };
-                        let r = Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(w, ROW));
-                        small_button(ui, &clip, r, btn, false, id.with(ri), out);
+                        let r = flip(rtl, prect, Rect::from_min_size(pos2(cx, top + ri as f32 * (ROW + 1.0)), vec2(w, ROW)));
+                        small_button(app, ui, &clip, r, btn, false, id.with(ri), out);
                     }
                 }
                 Layers(rows, labelled) => {
-                    let lr = Rect::from_min_size(pos2(cx, top + 1.0), vec2(cw - 8.0, ROW - 1.0));
+                    let lr = flip(rtl, prect, Rect::from_min_size(pos2(cx, top + 1.0), vec2(cw - 8.0, ROW - 1.0)));
                     match layer_list(app, ui, lr, id.with("list")) {
                         Some(LayerPick::Layer(name)) => {
                             out.prop = Some(Prop { key: "layer", value: json!(name), current: ("layer.current", json!({ "name": name })) });
@@ -1546,8 +1953,8 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
                         let y = top + (ri as f32 + 1.0) * (ROW + 1.0);
                         let mut bx = cx;
                         for (k, btn) in row.iter().enumerate() {
-                            let r = Rect::from_min_size(pos2(bx, y), vec2(MINI, ROW));
-                            small_button(ui, &clip, r, btn, false, id.with((ri, k)), out);
+                            let r = flip(rtl, prect, Rect::from_min_size(pos2(bx, y), vec2(MINI, ROW)));
+                            small_button(app, ui, &clip, r, btn, false, id.with((ri, k)), out);
                             bx += MINI;
                         }
                         let r = if compact {
@@ -1555,11 +1962,11 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
                         } else {
                             Rect::from_min_max(pos2(bx + 2.0, y), pos2(cx + cw - 8.0, y + ROW))
                         };
-                        small_button(ui, &clip, r, last, !compact, id.with((ri, "last")), out);
+                        small_button(app, ui, &clip, flip(rtl, prect, r), last, !compact, id.with((ri, "last")), out);
                     }
                 }
                 Props => {
-                    props_lists(app, ui, Rect::from_min_size(pos2(cx, top), vec2(cw - 6.0, body_h)), id, out);
+                    props_lists(app, ui, flip(rtl, prect, Rect::from_min_size(pos2(cx, top), vec2(cw - 6.0, body_h))), id, out);
                 }
             }
             cx += cw;
@@ -1568,12 +1975,43 @@ fn ribbon(app: &mut CadApp, ui: &mut egui::Ui, area: Rect, out: &mut Out) {
     }
 }
 
+/// Whether the button for `cmd` shows lit: a bar or window it shows and hides is shown, or it
+/// is the gizmo in use. A toggle with no state shown left the user guessing (clicking View Cube
+/// to find the cube hid it instead).
+pub(crate) fn lit(app: &CadApp, cmd: &str) -> bool {
+    match cmd {
+        "ui.toggle.viewcube" => app.ui.show_viewcube,
+        "ui.toggle.ucsicon" => app.session.doc().is_ok() && app.session.ucsicon_bits() & 1 != 0,
+        "ui.toggle.history" => app.cmd.expanded,
+        "ui.toggle.filetabs" => app.ui.show_file_tabs,
+        "ui.toggle.statusbar" => app.ui.show_status_bar,
+        "ui.toggle.cmdline" => app.ui.show_command_line,
+        "ui.toggle.menubar" => app.ui.in_window_menu,
+        "ui.toggle.toolsets" => app.ui.show_toolsets,
+        "ui.toggle.palettes" => app.ui.show_palettes,
+        #[cfg(feature = "solids")]
+        _ => draftcraft_engine::view3d::GIZMOS.iter().any(|(id, _, g)| *id == cmd && app.session.settings.defaultgizmo == *g),
+        #[cfg(not(feature = "solids"))]
+        _ => false,
+    }
+}
+
+/// The lit look of a button that is on ([`lit`]).
+fn paint_lit(p: &egui::Painter, r: Rect) {
+    let t = Tokens::get();
+    p.rect_filled(r, 2.0, t.toggle_on.gamma_multiply(0.3));
+    p.rect_stroke(r, 2.0, Stroke::new(1.0, t.toggle_on.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+}
+
 fn large_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, br: Rect, btn: &Btn, id: egui::Id, out: &mut Out) {
     let t = Tokens::get();
     let own = btn.cmd;
     let (btn, picked) = shown(btn, &app.ui.ribbon_picks);
     let btn = &btn;
     let enabled = known(btn.cmd);
+    if lit(app, btn.cmd) {
+        paint_lit(p, br);
+    }
     let (a, b2) = large_lines(crate::i18n::t(btn.label));
     let color = if enabled { t.text } else { t.text_faint };
     let split = !btn.more.is_empty();
@@ -1616,20 +2054,26 @@ fn large_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, br: Rect, bt
     }
 }
 
-fn small_button(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, btn: &Btn, labelled: bool, id: egui::Id, out: &mut Out) {
+#[allow(clippy::too_many_arguments)]
+fn small_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, btn: &Btn, labelled: bool, id: egui::Id, out: &mut Out) {
     let t = Tokens::get();
     let own = btn.cmd;
     let (btn, picked) = shown(btn, &out.picks);
     let btn = &btn;
     let enabled = known(btn.cmd);
+    if lit(app, btn.cmd) {
+        paint_lit(p, r);
+    }
     let split = !btn.more.is_empty();
-    let main_r = if split { Rect::from_min_max(r.min, pos2(r.right() - ARROW, r.bottom())) } else { r };
+    // Icon, label and drop-down arrow from the right in a right-to-left interface.
+    let rtl = ui.style().right_to_left;
+    let main_r = if split { flip(rtl, r, Rect::from_min_max(r.min, pos2(r.right() - ARROW, r.bottom()))) } else { r };
     let resp = hit(ui, main_r, id, btn.label, btn.cmd, enabled);
     if resp.clicked() {
         out.command = Some(btn.cmd);
     }
     let icon_r = if labelled {
-        Rect::from_min_size(pos2(r.left() + 4.0, r.center().y - SMALL_ICON / 2.0), vec2(SMALL_ICON, SMALL_ICON))
+        flip(rtl, r, Rect::from_min_size(pos2(r.left() + 4.0, r.center().y - SMALL_ICON / 2.0), vec2(SMALL_ICON, SMALL_ICON)))
     } else {
         Rect::from_center_size(main_r.center(), vec2(SMALL_ICON + 2.0, SMALL_ICON + 2.0))
     };
@@ -1638,10 +2082,15 @@ fn small_button(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, btn: &Btn, labell
     }
     let color = if enabled { t.text } else { t.text_faint };
     if labelled {
-        p.text(pos2(icon_r.right() + 6.0, r.center().y), Align2::LEFT_CENTER, crate::i18n::t(btn.label), label_font(), color);
+        let label = crate::i18n::t(btn.label);
+        if rtl {
+            p.text(pos2(icon_r.left() - 6.0, r.center().y), Align2::RIGHT_CENTER, label, label_font(), color);
+        } else {
+            p.text(pos2(icon_r.right() + 6.0, r.center().y), Align2::LEFT_CENTER, label, label_font(), color);
+        }
     }
     if split {
-        let ar = Rect::from_min_max(pos2(main_r.right(), r.top()), r.max);
+        let ar = flip(rtl, r, Rect::from_min_max(pos2(r.right() - ARROW, r.top()), r.max));
         let aresp = hit(ui, ar, id.with("more"), btn.label, btn.cmd, enabled);
         arrow(p, ar.center(), color);
         egui::Popup::menu(&aresp).show(|ui| {
@@ -1702,6 +2151,18 @@ fn lweight_name(code: i64) -> String {
 
 /// Current colour, linetype and lineweight, each with its list (Properties panel).
 fn props_lists(app: &CadApp, ui: &mut egui::Ui, r: Rect, id: egui::Id, out: &mut Out) {
+    let list_x = r.left() + 26.0;
+    let w = r.right() - list_x;
+    let rows = [0.0f32, 1.0, 2.0].map(|row| {
+        let y = r.top() + 1.0 + row * (ROW + 1.0);
+        let lr = Rect::from_min_size(pos2(list_x, y), vec2(w, ROW - 1.0));
+        (pos2(r.left() + 11.0, lr.center().y), lr)
+    });
+    props_lists_at(app, ui, rows, id, out);
+}
+
+/// The colour, linetype and lineweight lists, each at its (icon centre, list rect).
+fn props_lists_at(app: &CadApp, ui: &mut egui::Ui, rows: [(egui::Pos2, Rect); 3], id: egui::Id, out: &mut Out) {
     let t = Tokens::get();
     let Ok(d) = app.session.doc() else { return };
     // The selected objects' properties (none shown where they differ), else the current ones.
@@ -1723,12 +2184,8 @@ fn props_lists(app: &CadApp, ui: &mut egui::Ui, r: Rect, id: egui::Id, out: &mut
         .chain(d.linetypes.iter().map(|l| l.name.clone()).filter(|n| !n.eq_ignore_ascii_case("bylayer") && !n.eq_ignore_ascii_case("byblock")))
         .collect();
     let p = ui.painter().clone();
-    let list_x = r.left() + 26.0;
-    let w = r.right() - list_x;
-    for row in 0..3 {
-        let y = r.top() + 1.0 + row as f32 * (ROW + 1.0);
-        let lr = Rect::from_min_size(pos2(list_x, y), vec2(w, ROW - 1.0));
-        let icon_c = pos2(r.left() + 11.0, lr.center().y);
+    for (row, (icon_c, lr)) in rows.into_iter().enumerate() {
+        let w = lr.width();
         match row {
             0 => {
                 paint_color_wheel(&p, icon_c, 8.0);
@@ -1923,6 +2380,60 @@ fn layer_list(app: &CadApp, ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> Opti
 
 #[cfg(test)]
 mod tests {
+
+    /// Where each piece of text was painted: its galley's left edge, by text.
+    fn text_x(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, f32)> {
+        let mut out = Vec::new();
+        for s in shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                out.push((t.galley.text().to_string(), t.pos.x));
+            }
+        }
+        out
+    }
+
+    fn draw_ribbon(rtl: bool) -> Vec<(String, f32)> {
+        let mut app = crate::CadApp::new(draftcraft_engine::Session::new(), crate::Services::default());
+        app.ui.ribbon_tab = "Home".into();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|s| s.right_to_left = rtl);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 200.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut out = Out::default();
+            ribbon(&mut app, ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 160.0)), &mut out);
+        });
+        output.textures_delta.clear();
+        text_x(&output.shapes)
+    }
+
+    /// Right to left, the ribbon runs from the right: the first tab is the rightmost, and so is the
+    /// first panel's first button. Left to right it is unchanged.
+    #[test]
+    fn the_ribbon_mirrors_right_to_left() {
+        for rtl in [false, true] {
+            let texts = draw_ribbon(rtl);
+            let x = |s: &str| texts.iter().find(|(t, _)| t == s).map(|(_, x)| *x).unwrap_or(f32::NAN);
+            let (home, insert) = (x("Home"), x("Insert"));
+            let (line, polyline) = (x("Line"), x("Polyline"));
+            assert!(home.is_finite() && insert.is_finite() && line.is_finite() && polyline.is_finite(), "{texts:?}");
+            if rtl {
+                assert!(home > insert, "Home right of Insert: {home} {insert}");
+                assert!(line > polyline, "Line right of Polyline: {line} {polyline}");
+                assert!(home > 800.0, "the tabs start at the right: {home}");
+            } else {
+                assert!(home < insert && line < polyline);
+                assert!(home < 800.0);
+            }
+        }
+    }
+
+    #[test]
+    fn flip_reflects_within_its_container() {
+        let within = Rect::from_min_max(pos2(100.0, 0.0), pos2(300.0, 10.0));
+        let r = Rect::from_min_max(pos2(110.0, 2.0), pos2(150.0, 8.0));
+        assert_eq!(flip(false, within, r), r);
+        assert_eq!(flip(true, within, r), Rect::from_min_max(pos2(250.0, 2.0), pos2(290.0, 8.0)));
+    }
     use super::*;
 
     fn layer_of(app: &CadApp, h: draftcraft_engine::doc::Handle) -> String {
@@ -2023,10 +2534,31 @@ mod tests {
         assert_eq!(selection_shares(&app, |e| e.common.color), Some(Some(draftcraft_color::Color::Index(1))));
     }
 
+    /// 3D Move, 3D Rotate and the gizmo choices are on the ribbon in 2D Drafting (the Solid
+    /// tab) as well as in 3D Modeling, and the gizmo in use is lit.
+    #[cfg(feature = "solids")]
+    #[test]
+    fn the_3d_edits_and_the_gizmos_are_on_the_ribbon_in_both_workspaces() {
+        let mut app = CadApp::new(draftcraft_engine::Session::new(), crate::Services::default());
+        for ws in [crate::workspaces::BUILT_IN, WORKSPACE_3D] {
+            app.run("wscurrent", json!({ "name": ws })).unwrap();
+            let cmds: Vec<&str> = workspace_tabs(&app).iter().flat_map(|t| t.panels.iter()).flat_map(all_tools).map(|t| t.1).collect();
+            for id in ["3dmove", "3drotate", "3dscale", "defaultgizmo.move", "defaultgizmo.rotate", "defaultgizmo.scale", "defaultgizmo.none"] {
+                assert!(cmds.contains(&id), "{id} missing from the ribbon in {ws}");
+            }
+        }
+        let solid = SOLID_TABS.iter().find(|t| t.name == "Solid").unwrap();
+        assert!(solid.panels.iter().any(|p| p.title == "Modify") && solid.panels.iter().any(|p| p.title == "Selection"));
+        assert!(lit(&app, "defaultgizmo.move") && !lit(&app, "defaultgizmo.rotate"));
+        app.run("defaultgizmo.rotate", json!({})).unwrap();
+        assert!(lit(&app, "defaultgizmo.rotate") && !lit(&app, "defaultgizmo.move"));
+        assert!(!lit(&app, "3dmove"), "a command is never lit");
+    }
+
     #[test]
     fn every_ribbon_command_exists() {
         let mut missing = Vec::new();
-        for tab in TABS.iter().chain(context::CONTEXT_TABS) {
+        for tab in tabs().chain(context::CONTEXT_TABS) {
             for panel in tab.panels {
                 for (_, cmd, _) in all_tools(panel) {
                     if !known(cmd) {
@@ -2036,7 +2568,7 @@ mod tests {
             }
         }
         for (tab, panel, tools) in SLIDE_OUTS {
-            assert!(TABS.iter().any(|t| t.name == *tab && t.panels.iter().any(|p| p.title == *panel)), "no panel {tab}/{panel}");
+            assert!(tabs().any(|t| t.name == *tab && t.panels.iter().any(|p| p.title == *panel)), "no panel {tab}/{panel}");
             for (_, cmd, _) in tools.iter().filter(|t| t.1 != SEP.1) {
                 if !known(cmd) {
                     missing.push(format!("{tab}/{panel} slide-out: {cmd}"));
@@ -2074,6 +2606,25 @@ mod tests {
     }
 
     #[test]
+    /// A column shows three rows: a fourth button is never drawn (Free Orbit once pushed Plan
+    /// View off the Visualize tab).
+    fn no_ribbon_column_holds_more_than_three_buttons() {
+        let mut over = Vec::new();
+        for tab in tabs().chain(context::CONTEXT_TABS) {
+            for panel in tab.panels {
+                for col in panel.cols {
+                    if let Small(b) | Icons(b) = col
+                        && b.len() > 3
+                    {
+                        over.push(format!("{}/{}: {:?}", tab.name, panel.title, b.iter().map(|b| b.cmd).collect::<Vec<_>>()));
+                    }
+                }
+            }
+        }
+        assert!(over.is_empty(), "ribbon columns with more than three buttons: {over:?}");
+    }
+
+    #[test]
     fn long_large_labels_split_in_two_lines() {
         assert_eq!(large_lines("Line"), ("Line".to_string(), None));
         assert_eq!(large_lines("Layer Properties"), ("Layer".to_string(), Some("Properties".to_string())));
@@ -2092,5 +2643,48 @@ mod tests {
     fn lineweight_names() {
         assert_eq!(lweight_name(-1), "ByLayer");
         assert_eq!(lweight_name(25), "0.25 mm");
+    }
+}
+
+#[cfg(test)]
+mod insert_block_button {
+    use super::*;
+
+    fn insert_buttons() -> Vec<&'static Btn> {
+        let mut out = Vec::new();
+        for tab in TABS {
+            for panel in tab.panels {
+                if panel.title != "Block" {
+                    continue;
+                }
+                for col in panel.cols {
+                    if let Col::Large(btn) = col
+                        && btn.label == "Insert"
+                    {
+                        out.push(btn);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_ribbon_insert_block_button_opens_the_blocks_palette() {
+        let buttons = insert_buttons();
+        assert!(!buttons.is_empty(), "Home and Insert tabs have a large Insert block button");
+        for btn in &buttons {
+            assert_eq!(btn.cmd, "blockspalette", "the large Insert button should open the Blocks palette");
+            assert!(
+                btn.more.iter().any(|(_, cmd, label)| *cmd == "blockspalette" && *label == "Blocks Palette"),
+                "the split should still offer the Blocks palette, got {:?}",
+                btn.more
+            );
+            assert!(
+                btn.more.iter().any(|(_, cmd, label)| *cmd == "insert" && *label == "Insert"),
+                "the split should still offer typed INSERT, got {:?}",
+                btn.more
+            );
+        }
     }
 }

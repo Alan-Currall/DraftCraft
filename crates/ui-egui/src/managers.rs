@@ -8,6 +8,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use draftcraft_color::Color as DcColor;
 use egui::{RichText, Sense, Stroke, vec2};
 use serde_json::{Value, json};
 
@@ -17,6 +18,7 @@ use crate::theme::Tokens;
 
 /// The Block Attribute Manager (BATTMAN).
 mod battman;
+mod dimtabs;
 /// Layer Translator, Layer Walk and Geographic Location.
 mod layertools;
 /// Named Viewports (View > Viewports > Named Viewports...).
@@ -29,10 +31,12 @@ pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value,
         return None;
     }
     let dialog = match id {
+        // Styles, linetype and settings managers reachable from menus or typed commands
         "battman" => "battman",
         "linetype" | "lt" | "ltype" => "linetype",
         "ddptype" | "ptype" => "ptype",
         "style" | "st" => "textstyle",
+        "dimstyle" | "dst" | "ddim" | "d" | "dimstyle.dimension" => "dimstyle",
         "tablestyle" | "ts" => "tablestyle",
         "mleaderstyle" | "mls" => "mleaderstyle",
         "pagesetup" => "pagesetup",
@@ -58,6 +62,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool
         "linetype" => linetype(app, ctx, open),
         "ptype" => point_style(app, ctx, open),
         "textstyle" => text_style(app, ctx, open),
+        "dimstyle" => dim_style(app, ctx, open),
         "tablestyle" => table_style(app, ctx, open),
         "mleaderstyle" => mleader_style(app, ctx, open),
         "pagesetup" => page_setup(app, ctx, open),
@@ -101,9 +106,16 @@ fn set_temp<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: &str, v: 
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(id), v));
 }
 
+/// Forget a stored value, so a finished dialog does not come back on the next frame.
+fn clear_temp<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: &str) {
+    ctx.data_mut(|d| d.remove::<T>(egui::Id::unique(id)));
+}
+
 fn no_drawing(ctx: &egui::Context, title: &str, open: &mut bool) {
     egui::Window::new(title).open(open).collapsible(false).resizable(false).show(ctx, |ui| {
-        ui.label("Open a drawing first.");
+        crate::rtl::body(ui, |ui| {
+            ui.label("Open a drawing first.");
+        })
     });
 }
 
@@ -131,69 +143,73 @@ fn linetype(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
     let mut sel = temp::<String>(ctx, "ltmgr_sel").filter(|s| rows.iter().any(|r| r.0.eq_ignore_ascii_case(s))).unwrap_or_else(|| current.clone());
     let mut action = None;
     egui::Window::new("Linetype Manager").open(open).default_size(vec2(520.0, 360.0)).resizable(true).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            craft_ui::ComboBox::from_id_salt("ltmgr_load").selected_text("Load...").width(110.0).show_ui(ui, |ui| {
-                if library.is_empty() {
-                    ui.label("Every library linetype is loaded.");
-                } else if ui.selectable_label(false, "All").clicked() {
-                    action = Some(("linetype", json!({ "load": "*" })));
-                }
-                for n in &library {
-                    if ui.selectable_label(false, n).clicked() {
-                        action = Some(("linetype", json!({ "load": n })));
+        crate::rtl::body(ui, |ui| {
+            ui.horizontal(|ui| {
+                craft_ui::ComboBox::from_id_salt("ltmgr_load").selected_text("Load...").width(110.0).show_ui(ui, |ui| {
+                    if library.is_empty() {
+                        ui.label("Every library linetype is loaded.");
+                    } else if ui.selectable_label(false, "All").clicked() {
+                        action = Some(("linetype", json!({ "load": "*" })));
                     }
-                }
-                // The user's own .lin file (where the host has a file picker).
-                if let Some(pick) = app.services.pick_open.as_ref() {
-                    ui.separator();
-                    if ui.selectable_label(false, "From File...").clicked()
-                        && let Some(path) = pick()
-                    {
-                        action = Some(("linetype", json!({ "load": "*", "file": path })));
+                    for n in &library {
+                        if ui.selectable_label(false, n).clicked() {
+                            action = Some(("linetype", json!({ "load": n })));
+                        }
                     }
-                }
-            });
-            let is_current = sel.eq_ignore_ascii_case(&current);
-            if ui.add_enabled(!is_current, egui::Button::new("Current")).on_hover_text("Draw new objects with the selected linetype").clicked() {
-                action = Some(("linetype", json!({ "current": sel })));
-            }
-        });
-        ui.label(RichText::new(format!("Current linetype: {current}")).color(t.text_dim));
-        ui.separator();
-        egui::ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
-            egui::Grid::new("ltmgr_grid").striped(true).num_columns(3).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
-                for h in ["Linetype", "Appearance", "Description"] {
-                    ui.label(RichText::new(h).strong());
-                }
-                ui.end_row();
-                for (name, desc, pattern) in &rows {
-                    let mut label = RichText::new(name);
-                    if name.eq_ignore_ascii_case(&current) {
-                        label = label.strong();
+                    // The user's own .lin file (where the host has a file picker).
+                    if let Some(pick) = app.services.pick_open.as_ref() {
+                        ui.separator();
+                        if ui.selectable_label(false, "From File...").clicked()
+                            && let Some(path) = pick()
+                        {
+                            action = Some(("linetype", json!({ "load": "*", "file": path })));
+                        }
                     }
-                    let r = ui.selectable_label(sel.eq_ignore_ascii_case(name), label);
-                    if r.clicked() {
-                        sel = name.clone();
-                    }
-                    if r.double_clicked() {
-                        action = Some(("linetype", json!({ "current": name })));
-                    }
-                    let (rect, _) = ui.allocate_exact_size(vec2(120.0, 14.0), Sense::hover());
-                    if !matches!(name.as_str(), "ByLayer" | "ByBlock") {
-                        draw_pattern(ui.painter(), rect, pattern, Stroke::new(1.5, t.text));
-                    }
-                    ui.label(RichText::new(desc).color(t.text_dim));
-                    ui.end_row();
+                });
+                let is_current = sel.eq_ignore_ascii_case(&current);
+                if ui.add_enabled(!is_current, egui::Button::new("Current")).on_hover_text("Draw new objects with the selected linetype").clicked() {
+                    action = Some(("linetype", json!({ "current": sel })));
                 }
             });
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
-            let label = ui.label("Global scale factor");
-            if let Some(v) = num_field(ui, "ltmgr_scale", ltscale, Some(label.id)).filter(|v| *v > 0.0) {
-                action = Some(("ltscale", json!({ "scale": v })));
-            }
-        });
+            ui.label(RichText::new(format!("Current linetype: {current}")).color(t.text_dim));
+            ui.separator();
+            egui::ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
+                crate::rtl::grid(ui, |ui| {
+                    egui::Grid::new("ltmgr_grid").striped(true).num_columns(3).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
+                        for h in ["Linetype", "Appearance", "Description"] {
+                            ui.label(RichText::new(h).strong());
+                        }
+                        ui.end_row();
+                        for (name, desc, pattern) in &rows {
+                            let mut label = RichText::new(name);
+                            if name.eq_ignore_ascii_case(&current) {
+                                label = label.strong();
+                            }
+                            let r = ui.selectable_label(sel.eq_ignore_ascii_case(name), label);
+                            if r.clicked() {
+                                sel = name.clone();
+                            }
+                            if r.double_clicked() {
+                                action = Some(("linetype", json!({ "current": name })));
+                            }
+                            let (rect, _) = ui.allocate_exact_size(vec2(120.0, 14.0), Sense::hover());
+                            if !matches!(name.as_str(), "ByLayer" | "ByBlock") {
+                                draw_pattern(ui.painter(), rect, pattern, Stroke::new(1.5, t.text));
+                            }
+                            ui.label(RichText::new(desc).color(t.text_dim));
+                            ui.end_row();
+                        }
+                    })
+                });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                let label = ui.label("Global scale factor");
+                if let Some(v) = num_field(ui, "ltmgr_scale", ltscale, Some(label.id)).filter(|v| *v > 0.0) {
+                    action = Some(("ltscale", json!({ "scale": v })));
+                }
+            });
+        })
     });
     set_temp(ctx, "ltmgr_sel", sel);
     action
@@ -271,40 +287,44 @@ fn point_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action
     let set = |m: i64, size: f64, rel: bool| Some(("ddptype", json!({ "pdmode": m, "pdsize": if rel { -size } else { size } })));
     let mut action = None;
     egui::Window::new("Point Style").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
-        egui::Grid::new("ptype_grid").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
-            for (i, v) in PDMODES.iter().enumerate() {
-                let (rect, r) = ui.allocate_exact_size(vec2(44.0, 36.0), Sense::click());
-                let fill = if *v == mode {
-                    t.accent
-                } else if r.hovered() {
-                    t.control_hover
-                } else {
-                    t.control
-                };
-                ui.painter().rect_filled(rect, 3.0, fill);
-                draw_point(ui.painter(), rect.center(), 9.0, *v, Stroke::new(1.5, t.text));
-                if r.on_hover_text(format!("PDMODE {v}")).clicked() && *v != mode {
-                    action = set(*v, size, rel);
+        crate::rtl::body(ui, |ui| {
+            crate::rtl::grid(ui, |ui| {
+                egui::Grid::new("ptype_grid").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
+                    for (i, v) in PDMODES.iter().enumerate() {
+                        let (rect, r) = ui.allocate_exact_size(vec2(44.0, 36.0), Sense::click());
+                        let fill = if *v == mode {
+                            t.accent
+                        } else if r.hovered() {
+                            t.control_hover
+                        } else {
+                            t.control
+                        };
+                        ui.painter().rect_filled(rect, 3.0, fill);
+                        draw_point(ui.painter(), rect.center(), 9.0, *v, Stroke::new(1.5, t.text));
+                        if r.on_hover_text(format!("PDMODE {v}")).clicked() && *v != mode {
+                            action = set(*v, size, rel);
+                        }
+                        if i % 5 == 4 {
+                            ui.end_row();
+                        }
+                    }
+                })
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let label = ui.label("Point Size");
+                if let Some(v) = num_field(ui, "ptype_size", size, Some(label.id)).filter(|v| *v > 0.0) {
+                    action = set(mode, v, rel);
                 }
-                if i % 5 == 4 {
-                    ui.end_row();
-                }
+                ui.label(if rel { "%" } else { "units" });
+            });
+            if ui.radio(rel, "Set Size Relative to Screen").clicked() && !rel {
+                action = set(mode, size, true);
             }
-        });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let label = ui.label("Point Size");
-            if let Some(v) = num_field(ui, "ptype_size", size, Some(label.id)).filter(|v| *v > 0.0) {
-                action = set(mode, v, rel);
+            if ui.radio(!rel, "Set Size in Absolute Units").clicked() && rel {
+                action = set(mode, size, false);
             }
-            ui.label(if rel { "%" } else { "units" });
-        });
-        if ui.radio(rel, "Set Size Relative to Screen").clicked() && !rel {
-            action = set(mode, size, true);
-        }
-        if ui.radio(!rel, "Set Size in Absolute Units").clicked() && rel {
-            action = set(mode, size, false);
-        }
+        })
     });
     action
 }
@@ -315,12 +335,513 @@ fn point_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action
 enum Field {
     Num(&'static str, &'static str, f64),
     Bool(&'static str, &'static str, bool),
-    Choice(&'static str, &'static str, String, Vec<String>),
+    Choice(&'static str, &'static str, String, std::sync::Arc<[String]>),
 }
 
 struct Style {
     name: String,
     fields: Vec<Field>,
+}
+
+#[derive(Clone)]
+enum EditKind {
+    New(String),
+    Modify(String),
+    Override(String),
+}
+
+#[derive(Clone)]
+struct DimEdit {
+    kind: EditKind,
+    working: draftcraft_doc::DimStyle,
+    tab: usize,
+}
+
+/// Commit a style edit (Modify/New) by sending the staged fields through the `dimstyle` command.
+pub fn commit_style_edit(app: &mut CadApp, working: &draftcraft_doc::DimStyle) {
+    let v = serde_json::to_value(working).unwrap_or(json!({}));
+    if let Some(mut o) = v.as_object().cloned() {
+        o.remove("name");
+        let mut body = o;
+        body.insert("name".into(), json!(working.name.clone()));
+        body.insert("current".into(), json!(false));
+        let _ = app.run("dimstyle", serde_json::Value::Object(body));
+    }
+}
+
+/// Commit an Override edit: compare original and staged and SETVAR changed DIM* variables.
+pub fn commit_override_edit(app: &mut CadApp, original: &draftcraft_doc::DimStyle, working: &draftcraft_doc::DimStyle) {
+    let a = serde_json::to_value(original).unwrap_or(json!({}));
+    let b = serde_json::to_value(working).unwrap_or(json!({}));
+    if let (Some(ao), Some(bo)) = (a.as_object(), b.as_object()) {
+        for (k, vb) in bo {
+            if k == "name" {
+                continue;
+            }
+            if let Some(va) = ao.get(k)
+                && va != vb
+                && let Some(var) = dim_field_to_var(k)
+            {
+                let _ = app.run("setvar", json!({ "name": var, "value": vb.clone() }));
+            }
+        }
+    }
+}
+
+// ---------- Dimension Style ----------
+
+/// Built-in arrowhead names the renderer accepts (DIMBLK/DIMBLK1/2 and DIMLDRBLK).
+fn arrow_choices() -> Vec<&'static str> {
+    // Use canonical parser names (case-insensitive); "" = closed filled
+    vec![
+        "closedfilled",
+        "closedblank",
+        "closed",
+        "dot",
+        "dotsmall",
+        "dotblank",
+        "oblique",
+        "archtick",
+        "open",
+        "open90",
+        "open30",
+        "origin",
+        "origin2",
+        "small",
+        "boxfilled",
+        "boxblank",
+        "datumfilled",
+        "datumblank",
+        "none",
+    ]
+}
+
+/// Reverse map: style field name → DIM* variable.
+fn dim_field_to_var(field: &str) -> Option<&'static str> {
+    for (var, f) in draftcraft_doc::DIMVARS {
+        if *f == field {
+            return Some(var);
+        }
+    }
+    None
+}
+
+/// Colour picker for ByLayer, ByBlock or ACI index.
+fn color_picker(ui: &mut egui::Ui, label: &str, cur: &DcColor) -> Option<DcColor> {
+    ui.label(label);
+    let mut change: Option<DcColor> = None;
+    let kind_index = matches!(cur, DcColor::Index(_));
+    let kind_bylayer = matches!(cur, DcColor::ByLayer);
+    let kind_byblock = matches!(cur, DcColor::ByBlock);
+    ui.horizontal(|ui| {
+        if ui.radio(kind_bylayer, "ByLayer").clicked() {
+            change = Some(DcColor::ByLayer);
+        }
+        if ui.radio(kind_byblock, "ByBlock").clicked() {
+            change = Some(DcColor::ByBlock);
+        }
+        if ui.radio(kind_index, "Index").clicked() {
+            let aci = match cur {
+                DcColor::Index(i) if *i > 0 => *i,
+                _ => 7,
+            };
+            change = Some(DcColor::Index(aci));
+        }
+    });
+    // Number for ACI
+    let mut idx = match change.as_ref().unwrap_or(cur) {
+        DcColor::Index(i) => *i as f64,
+        _ => 7.0,
+    };
+    if ui.add_enabled(matches!(change.as_ref().unwrap_or(cur), DcColor::Index(_)), egui::DragValue::new(&mut idx)).changed() {
+        if !idx.is_finite() {
+            idx = 7.0;
+        }
+        idx = idx.clamp(1.0, 255.0);
+        change = Some(DcColor::Index(idx.round() as u8));
+    }
+    change
+}
+
+/// Linetype picker that offers ByLayer and ByBlock plus loaded linetypes; empty string = ByBlock.
+fn linetype_picker(ui: &mut egui::Ui, id: impl egui::AsIdSalt, label: &str, cur: &str, choices: &[String]) -> Option<String> {
+    ui.label(label);
+    let mut pick = None;
+    craft_ui::ComboBox::from_id_salt(id).selected_text(if cur.is_empty() { "(ByBlock)" } else { cur }).show_ui(ui, |ui| {
+        if ui.selectable_label(cur.is_empty(), "(ByBlock)").clicked() {
+            pick = Some(String::new());
+        }
+        if ui.selectable_label(cur.eq_ignore_ascii_case("ByLayer"), "ByLayer").clicked() {
+            pick = Some("ByLayer".into());
+        }
+        for n in choices {
+            if ui.selectable_label(n.eq_ignore_ascii_case(cur), n).clicked() {
+                pick = Some(n.clone());
+            }
+        }
+    });
+    pick
+}
+
+/// DraftCraft lineweight codes offered in UI pickers.
+const LWEIGHTS: &[i64] = &[-1, -2, -3, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+
+fn lweight_name(code: i64) -> String {
+    match code {
+        -1 => "ByLayer".into(),
+        -2 => "ByBlock".into(),
+        -3 => "Default".into(),
+        0 => "0.00 mm".into(),
+        n => format!("{:.2} mm", (n as f64) / 100.0),
+    }
+}
+
+/// Draw a small live preview of the selected dimension style.
+fn dimstyle_preview(ui: &mut egui::Ui, st: &draftcraft_doc::DimStyle) {
+    use draftcraft_geom::{Vec2, Vec3};
+    let (r, _) = ui.allocate_exact_size(vec2(260.0, 120.0), Sense::hover());
+    let p = ui.painter().with_clip_rect(r);
+    let t = Tokens::get();
+    // Sample linear dimension along X between (10, 50) and (210, 50)
+    let p13 = Vec3::new(10.0, 50.0, 0.0);
+    let p14 = Vec3::new(210.0, 50.0, 0.0);
+    // Place the dimension line above
+    let defpt = Vec3::new(110.0, 80.0, 0.0);
+    let dm = draftcraft_doc::Dimension {
+        kind: draftcraft_doc::DimKind::Linear { rotation: 0.0 },
+        defpt,
+        text_mid: defpt,
+        p13,
+        p14,
+        p15: Vec3::ZERO,
+        p16: Vec3::ZERO,
+        text: "<>".into(),
+        style: st.name.clone(),
+        measurement: 0.0,
+        text_rotation: 0.0,
+        user_text_pos: false,
+        block: None,
+        insertion_point: Vec3::ZERO,
+        overrides: serde_json::Map::new(),
+        assoc: Vec::new(),
+        marks: Default::default(),
+    };
+    let k = 1.0; // drawing scale is abstract in this preview
+    let g = draftcraft_render::dimension_geometry(&dm, st, k);
+    // Fit into the available rect with small margins
+    let mut all = draftcraft_geom::Bounds2::EMPTY;
+    for seg in &g.lines {
+        for v in seg {
+            all.add(*v);
+        }
+    }
+    for tri in &g.fills {
+        for v in tri {
+            all.add(*v);
+        }
+    }
+    if all.is_empty() {
+        return;
+    }
+    let margin = 8.0;
+    let sx = ((r.width() - 2.0 * margin) / (all.width().max(1.0) as f32)) as f64;
+    let sy = ((r.height() - 2.0 * margin) / (all.height().max(1.0) as f32)) as f64;
+    let s = sx.min(sy).max(0.5);
+    let to_screen = |v: Vec2| -> egui::Pos2 {
+        let x = (v.x - all.min.x) * s + margin as f64 + r.left() as f64;
+        let y = (v.y - all.min.y) * s + margin as f64 + r.top() as f64;
+        egui::pos2(x as f32, y as f32)
+    };
+    // Filled triangles
+    for tri in &g.fills {
+        if tri.len() == 3 {
+            let pts: Vec<egui::Pos2> = tri.iter().copied().map(to_screen).collect();
+            p.add(egui::Shape::convex_polygon(pts, t.text, Stroke::NONE));
+        }
+    }
+    // Lines
+    let stroke = Stroke::new(1.5, t.text);
+    for seg in &g.lines {
+        let pts: Vec<egui::Pos2> = seg.iter().copied().map(to_screen).collect();
+        p.add(egui::Shape::line(pts, stroke));
+    }
+    // Text (approximate): center at g.text_pos
+    if let Some(val) = (!g.value.is_empty()).then_some(g.value.clone()) {
+        let tp = to_screen(g.text_pos);
+        p.text(tp, egui::Align2::CENTER_CENTER, val, egui::FontId::proportional(12.0), t.text);
+    }
+}
+
+/// Dimension Style Manager: list of styles, editing across tabs, set current, new/rename/delete, compare and live preview.
+fn dim_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
+    let t = Tokens::get();
+    let Ok(d) = app.session.doc() else {
+        no_drawing(ctx, "Dimension Style", open);
+        return None;
+    };
+    // Input/state
+    let current = d.header.str("DIMSTYLE", "Standard");
+    let mut styles: Vec<draftcraft_doc::DimStyle> = d.dim_styles.clone();
+    if styles.is_empty() {
+        styles.push(draftcraft_doc::DimStyle::default());
+    }
+    let sel_key = "dimstyle_sel";
+    let cmp_key = "dimstyle_cmp";
+    let new_key = "dimstyle_new";
+    let tab_key = "dimstyle_tab";
+    let edit_key = "dimstyle_edit";
+    let mut sel = temp::<String>(ctx, sel_key).filter(|s| styles.iter().any(|x| x.name == *s)).unwrap_or_else(|| current.clone());
+    let mut cmp_with = temp::<String>(ctx, cmp_key).unwrap_or_default();
+    let mut new_name = temp::<String>(ctx, new_key).unwrap_or_default();
+    let mut tab: usize = temp::<usize>(ctx, tab_key).unwrap_or(0);
+    let mut staged: Option<DimEdit> = temp::<DimEdit>(ctx, edit_key);
+    let mut action: Action = None;
+    let lists = dimtabs::Lists {
+        linetypes: std::iter::once("ByLayer".to_string()).chain(d.linetypes.iter().map(|l| l.name.clone())).collect(),
+        text_styles: d.text_styles.iter().map(|s| s.name.clone()).collect(),
+    };
+    // The selected dimensions, which "Apply to Selected Dimensions" gives the style.
+    let picked: Vec<String> = app
+        .session
+        .selection()
+        .into_iter()
+        .filter(|h| d.entity(*h).is_some_and(|e| matches!(e.kind, draftcraft_doc::EntityKind::Dimension(_))))
+        .map(|h| h.hex())
+        .collect();
+
+    // Build UI
+    egui::Window::new("Dimension Style").open(open).default_size(vec2(720.0, 480.0)).resizable(true).show(ctx, |ui| {
+        ui.label(RichText::new(format!("Current style: {current}")).color(t.text_dim));
+        ui.separator();
+        ui.columns(2, |cols| {
+            let [left, right] = cols else { return };
+            // Left: list and actions
+            left.label(RichText::new("Styles").strong());
+            egui::ScrollArea::vertical().id_salt(("dimstyle", "list")).max_height(220.0).auto_shrink([false, true]).show(left, |ui| {
+                for s in &styles {
+                    let mut label = RichText::new(&s.name);
+                    if s.name.eq_ignore_ascii_case(&current) {
+                        label = label.strong();
+                    }
+                    if ui.selectable_label(s.name == sel, label).clicked() {
+                        sel = s.name.clone();
+                    }
+                }
+            });
+            left.horizontal(|ui| {
+                let is_current = sel.eq_ignore_ascii_case(&current);
+                if ui.add_enabled(!is_current, egui::Button::new("Set Current")).clicked() {
+                    action = Some(("dimstyle.current", json!({ "name": sel })));
+                }
+                if ui.add_enabled(!sel.eq_ignore_ascii_case("Standard"), egui::Button::new("Delete")).clicked() {
+                    action = Some(("dimstyle.delete", json!({ "name": sel })));
+                }
+            });
+            // Assign the style: the selected dimensions take it and are redrawn from it.
+            let apply = left
+                .add_enabled(!picked.is_empty(), egui::Button::new(crate::tl!("Apply to Selected Dimensions")))
+                .on_hover_text(crate::tl!("The selected dimensions take this style and show its units"))
+                .on_disabled_hover_text(crate::tl!("Select dimensions in the drawing first"));
+            if apply.clicked() {
+                action = Some(("dimstyle.update", json!({ "name": sel, "handles": picked })));
+            }
+            left.horizontal(|ui| {
+                // New (buffered from selected style)
+                ui.add(egui::TextEdit::singleline(&mut new_name).hint_text("New style name").desired_width(150.0)).on_hover_text("New style name");
+                let name = new_name.trim().to_string();
+                let ok = !name.is_empty() && !styles.iter().any(|s| s.name.eq_ignore_ascii_case(&name));
+                if ui.add_enabled(ok, egui::Button::new("New…")).clicked() {
+                    let mut w = styles.iter().find(|s| s.name == sel).cloned().unwrap_or_default();
+                    w.name = name.clone();
+                    staged = Some(DimEdit { kind: EditKind::New(name.clone()), working: w, tab: 0 });
+                    new_name.clear();
+                }
+            });
+            left.horizontal(|ui| {
+                if ui.button("Modify…").clicked()
+                    && let Some(cur) = styles.iter().find(|s| s.name == sel).cloned()
+                {
+                    staged = Some(DimEdit { kind: EditKind::Modify(sel.clone()), working: cur, tab: 0 });
+                }
+            });
+            left.horizontal(|ui| {
+                if ui.button("Override…").clicked()
+                    && let Some(cur) = styles.iter().find(|s| s.name == sel).cloned()
+                {
+                    staged = Some(DimEdit { kind: EditKind::Override(sel.clone()), working: cur, tab: 0 });
+                }
+            });
+            left.horizontal(|ui| {
+                // Rename
+                let mut rename_to = String::new();
+                let edited = expr_field(ui, ui.make_persistent_id(("dimstyle", "rename_to")), "", None);
+                if edited.is_some() {
+                    rename_to = edited.unwrap_or_default();
+                }
+                let allow = !sel.eq_ignore_ascii_case("Standard") && !rename_to.trim().is_empty();
+                if ui.add_enabled(allow, egui::Button::new("Rename to")).clicked() {
+                    action = Some(("dimstyle.rename", json!({ "from": sel, "to": rename_to.trim() })));
+                    sel = rename_to.trim().to_string();
+                }
+            });
+
+            // Right: tabs, properties and live preview
+            right.label(RichText::new(format!("Properties of {sel}")).strong());
+            // Tab bar
+            let tabs = ["Lines", "Symbols & Arrows", "Text", "Fit", "Primary Units", "Alternate Units", "Tolerances", "Compare", "Preview"];
+            right.horizontal_wrapped(|ui| {
+                for (i, label) in tabs.iter().enumerate() {
+                    let on = tab == i;
+                    if ui.selectable_label(on, *label).clicked() {
+                        tab = i;
+                    }
+                }
+            });
+            right.separator();
+            let Some(cur) = styles.iter().find(|s| s.name == sel).cloned() else { return };
+            match tab {
+                // Lines, Symbols & Arrows, Text, Fit, Primary Units, Alternate Units, Tolerances:
+                // edited on a copy, and what changed goes to the style.
+                0..dimtabs::EDIT_TABS => {
+                    let mut w = cur.clone();
+                    egui::ScrollArea::vertical().id_salt(("dimstyle", "tab")).max_height(360.0).auto_shrink([false, true]).show(right, |ui| {
+                        dimtabs::tab(ui, tab, &mut w, "dimstyle", &lists);
+                    });
+                    let mut body = dimtabs::changes(&cur, &w);
+                    if !body.is_empty() {
+                        body.insert("name".into(), json!(sel));
+                        body.insert("current".into(), json!(false));
+                        action = Some(("dimstyle", Value::Object(body)));
+                    }
+                }
+                // Compare
+                7 => {
+                    right.horizontal(|ui| {
+                        ui.label("Compare with");
+                        let mut pick = None;
+                        craft_ui::ComboBox::from_id_salt(("dimstyle", "compare"))
+                            .selected_text(if cmp_with.is_empty() { "(none)" } else { cmp_with.as_str() })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(cmp_with.is_empty(), "(none)").clicked() {
+                                    pick = Some(String::new());
+                                }
+                                for s in &styles {
+                                    if s.name != sel && ui.selectable_label(cmp_with == s.name, &s.name).clicked() {
+                                        pick = Some(s.name.clone());
+                                    }
+                                }
+                            });
+                        if let Some(v) = pick {
+                            cmp_with = v;
+                        }
+                    });
+                    right.separator();
+                    if let Some(other) = styles.iter().find(|s| s.name == cmp_with) {
+                        // Compare JSON of the two styles, list differing fields
+                        let a = serde_json::to_value(&cur).unwrap_or(json!({}));
+                        let b = serde_json::to_value(other).unwrap_or(json!({}));
+                        let mut diffs: Vec<(String, String, String)> = Vec::new();
+                        if let (Some(ao), Some(bo)) = (a.as_object(), b.as_object()) {
+                            for (k, va) in ao {
+                                if k == "name" {
+                                    continue;
+                                }
+                                if let Some(vb) = bo.get(k)
+                                    && va != vb
+                                {
+                                    diffs.push((k.clone(), va.to_string().chars().take(40).collect(), vb.to_string().chars().take(40).collect()));
+                                }
+                            }
+                        }
+                        egui::ScrollArea::vertical().max_height(220.0).show(right, |ui| {
+                            egui::Grid::new(("dimstyle", "diffs")).num_columns(3).striped(true).show(ui, |ui| {
+                                ui.label(RichText::new("Field").strong());
+                                ui.label(RichText::new(sel.clone()).strong());
+                                ui.label(RichText::new(cmp_with.clone()).strong());
+                                ui.end_row();
+                                for (k, va, vb) in diffs {
+                                    ui.label(k);
+                                    ui.label(va);
+                                    ui.label(vb);
+                                    ui.end_row();
+                                }
+                            });
+                        });
+                    } else {
+                        right.label("Pick another style to compare.");
+                    }
+                }
+                // Preview
+                _ => {
+                    dimstyle_preview(right, &cur);
+                }
+            }
+        });
+    });
+    set_temp(ctx, sel_key, sel.clone());
+    set_temp(ctx, cmp_key, cmp_with);
+    set_temp(ctx, new_key, new_name);
+    set_temp(ctx, tab_key, tab);
+    // Staged edit dialog
+    if let Some(mut ed) = staged.clone() {
+        let title = match &ed.kind {
+            EditKind::New(n) => format!("New Dimension Style: {n}"),
+            EditKind::Modify(n) => format!("Modify Dimension Style: {n}"),
+            EditKind::Override(n) => format!("Override From Style: {n}"),
+        };
+        let mut ok = false;
+        let mut cancel = false;
+        egui::Window::new(title).collapsible(false).resizable(true).show(ctx, |ui| {
+            // tabs
+            let tabs = ["Lines", "Symbols & Arrows", "Text", "Fit", "Primary Units", "Alternate Units", "Tolerances", "Preview"];
+            ui.horizontal_wrapped(|ui| {
+                for (i, label) in tabs.iter().enumerate() {
+                    if ui.selectable_label(ed.tab == i, *label).clicked() {
+                        ed.tab = i;
+                    }
+                }
+            });
+            ui.separator();
+            if ed.tab < dimtabs::EDIT_TABS {
+                egui::ScrollArea::vertical().id_salt(("dimstyle_edit", "tab")).max_height(420.0).auto_shrink([false, true]).show(ui, |ui| {
+                    dimtabs::tab(ui, ed.tab, &mut ed.working, "dimstyle_edit", &lists);
+                });
+            } else {
+                dimstyle_preview(ui, &ed.working);
+            }
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                cancel = ui.button("Cancel").clicked();
+                ok = ui.button("OK").clicked();
+            });
+        });
+        if ok {
+            match &ed.kind {
+                EditKind::New(_) | EditKind::Modify(_) => {
+                    commit_style_edit(app, &ed.working);
+                    app.session.echo("Style changes applied.");
+                }
+                EditKind::Override(base_name) => {
+                    if let Some(orig) = d.dim_style(base_name).cloned() {
+                        commit_override_edit(app, &orig, &ed.working);
+                        app.session.echo("Dimension variables set from staged overrides.");
+                    }
+                }
+            }
+            clear_temp::<DimEdit>(ctx, edit_key);
+        } else if cancel {
+            app.session.echo("Edit cancelled.");
+            clear_temp::<DimEdit>(ctx, edit_key);
+        } else {
+            set_temp(ctx, edit_key, ed);
+        }
+    }
+    // After a "New (from selected)", if the new style exists and the source was not current, copy fields
+    if let Some((cmd, p)) = &action {
+        // Run the immediate action; the dialog will re-open next frame
+        return Some((*cmd, p.clone()));
+    }
+    None
 }
 
 fn text_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
@@ -380,7 +901,8 @@ fn mleader_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Acti
         no_drawing(ctx, "Multileader Style", open);
         return None;
     };
-    let text_styles: Vec<String> = d.text_styles.iter().map(|s| s.name.clone()).collect();
+    // One list shared by every row: a copy per style multiplied the two counts.
+    let text_styles: std::sync::Arc<[String]> = d.text_styles.iter().map(|s| s.name.clone()).collect();
     let mut styles: Vec<Style> = d
         .mleader_styles
         .iter()
@@ -391,7 +913,7 @@ fn mleader_style(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Acti
                 Field::Num("textHeight", "Text height", s.text_height),
                 Field::Num("landingGap", "Landing gap", s.landing_gap),
                 Field::Num("dogleg", "Landing length", s.dogleg),
-                Field::Choice("textStyle", "Text style", s.text_style.clone(), text_styles.clone()),
+                Field::Choice("textStyle", "Text style", s.text_style.clone(), std::sync::Arc::clone(&text_styles)),
             ],
         })
         .collect();
@@ -413,69 +935,74 @@ fn style_manager(ctx: &egui::Context, open: &mut bool, title: &str, cmd: &'stati
     let mut new_name = temp::<String>(ctx, &new_key).unwrap_or_default();
     let mut action = None;
     egui::Window::new(title).open(open).default_size(vec2(520.0, 280.0)).resizable(true).show(ctx, |ui| {
-        ui.label(RichText::new(format!("Current style: {current}")).color(t.text_dim));
-        ui.separator();
-        ui.columns(2, |cols| {
-            let [left, right] = cols else { return };
-            left.label(RichText::new("Styles").strong());
-            egui::ScrollArea::vertical().id_salt((cmd, "list")).max_height(160.0).auto_shrink([false, true]).show(left, |ui| {
-                for s in styles {
-                    let mut label = RichText::new(&s.name);
-                    if s.name.eq_ignore_ascii_case(current) {
-                        label = label.strong();
-                    }
-                    if ui.selectable_label(s.name == sel, label).clicked() {
-                        sel = s.name.clone();
-                    }
-                }
-            });
-            if left.add_enabled(!sel.eq_ignore_ascii_case(current), egui::Button::new("Set Current")).clicked() {
-                action = Some((cmd, json!({ "name": sel })));
-            }
-            left.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut new_name).hint_text("New style name").desired_width(120.0)).on_hover_text("New style name");
-                let name = new_name.trim().to_string();
-                let ok = !name.is_empty() && !styles.iter().any(|s| s.name.eq_ignore_ascii_case(&name));
-                if ui.add_enabled(ok, egui::Button::new("New")).clicked() {
-                    action = Some((cmd, json!({ "name": name, "current": false })));
-                    sel = name;
-                    new_name.clear();
-                }
-            });
-            right.label(RichText::new(format!("Properties of {sel}")).strong());
-            let Some(style) = styles.iter().find(|s| s.name == sel) else { return };
-            egui::Grid::new((cmd, "props")).num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
-                for f in &style.fields {
-                    let change = match f {
-                        Field::Num(key, label, v) => {
-                            let field_label = ui.label(*label);
-                            num_field(ui, (cmd, &style.name, *key), *v, Some(field_label.id)).filter(|v| *v >= 0.0).map(|v| (*key, json!(v)))
+        crate::rtl::body(ui, |ui| {
+            ui.label(RichText::new(format!("Current style: {current}")).color(t.text_dim));
+            ui.separator();
+            ui.columns(2, |cols| {
+                let [left, right] = cols else { return };
+                left.label(RichText::new("Styles").strong());
+                egui::ScrollArea::vertical().id_salt((cmd, "list")).max_height(160.0).auto_shrink([false, true]).show(left, |ui| {
+                    for s in styles {
+                        let mut label = RichText::new(&s.name);
+                        if s.name.eq_ignore_ascii_case(current) {
+                            label = label.strong();
                         }
-                        Field::Bool(key, label, v) => {
-                            ui.label("");
-                            let mut b = *v;
-                            ui.checkbox(&mut b, *label).changed().then(|| (*key, json!(b)))
+                        if ui.selectable_label(s.name == sel, label).clicked() {
+                            sel = s.name.clone();
                         }
-                        Field::Choice(key, label, v, choices) => {
-                            ui.label(*label);
-                            let mut picked = None;
-                            craft_ui::ComboBox::from_id_salt((cmd, *key)).selected_text(v.as_str()).show_ui(ui, |ui| {
-                                for c in choices {
-                                    if ui.selectable_label(c == v, c).clicked() && c != v {
-                                        picked = Some(c.clone());
-                                    }
+                    }
+                });
+                if left.add_enabled(!sel.eq_ignore_ascii_case(current), egui::Button::new("Set Current")).clicked() {
+                    action = Some((cmd, json!({ "name": sel })));
+                }
+                left.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut new_name).hint_text("New style name").desired_width(120.0))
+                        .on_hover_text("New style name");
+                    let name = new_name.trim().to_string();
+                    let ok = !name.is_empty() && !styles.iter().any(|s| s.name.eq_ignore_ascii_case(&name));
+                    if ui.add_enabled(ok, egui::Button::new("New")).clicked() {
+                        action = Some((cmd, json!({ "name": name, "current": false })));
+                        sel = name;
+                        new_name.clear();
+                    }
+                });
+                right.label(RichText::new(format!("Properties of {sel}")).strong());
+                let Some(style) = styles.iter().find(|s| s.name == sel) else { return };
+                crate::rtl::grid(right, |right| {
+                    egui::Grid::new((cmd, "props")).num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
+                        for f in &style.fields {
+                            let change = match f {
+                                Field::Num(key, label, v) => {
+                                    let field_label = ui.label(*label);
+                                    num_field(ui, (cmd, &style.name, *key), *v, Some(field_label.id)).filter(|v| *v >= 0.0).map(|v| (*key, json!(v)))
                                 }
-                            });
-                            picked.map(|c| (*key, json!(c)))
+                                Field::Bool(key, label, v) => {
+                                    ui.label("");
+                                    let mut b = *v;
+                                    ui.checkbox(&mut b, *label).changed().then(|| (*key, json!(b)))
+                                }
+                                Field::Choice(key, label, v, choices) => {
+                                    ui.label(*label);
+                                    let mut picked = None;
+                                    craft_ui::ComboBox::from_id_salt((cmd, *key)).selected_text(v.as_str()).show_ui(ui, |ui| {
+                                        for c in choices.iter() {
+                                            if ui.selectable_label(c == v, c).clicked() && c != v {
+                                                picked = Some(c.clone());
+                                            }
+                                        }
+                                    });
+                                    picked.map(|c| (*key, json!(c)))
+                                }
+                            };
+                            if let Some((key, v)) = change {
+                                action = Some((cmd, json!({ "name": style.name, key: v, "current": false })));
+                            }
+                            ui.end_row();
                         }
-                    };
-                    if let Some((key, v)) = change {
-                        action = Some((cmd, json!({ "name": style.name, key: v, "current": false })));
-                    }
-                    ui.end_row();
-                }
+                    })
+                });
             });
-        });
+        })
     });
     set_temp(ctx, &sel_key, sel);
     set_temp(ctx, &new_key, new_name);
@@ -503,32 +1030,36 @@ fn page_setup(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action 
     let mut action = None;
     let choices = PageChoices::new(ctx, d);
     egui::Window::new("Page Setup Manager").open(open).default_size(vec2(560.0, 300.0)).resizable(true).show(ctx, |ui| {
-        if layouts.is_empty() {
-            ui.label("This drawing has no layouts.");
-            return;
-        }
-        ui.columns(2, |cols| {
-            let [left, right] = cols else { return };
-            left.label(RichText::new("Layouts").strong());
-            egui::ScrollArea::vertical().id_salt("pagesetup_list").max_height(200.0).auto_shrink([false, true]).show(left, |ui| {
-                for (_, name, _) in &layouts {
-                    if ui.selectable_label(*name == sel, name).clicked() {
-                        sel = name.clone();
+        crate::rtl::body(ui, |ui| {
+            if layouts.is_empty() {
+                ui.label("This drawing has no layouts.");
+                return;
+            }
+            ui.columns(2, |cols| {
+                let [left, right] = cols else { return };
+                left.label(RichText::new("Layouts").strong());
+                egui::ScrollArea::vertical().id_salt("pagesetup_list").max_height(200.0).auto_shrink([false, true]).show(left, |ui| {
+                    for (_, name, _) in &layouts {
+                        if ui.selectable_label(*name == sel, name).clicked() {
+                            sel = name.clone();
+                        }
                     }
-                }
+                });
+                let Some((_, name, page)) = layouts.iter().find(|l| l.1 == sel) else { return };
+                right.label(RichText::new(format!("Page setup of {name}")).strong());
+                // Layout plotting always prints the whole sheet, so only that area is offered.
+                let rows = PageRows { areas: &["layout"], scale: true, center: true };
+                crate::rtl::grid(right, |right| {
+                    egui::Grid::new("pagesetup_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
+                        if let Some((k, v)) = page_rows(ui, egui::Id::unique(("pagesetup", name)), page, &rows, &choices, None) {
+                            action = Some(("pagesetup", json!({ "layout": name, k: v })));
+                        }
+                    })
+                });
+                let (w, h) = if page.landscape { (page.height_mm, page.width_mm) } else { (page.width_mm, page.height_mm) };
+                right.label(RichText::new(format!("{w:.1} × {h:.1} mm")).color(t.text_dim));
             });
-            let Some((_, name, page)) = layouts.iter().find(|l| l.1 == sel) else { return };
-            right.label(RichText::new(format!("Page setup of {name}")).strong());
-            // Layout plotting always prints the whole sheet, so only that area is offered.
-            let rows = PageRows { areas: &["layout"], scale: true, center: true };
-            egui::Grid::new("pagesetup_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(right, |ui| {
-                if let Some((k, v)) = page_rows(ui, egui::Id::unique(("pagesetup", name)), page, &rows, &choices, None) {
-                    action = Some(("pagesetup", json!({ "layout": name, k: v })));
-                }
-            });
-            let (w, h) = if page.landscape { (page.height_mm, page.width_mm) } else { (page.width_mm, page.height_mm) };
-            right.label(RichText::new(format!("{w:.1} × {h:.1} mm")).color(t.text_dim));
-        });
+        })
     });
     set_temp(ctx, "pagesetup_sel", sel);
     action
@@ -954,75 +1485,87 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
     let (mut cancel, mut action, mut pick, mut preview) = (false, None, false, false);
     let center = ctx.content_rect().center();
     egui::Window::new("Plot").open(open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(center).show(ctx, |ui| {
-        egui::Grid::new("plot_target").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-            ui.label("Layout");
-            craft_ui::ComboBox::from_id_salt("plot_layout").selected_text(st.target.as_str()).width(190.0).show_ui(ui, |ui| {
-                for n in &targets {
-                    if ui.selectable_label(*n == st.target, n).clicked() && *n != st.target {
-                        st.page = plot_page(d, n);
-                        st.target = n.clone();
-                    }
-                }
-            });
-            ui.end_row();
-        });
-        ui.separator();
-        ui.horizontal_top(|ui| {
-            egui::Grid::new("plot_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                let rows = if model {
-                    PageRows { areas: MODEL_AREAS, scale: true, center: false }
-                } else {
-                    PageRows { areas: &["layout"], scale: false, center: false }
-                };
-                let placement = model.then_some((&mut st.center, &mut st.offset_mm, offset_supported));
-                if let Some((k, v)) = page_rows(ui, egui::Id::unique(("plot", st.target.as_str())), &st.page, &rows, &choices, placement) {
-                    apply_page_change(&mut st.page, k, &v);
-                }
-                if model && st.page.plot_area == "window" {
-                    for (i, label) in [(0, "First corner"), (2, "Opposite corner")] {
-                        ui.label(label);
-                        ui.horizontal(|ui| {
-                            for (j, axis) in ["X", "Y"].iter().enumerate() {
-                                let axis_label = ui.label(*axis);
-                                let k = i + j;
-                                if let Some(slot) = st.window.get_mut(k)
-                                    && let Some(v) = num_field(ui, ("plot_window", k), *slot, Some(axis_label.id))
-                                {
-                                    *slot = v;
-                                }
+        crate::rtl::body(ui, |ui| {
+            crate::rtl::grid(ui, |ui| {
+                egui::Grid::new("plot_target").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                    ui.label("Layout");
+                    craft_ui::ComboBox::from_id_salt("plot_layout").selected_text(st.target.as_str()).width(190.0).show_ui(ui, |ui| {
+                        for n in &targets {
+                            if ui.selectable_label(*n == st.target, n).clicked() && *n != st.target {
+                                st.page = plot_page(d, n);
+                                st.target = n.clone();
                             }
-                        });
-                        ui.end_row();
-                    }
-                    ui.label("");
-                    pick = ui.button("Window <").on_hover_text("Pick the window's corners in the drawing").clicked();
+                        }
+                    });
                     ui.end_row();
+                })
+            });
+            ui.separator();
+            ui.horizontal_top(|ui| {
+                crate::rtl::grid(ui, |ui| {
+                    egui::Grid::new("plot_grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                        let rows = if model {
+                            PageRows { areas: MODEL_AREAS, scale: true, center: false }
+                        } else {
+                            PageRows { areas: &["layout"], scale: false, center: false }
+                        };
+                        let placement = model.then_some((&mut st.center, &mut st.offset_mm, offset_supported));
+                        if let Some((k, v)) = page_rows(ui, egui::Id::unique(("plot", st.target.as_str())), &st.page, &rows, &choices, placement) {
+                            apply_page_change(&mut st.page, k, &v);
+                        }
+                        if model && st.page.plot_area == "window" {
+                            for (i, label) in [(0, "First corner"), (2, "Opposite corner")] {
+                                ui.label(label);
+                                ui.horizontal(|ui| {
+                                    for (j, axis) in ["X", "Y"].iter().enumerate() {
+                                        let axis_label = ui.label(*axis);
+                                        let k = i + j;
+                                        if let Some(slot) = st.window.get_mut(k)
+                                            && let Some(v) = num_field(ui, ("plot_window", k), *slot, Some(axis_label.id))
+                                        {
+                                            *slot = v;
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                            ui.label("");
+                            pick = ui.button("Window <").on_hover_text("Pick the window's corners in the drawing").clicked();
+                            ui.end_row();
+                        }
+                    })
+                });
+                sheet_sketch(ui, &st.page, &t);
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if !model && ui.button("Apply to Layout").on_hover_text("Save these settings in the layout's page setup").clicked() {
+                    let page = &st.page;
+                    action = Some((
+                        "pagesetup",
+                        json!({
+                            "layout": st.target,
+                            // Carry the chosen device (or \"None\") so the layout keeps its plotter/printer.
+                            "device": device_label(page),
+                            "paper": page.paper,
+                            "landscape": page.landscape,
+                            "scaleToFit": page.scale_to_fit,
+                            // Retain a non-default numeric scale too when fit is off.
+                            "scale": page.scale,
+                            // Plot options saved on the layout's page setup.
+                            "lineweights": page.lineweights,
+                            "plotTransparency": page.plot_transparency,
+                            "plotStyleTable": if draftcraft_doc::no_plot_style_table(&page.plot_style_table) { Value::String("None".into()) } else { Value::String(page.plot_style_table.clone()) },
+                        }),
+                    ));
                 }
+                preview = ui.button("Preview").on_hover_text("The sheet as these settings plot it").clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = ui.button("Cancel").clicked();
+                    ok |= ui.button("OK").clicked();
+                });
             });
-            sheet_sketch(ui, &st.page, &t);
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
-            if !model && ui.button("Apply to Layout").on_hover_text("Save these settings in the layout's page setup").clicked() {
-                let page = &st.page;
-                action = Some((
-                    "pagesetup",
-                    json!({
-                        "layout": st.target,
-                        "paper": page.paper,
-                        "landscape": page.landscape,
-                        "scaleToFit": page.scale_to_fit,
-                        "lineweights": page.lineweights,
-                        "plotTransparency": page.plot_transparency,
-                    }),
-                ));
-            }
-            preview = ui.button("Preview").on_hover_text("The sheet as these settings plot it").clicked();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                cancel = ui.button("Cancel").clicked();
-                ok |= ui.button("OK").clicked();
-            });
-        });
+        })
     });
     // The output file type follows the device.
     let ext = choices.devices.iter().find(|dv| dv.name.eq_ignore_ascii_case(&st.page.device)).map_or("pdf", |dv| dv.output.as_str());
@@ -1107,55 +1650,61 @@ fn constraint_settings(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -
     let mut action = None;
     let set = |k: &str, v: Value| Some(("constraintsettings", json!({ k: v })));
     egui::Window::new("Constraint Settings").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
-        ui.heading("Geometric");
-        let mut infer = s.infer;
-        if ui.checkbox(&mut infer, "Infer geometric constraints").changed() {
-            action = set("infer", json!(infer));
-        }
-        let mut bars = s.bars_visible;
-        if ui.checkbox(&mut bars, "Show constraint bars").changed() {
-            action = set("barsVisible", json!(bars));
-        }
-        ui.horizontal(|ui| {
-            let label = ui.label("Constraint bar transparency (%)");
-            if let Some(v) = num_field(ui, "csettings_transp", f64::from(s.bar_transparency), Some(label.id)) {
-                action = set("barTransparency", json!(v));
+        crate::rtl::body(ui, |ui| {
+            ui.heading("Geometric");
+            let mut infer = s.infer;
+            if ui.checkbox(&mut infer, "Infer geometric constraints").changed() {
+                action = set("infer", json!(infer));
             }
-        });
-        ui.separator();
-        ui.heading("Dimensional");
-        let mut dims = s.dims_visible;
-        if ui.checkbox(&mut dims, "Show dynamic constraints").changed() {
-            action = set("dimsVisible", json!(dims));
-        }
-        ui.separator();
-        ui.heading("AutoConstrain");
-        ui.label(RichText::new("Constraint types AUTOCONSTRAIN applies").color(t.text_dim));
-        egui::Grid::new("csettings_types").num_columns(3).show(ui, |ui| {
-            for (i, ty) in types.iter().enumerate() {
-                let mut on = s.auto_types.iter().any(|a| a.eq_ignore_ascii_case(ty));
-                if ui.checkbox(&mut on, ty.as_str()).changed() {
-                    let list: Vec<&String> =
-                        types.iter().filter(|x| if *x == ty { on } else { s.auto_types.iter().any(|a| a.eq_ignore_ascii_case(x)) }).collect();
-                    action = set("autoTypes", json!(list));
+            let mut bars = s.bars_visible;
+            if ui.checkbox(&mut bars, "Show constraint bars").changed() {
+                action = set("barsVisible", json!(bars));
+            }
+            ui.horizontal(|ui| {
+                let label = ui.label("Constraint bar transparency (%)");
+                if let Some(v) = num_field(ui, "csettings_transp", f64::from(s.bar_transparency), Some(label.id)) {
+                    action = set("barTransparency", json!(v));
                 }
-                if i % 3 == 2 {
+            });
+            ui.separator();
+            ui.heading("Dimensional");
+            let mut dims = s.dims_visible;
+            if ui.checkbox(&mut dims, "Show dynamic constraints").changed() {
+                action = set("dimsVisible", json!(dims));
+            }
+            ui.separator();
+            ui.heading("AutoConstrain");
+            ui.label(RichText::new("Constraint types AUTOCONSTRAIN applies").color(t.text_dim));
+            crate::rtl::grid(ui, |ui| {
+                egui::Grid::new("csettings_types").num_columns(3).show(ui, |ui| {
+                    for (i, ty) in types.iter().enumerate() {
+                        let mut on = s.auto_types.iter().any(|a| a.eq_ignore_ascii_case(ty));
+                        if ui.checkbox(&mut on, ty.as_str()).changed() {
+                            let list: Vec<&String> =
+                                types.iter().filter(|x| if *x == ty { on } else { s.auto_types.iter().any(|a| a.eq_ignore_ascii_case(x)) }).collect();
+                            action = set("autoTypes", json!(list));
+                        }
+                        if i % 3 == 2 {
+                            ui.end_row();
+                        }
+                    }
+                })
+            });
+            crate::rtl::grid(ui, |ui| {
+                egui::Grid::new("csettings_tol").num_columns(2).show(ui, |ui| {
+                    let label = ui.label("Distance tolerance");
+                    if let Some(v) = num_field(ui, "csettings_dist", s.distance_tolerance, Some(label.id)) {
+                        action = set("distanceTolerance", json!(v));
+                    }
                     ui.end_row();
-                }
-            }
-        });
-        egui::Grid::new("csettings_tol").num_columns(2).show(ui, |ui| {
-            let label = ui.label("Distance tolerance");
-            if let Some(v) = num_field(ui, "csettings_dist", s.distance_tolerance, Some(label.id)) {
-                action = set("distanceTolerance", json!(v));
-            }
-            ui.end_row();
-            let label = ui.label("Angle tolerance (degrees)");
-            if let Some(v) = num_field(ui, "csettings_angle", s.angle_tolerance, Some(label.id)) {
-                action = set("angleTolerance", json!(v));
-            }
-            ui.end_row();
-        });
+                    let label = ui.label("Angle tolerance (degrees)");
+                    if let Some(v) = num_field(ui, "csettings_angle", s.angle_tolerance, Some(label.id)) {
+                        action = set("angleTolerance", json!(v));
+                    }
+                    ui.end_row();
+                })
+            });
+        })
     });
     action
 }

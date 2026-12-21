@@ -22,7 +22,7 @@ set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/linux"
-APP_ID=dev.skryx.draftcraft
+APP_ID=dev.draftcraft.draftcraft
 
 SKIP_BUILD=0
 FORMATS="appimage deb rpm archlinux tar"
@@ -50,7 +50,8 @@ case "$ARCH" in
   aarch64 | arm64) ARCH=aarch64; DEB_ARCH=arm64 ;;
   *) echo "unsupported architecture $ARCH" >&2; exit 2 ;;
 esac
-export DRAFTCRAFT_MAINTAINER="${DRAFTCRAFT_MAINTAINER:-Skryx Dev <skryx.dev@gmail.com>}"
+# The packages' maintainer (Debian policy wants "Name <email>"; DRAFTCRAFT_MAINTAINER overrides it).
+export DRAFTCRAFT_MAINTAINER="${DRAFTCRAFT_MAINTAINER:-DraftCraft Engineering Ventures <dev@draftcraft.dev>}"
 BASENAME="draftcraft-$VERSION-linux-$ARCH"
 
 echo "==> DraftCraft $VERSION for Linux $ARCH ($FORMATS)"
@@ -60,13 +61,13 @@ echo "==> DraftCraft $VERSION for Linux $ARCH ($FORMATS)"
 # unified into them.
 if [[ "$SKIP_BUILD" = 0 ]]; then
   if [[ -n "${CROSS_TARGET:-}" ]]; then
-    (cd "$ROOT" && cargo build --release --locked -p draftcraft -p draftcraft-cli --target "$CROSS_TARGET")
-    (cd "$ROOT" && cargo build --release --locked -p draftcraft-cli --example man-and-completions --target "$CROSS_TARGET")
+    (cd "$ROOT" && cargo build --release --locked -p draftcraft -p draftcraft-cli --features draftcraft/solids,draftcraft-cli/solids --target "$CROSS_TARGET")
+    (cd "$ROOT" && cargo build --release --locked -p draftcraft-cli --features solids --example man-and-completions --target "$CROSS_TARGET")
   else
     target=()
     [[ -n "$NATIVE_TARGET" ]] && target=(--target "$NATIVE_TARGET")
-    (cd "$ROOT" && cargo build --release --locked -p draftcraft -p draftcraft-cli ${target[@]+"${target[@]}"})
-    (cd "$ROOT" && cargo build --release --locked -p draftcraft-cli --example man-and-completions ${target[@]+"${target[@]}"})
+    (cd "$ROOT" && cargo build --release --locked -p draftcraft -p draftcraft-cli --features draftcraft/solids,draftcraft-cli/solids ${target[@]+"${target[@]}"})
+    (cd "$ROOT" && cargo build --release --locked -p draftcraft-cli --features solids --example man-and-completions ${target[@]+"${target[@]}"})
   fi
 fi
 TRIPLE="${CROSS_TARGET:-$NATIVE_TARGET}"

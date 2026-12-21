@@ -36,10 +36,108 @@ pub(crate) const ANNOTATION_KEY: &str = "DRAFTCRAFT_ANNOTATION";
 /// Named-object-dictionary key of the plot style names dictionary (DXF Reference): its entries
 /// name `ACDBPLACEHOLDER` objects, and layers and objects point at them with group 390.
 pub(crate) const PLOT_STYLE_NAMES_KEY: &str = "ACAD_PLOTSTYLENAME";
+
+/// Keep a file's plot style names, in its order, for saving (see
+/// [`draftcraft_doc::foreign::Foreign::plot_style_names`]): each once, none empty, at most
+/// [`MAX_PLOT_STYLE_NAMES`]. Nothing is kept for a file with only Normal, which every saved
+/// file has.
+pub(crate) fn keep_plot_style_names(d: &mut draftcraft_doc::Drawing, names: impl Iterator<Item = String>) {
+    let mut list: Vec<String> = Vec::new();
+    for n in names {
+        let n: String = n.trim().chars().take(255).collect();
+        if !n.is_empty() && list.len() < MAX_PLOT_STYLE_NAMES && !list.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+            list.push(n);
+        }
+    }
+    if list.iter().all(|n| n.eq_ignore_ascii_case(draftcraft_doc::NORMAL_STYLE)) {
+        return;
+    }
+    std::sync::Arc::make_mut(&mut d.foreign).plot_style_names = list;
+}
 /// Named-object-dictionary key of the XRECORD holding the drawing's next entity handle (hex).
 pub(crate) const HANDSEED_KEY: &str = "DRAFTCRAFT_HANDSEED";
 /// Named-object-dictionary key of the XRECORD holding the current multileader style.
 pub(crate) const MLEADER_STYLE_KEY: &str = "DRAFTCRAFT_MLEADERSTYLE";
+/// Named-object-dictionary key of the XRECORD holding model space's current UCS name ($UCSNAME,
+/// which the DWG bridge drops).
+pub(crate) const UCS_NAME_KEY: &str = "DRAFTCRAFT_UCSNAME";
+
+/// Whether the UCS at `origin` with axes `x`, `y` is exactly the named UCS `u` (to rounding):
+/// only then is the current UCS still that named one, read or written. The origin may differ by
+/// printing round-off only: we write the shortest exact form and other programs 15–16
+/// significant digits (half a unit in the 15th is 5e-16 of the value), so 1e-14 of the value,
+/// plus 1e-9 near the World origin, covers it while even 1e12 away a 0.5 move is a different UCS.
+/// The axes match to 1e-9 of their length, so short axes turned to another direction don't.
+pub(crate) fn is_named_frame(u: &draftcraft_doc::Ucs, origin: draftcraft_geom::Vec3, x: draftcraft_geom::Vec3, y: draftcraft_geom::Vec3) -> bool {
+    let axis = |a: draftcraft_geom::Vec3, b: draftcraft_geom::Vec3| (a - b).len() <= 1e-9 * a.len().max(b.len());
+    (origin - u.origin).len() <= 1e-9 + 1e-14 * origin.len() && axis(x, u.x_axis) && axis(y, u.y_axis)
+}
+
+/// The UCS table record named `name` whose frame the UCS at `origin`, `x`, `y` still is: the only
+/// case in which a current UCS (model space's or a layout's, read or written) keeps that name.
+pub(crate) fn named_ucs<'a>(
+    ucss: &'a [draftcraft_doc::Ucs],
+    name: &str,
+    origin: draftcraft_geom::Vec3,
+    x: draftcraft_geom::Vec3,
+    y: draftcraft_geom::Vec3,
+) -> Option<&'a draftcraft_doc::Ucs> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    ucss.iter().find(|u| u.name.eq_ignore_ascii_case(name) && is_named_frame(u, origin, x, y))
+}
+
+/// Whether `x` and `y` can be a UCS's axes: finite, not zero and not along each other (relative
+/// to their lengths, so short but square axes are fine). Read and written by the same rule.
+pub(crate) fn usable_axes(x: draftcraft_geom::Vec3, y: draftcraft_geom::Vec3) -> bool {
+    x.is_finite() && y.is_finite() && x.len() > 1e-12 && y.len() > 1e-12 && x.cross(y).len() > 1e-9 * x.len() * y.len()
+}
+
+/// A layout's current UCS as a file gives it (origin, X and Y axes, and the name of the UCS record
+/// it refers to, if any), by the rule DXF and DWG reading share: unusable axes, or the World UCS
+/// with no name, leave the layout in the World UCS (`None`); the name is kept only while the frame
+/// is still that record's, so a valid frame with a stale reference is kept unnamed.
+pub(crate) fn layout_ucs(
+    ucss: &[draftcraft_doc::Ucs],
+    origin: draftcraft_geom::Vec3,
+    x: draftcraft_geom::Vec3,
+    y: draftcraft_geom::Vec3,
+    named: Option<&str>,
+) -> Option<draftcraft_doc::Ucs> {
+    use draftcraft_geom::Vec3;
+    if !(origin.is_finite() && usable_axes(x, y)) {
+        return None;
+    }
+    let name = named.and_then(|n| named_ucs(ucss, n, origin, x, y)).map(|u| u.name.clone()).unwrap_or_default();
+    let world = origin.len() <= 1e-12 && (x - Vec3::new(1.0, 0.0, 0.0)).len() <= 1e-12 && (y - Vec3::new(0.0, 1.0, 0.0)).len() <= 1e-12;
+    if world && name.is_empty() {
+        return None;
+    }
+    Some(draftcraft_doc::Ucs { name, origin, x_axis: x, y_axis: y })
+}
+
+/// The active layout's UCS from the header ($PUCSORG, $PUCSXDIR, $PUCSYDIR, $PUCSNAME), by the rule
+/// DXF and DWG reading share. AutoCAD keeps the current layout's UCS in the header and writes it to
+/// the layout's own record only when another layout becomes current, so where the two differ the
+/// header is the newer: files saved by AutoCAD carry a LAYOUT record still in the World UCS beside
+/// a header UCS set since, and the other way round. The other layouts keep their records' UCS. A
+/// header without a usable paper space UCS (older files) leaves the layout's record as read.
+pub(crate) fn apply_header_paper_ucs(d: &mut draftcraft_doc::Drawing) {
+    let h = &d.header;
+    let (Some(origin), Some(x), Some(y)) = (h.point("PUCSORG"), h.point("PUCSXDIR"), h.point("PUCSYDIR")) else { return };
+    if !(origin.is_finite() && usable_axes(x, y)) {
+        return;
+    }
+    let name = h.str("PUCSNAME", "");
+    let ucs = layout_ucs(&d.ucss, origin, x, y, Some(name.as_str()));
+    let Some(active) = d.paper_space_layouts().first().map(|l| l.name.clone()) else { return };
+    if let Some(l) = d.layouts.iter_mut().find(|l| l.name == active) {
+        l.ucs = ucs;
+    }
+}
+
 /// Most plot style tables and plot style names read from a file.
 pub(crate) const MAX_PLOT_STYLE_TABLES: usize = 1000;
 pub(crate) const MAX_PLOT_STYLE_NAMES: usize = 100_000;
@@ -350,9 +448,24 @@ pub(crate) fn xdata<'a>(tags: &'a [Tag], app: &str) -> &'a [Tag] {
     rest.get(..end).unwrap_or(&[])
 }
 
+/// Annotative status from `AcadAnnotative` xdata: `Some(true)` if the `AnnotativeData` list's
+/// second 1070 integer is non-zero, `Some(false)` if explicitly zero, `None` if absent.
+pub(crate) fn annotative_xdata(tags: &[Tag]) -> Option<bool> {
+    let x = xdata(tags, "AcadAnnotative");
+    if x.is_empty() {
+        return None;
+    }
+    let list = xdata_list(x, "AnnotativeData");
+    list.iter().filter(|t| t.code == 1070).nth(1).map(|t| t.i64() != 0)
+}
+
 /// The groups inside `1000 <name>` `1002 {` … `1002 }` of an xdata run (nested braces kept).
 pub(crate) fn xdata_list<'a>(x: &'a [Tag], name: &str) -> &'a [Tag] {
-    let Some(at) = x.iter().position(|t| t.code == 1000 && t.str().trim().eq_ignore_ascii_case(name)) else { return &[] };
+    // Some writers end the list name with a NUL (e.g. "DSTYLE\0"); treat it as the same name.
+    let Some(at) = x.iter().position(|t| t.code == 1000 && t.str().trim_matches(|c: char| c.is_whitespace() || c == '\0').eq_ignore_ascii_case(name))
+    else {
+        return &[];
+    };
     let Some(open) = x.get(at + 1).filter(|t| t.code == 1002 && t.str().trim() == "{") else { return &[] };
     let _ = open;
     let body = x.get(at + 2..).unwrap_or(&[]);
@@ -430,6 +543,32 @@ fn read_dimvar_list(
 /// Xdata marker of the paper-space viewport (id 1) the writer adds to layouts that have none;
 /// DraftCraft keeps that viewport implicit, so the reader drops it.
 pub(crate) const PAPER_VIEW: &str = "PAPERVIEW";
+
+/// Xdata marker of a VPORT record's visual style: DraftCraft's name for it follows (the render
+/// mode, group 281, holds only the closest of AutoCAD's older modes).
+pub(crate) const VISUAL_STYLE: &str = "VISUALSTYLE";
+
+/// The visual style named in a VPORT record's DraftCraft xdata strings.
+pub(crate) fn visual_style<S: AsRef<str>>(strings: &[S]) -> Option<draftcraft_doc::VisualStyle> {
+    strings.windows(2).find_map(|w| match w {
+        [m, n] if m.as_ref().trim().eq_ignore_ascii_case(VISUAL_STYLE) => draftcraft_doc::VisualStyle::parse(n.as_ref()),
+        _ => None,
+    })
+}
+
+/// A VPORT record's 3D view, as the readers find it (`named`: its xdata names a visual style);
+/// `None` for a plan view. Values that make no view are mended: a direction that is none looks
+/// down Z, a lens that is none is the standard 50 mm one.
+pub(crate) fn tile_view3d(v: draftcraft_doc::TileView3d, named: bool) -> Option<draftcraft_doc::TileView3d> {
+    if !named && draftcraft_doc::TileView3d::is_plan(v.direction, v.perspective) {
+        return None;
+    }
+    let ok = v.direction.is_finite() && v.direction.len() > 1e-12;
+    let direction = if ok { v.direction } else { draftcraft_geom::Vec3::Z };
+    let lens = if v.lens.is_finite() && v.lens > 0.0 { v.lens } else { 50.0 };
+    let twist = if v.twist.is_finite() { draftcraft_geom::norm_angle(v.twist) } else { 0.0 };
+    Some(draftcraft_doc::TileView3d { direction, lens, twist, ..v }).filter(draftcraft_doc::TileView3d::usable)
+}
 
 /// True for a VIEWPORT record carrying the [`PAPER_VIEW`] marker as the first string of its DraftCraft
 /// xdata, where the writer puts it. Later strings are layer names (VPFROZEN, VPCOLORS), so a layer
@@ -804,6 +943,10 @@ pub(crate) struct AnnoPayload {
 struct AnnoObject {
     handle: String,
     scales: Vec<draftcraft_doc::AnnoScale>,
+    #[serde(default)]
+    authored: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contexts: Vec<draftcraft_doc::AnnoContext>,
 }
 
 /// Most annotative objects read from one file.
@@ -819,8 +962,15 @@ pub(crate) fn anno_chunks(d: &draftcraft_doc::Drawing) -> Option<Vec<String>> {
         .model
         .iter()
         .chain(d.layouts.iter().flat_map(|l| l.entities.iter()))
+        // Annotative objects in blocks too (a title block's annotative text).
+        .chain(d.blocks.values().flat_map(|b| b.entities.iter()))
         .filter(|e| draftcraft_doc::is_annotative(e))
-        .map(|e| AnnoObject { handle: e.handle.hex(), scales: e.common.anno_scales.clone() })
+        .map(|e| AnnoObject {
+            handle: e.handle.hex(),
+            scales: e.common.anno_scales.clone(),
+            authored: e.common.anno_authored,
+            contexts: e.common.anno_contexts.clone(),
+        })
         .collect();
     if cannoscale == "1:1" && annoallvisible == 1 && blocks.is_empty() && objects.is_empty() {
         return None;
@@ -855,6 +1005,8 @@ pub(crate) fn apply_anno(d: &mut draftcraft_doc::Drawing, p: AnnoPayload) {
             std::sync::Arc::make_mut(b).annotative = true;
         }
     }
+    // Objects in blocks, by handle: looked up only for the objects no space holds.
+    let mut in_blocks: Option<std::collections::HashMap<Handle, String>> = None;
     for o in p.objects {
         let Some(h) = Handle::parse_hex(&o.handle) else { continue };
         let mut scales: Vec<draftcraft_doc::AnnoScale> = Vec::new();
@@ -863,11 +1015,26 @@ pub(crate) fn apply_anno(d: &mut draftcraft_doc::Drawing, p: AnnoPayload) {
                 scales.push(s);
             }
         }
-        let _ = d.modify_entity(h, |e| {
+        let (authored, contexts) = (o.authored, o.contexts);
+        let apply = |e: &mut draftcraft_doc::Entity| {
             if draftcraft_doc::can_be_annotative(&e.kind) {
                 e.common.anno_scales = scales;
+                e.common.anno_authored = authored.filter(|a| a.is_finite() && *a > 0.0);
+                e.common.anno_contexts = contexts
+                    .into_iter()
+                    .filter(|c| crate::anno_ctx::context_matches_kind(&e.kind, &c.data))
+                    .take(draftcraft_doc::MAX_SCALES)
+                    .collect();
             }
-        });
+        };
+        if d.space_of(h).is_some() {
+            let _ = d.modify_entity(h, apply);
+            continue;
+        }
+        let map = in_blocks.get_or_insert_with(|| d.blocks.iter().flat_map(|(k, b)| b.entities.iter().map(move |e| (e.handle, k.clone()))).collect());
+        if let Some(b) = map.get(&h).and_then(|k| d.blocks.get_mut(k)) {
+            std::sync::Arc::make_mut(b).entities.modify(h, apply);
+        }
     }
 }
 
@@ -927,11 +1094,40 @@ mod tests {
     }
 
     #[test]
+    fn dstyle_marker_allows_trailing_nul() {
+        // Build minimal ACAD xdata with a DSTYLE list whose name ends with a NUL.
+        let tags = vec![
+            draftcraft_dxf::Tag::s(1001, "ACAD"),
+            draftcraft_dxf::Tag::s(1000, "DSTYLE\0"),
+            draftcraft_dxf::Tag::s(1002, "{"),
+            draftcraft_dxf::Tag::i(1070, 271), // decimals
+            draftcraft_dxf::Tag::i(1070, 1),   // value
+            draftcraft_dxf::Tag::s(1002, "}"),
+        ];
+        let overrides = read_dstyle(&tags, &HashMap::new(), &HashMap::new(), &HashMap::new());
+        assert_eq!(overrides.get("decimals"), Some(&serde_json::json!(1)));
+    }
+
+    #[test]
     fn arrow_names() {
         assert_eq!(arrow_block_name("_DOT").map(|x| x.0).as_deref(), Some("_DOT"));
         assert_eq!(arrow_block_name("Architectural tick").map(|x| x.0).as_deref(), Some("_ArchTick"));
         assert!(arrow_block_name("").is_none());
         assert!(arrow_block_name("nonsense").is_none());
         assert!(is_standard_arrow("_dot"));
+    }
+
+    /// A named UCS with very short axes is matched by its own axes only, not by the same short
+    /// axes turned another way; unit axes still match to rounding.
+    #[test]
+    fn named_frame_axes_match_relative_to_their_length() {
+        use draftcraft_geom::Vec3;
+        let ucs = |x: Vec3, y: Vec3| draftcraft_doc::Ucs { name: "A".into(), origin: Vec3::ZERO, x_axis: x, y_axis: y };
+        let tiny = ucs(Vec3::new(1e-10, 0.0, 0.0), Vec3::new(0.0, 1e-10, 0.0));
+        assert!(is_named_frame(&tiny, Vec3::ZERO, tiny.x_axis, tiny.y_axis));
+        assert!(!is_named_frame(&tiny, Vec3::ZERO, Vec3::new(0.0, 1e-10, 0.0), Vec3::new(-1e-10, 0.0, 0.0)));
+        let unit = ucs(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        assert!(is_named_frame(&unit, Vec3::ZERO, Vec3::new(1.0, 1e-12, 0.0), Vec3::new(-1e-12, 1.0, 0.0)));
+        assert!(!is_named_frame(&unit, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)));
     }
 }

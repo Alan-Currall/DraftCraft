@@ -1,0 +1,36 @@
+# Upstream ledger: every storytold/cadcraft commit we took, adapted, skipped or deferred
+# (docs/upstream-sync/model-sync-session.md; checked by `cargo xtask upstream-sync check`).
+# One row per commit, or a range a..b for a slice taken whole. Columns are tab-separated.
+# disposition: PULLED | ADAPTED | SKIPPED | DEFERRED; our_pr: #N or -.
+# Fork base: df659744 (2026-11-05). Work taken before this ledger is listed in docs/upstream-sync-plan.md.
+upstream_sha	date	area	class	disposition	our_pr	reason
+7007b3ee	2026-11-11	model	fix	ADAPTED	#157	Spline::tessellate samples each knot span, in its final form at 8c980786; saturating arithmetic; its tests ported
+6eb4096e	2026-12-04	model	fix	ADAPTED	#157	the duplicate-sample guard is a shared helper, used by our tessellate_spans too; its test ported for both
+fcf353c7	2026-11-28	model	fix	SKIPPED	#157	ours does it better: a 1e-14 full-turn tolerance makes an ellipse or arc ending at 2pi written to ten decimals a sliver; guarded by an_end_angle_written_as_two_pi_to_ten_decimals_is_a_full_turn
+db961ff2	2026-11-29	model	fix	PULLED	-	already in (geom part): the merge finds its change here
+fc838dce	2026-11-16	model	fix	PULLED	-	already in: the merge finds its change here
+a1142566	2026-11-16	model	fix	PULLED	-	already in: the merge finds its change here
+95fdf8d1	2026-11-10	model	fix	PULLED	-	already in (geom part): the merge finds its change here
+7804e94e	2026-11-10	model	fix	PULLED	-	already in: the merge finds its change here
+8178e578	2026-11-03	model	fix	PULLED	-	already in: the merge finds its change here
+98b47c19	2026-10-28	model	perf	PULLED	-	already in: the banded solver came with the SPLINE fit port (a3d31bbc)
+fefb9737	2026-11-11	model	style	PULLED	-	already in: the merge finds its change here
+2ac6d98d	2026-11-11	model	style	SKIPPED	-	upstream lint churn; our code keeps its own form
+ff2163dd	2026-11-11	model	style	SKIPPED	-	upstream review churn; nothing for us
+64f70796	2026-11-11	model	test	SKIPPED	-	upstream test style churn; nothing for us
+81ec2264	2026-11-28	model	fix	ADAPTED	-	HATCH by internal point keeps arcs; merged with the sync tool; our boundary_near, HatchLoop.edges and graph builder kept; its 9 tests ported (8 failed here before)
+93e22557	2026-11-03	model	fix	ADAPTED	-	geometry and DXF already in through the SPLINE fit port (a3d31bbc); SPLINEDIT's control-point edits now ask wraps(), not is_periodic(); its tests ported (the SPLINEDIT one failed here)
+9a6f025c	2026-11-03	model	fix	ADAPTED	-	geometry already in through a3d31bbc; SPLINE leaves out a repeated click, in the preview too; its tests ported (the click one failed here)
+c36cc6af	2026-11-04	model	fix	PULLED	-	already in through a3d31bbc; its engine and DXF tests ported, all pass
+5513565d	2026-11-03	model	fix	PULLED	-	already in through a3d31bbc, test included
+03c8bac6	2026-11-04	model	fix	PULLED	-	already in through a3d31bbc, test included
+fe1c3eee	2026-11-03	model	fix	PULLED	-	already in through a3d31bbc, test included
+67c78743	2026-11-11	model	fix	PULLED	-	already in; its DXF test ported, passes
+1f75a9fb	2026-10-28	model	perf	DEFERRED	-	speed-up with no fault here; for a later speed piece, with a measurement
+08ea23ec	2026-10-28	model	test	DEFERRED	-	goes with 1f75a9fb
+c2175377	2026-10-28	model	perf	DEFERRED	-	speed-up with no fault here (NURBS feeds ACIS and 3D); for a later speed piece, with a measurement
+17888ad5	2026-11-16	model	test	DEFERRED	-	a solver oracle test; with the speed piece
+d77d1b9e	2026-11-07	model	fix	DEFERRED	-	AutoLISP vlax-curve, which DraftCraft does not have yet: a later engine sync
+7a780957	2026-10-17	model	fix	DEFERRED	-	AutoLISP vlax-curve, which DraftCraft does not have yet: a later engine sync
+a79b9fec	2026-12-01	model	feat	ADAPTED	#159	MTEXT background mask; merged with the sync tool; DWG read and write are ours (ODA spec), with a DWG round-trip test; our text editor, attribute drawing and leader code kept; tests of blank-MTEXT picking and ATTEDIT features we lack left out
+c6016720	2026-10-14	model	feat	ADAPTED	#159	TEXT own Backwards/Upside down; merged with the sync tool; our properties.set and Properties palette take the flags (no upstream properties module); our ATTDEF takes the style flags; DWG readers keep the decoded flags; the attdef width-factor part, from an earlier upstream change, left out; fixed here: 71 read only from the text subclass (upstream reads an attribute's multiline flag as backwards), and our writer's justified insertion point uses the text's flags

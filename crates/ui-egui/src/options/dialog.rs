@@ -12,8 +12,9 @@ use crate::animation::AnimationPref;
 use crate::theme::{ThemePref, Tokens};
 
 /// The tabs: (id in the dialog name, label).
-pub(super) const TABS: [(&str, &str); 6] = [
+pub(super) const TABS: [(&str, &str); 7] = [
     ("display", "Display"),
+    ("colors", "Colors"),
     ("files", "Open and Save"),
     ("drafting", "Drafting"),
     ("selection", "Selection"),
@@ -40,36 +41,41 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(center)
         .show(ctx, |ui| {
-            ui.set_width(WIDTH);
-            ui.horizontal_wrapped(|ui| {
-                for (id, label) in TABS {
-                    if ui.selectable_label(tab == id, crate::i18n::t(label)).clicked() {
-                        next_tab = Some(id);
+            crate::rtl::body(ui, |ui| {
+                ui.set_width(WIDTH);
+                ui.horizontal_wrapped(|ui| {
+                    for (id, label) in TABS {
+                        if ui.selectable_label(tab == id, crate::i18n::t(label)).clicked() {
+                            next_tab = Some(id);
+                        }
                     }
-                }
-            });
-            ui.separator();
-            ui.add_space(4.0);
-            let top = ui.cursor().top();
-            match tab {
-                "files" => files(app, ui, &mut changes),
-                "drafting" => drafting(app, ui, &mut changes, &mut start),
-                "selection" => selection(app, ui, &mut changes),
-                "preferences" => preferences(app, ui, &mut changes),
-                "profiles" => profiles(app, ui, &mut changes),
-                _ => display(app, ui, &mut changes),
-            }
-            // The same height on every tab, so switching tabs doesn't move the buttons.
-            ui.add_space((MIN_TAB_HEIGHT - (ui.cursor().top() - top)).max(8.0));
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(crate::tl!("Close")).clicked() {
-                        close = true;
-                    }
-                    ui.label(RichText::new(crate::tl!("Changes apply at once and are kept for next time.")).small().color(Tokens::get().text_faint));
                 });
-            });
+                ui.separator();
+                ui.add_space(4.0);
+                let top = ui.cursor().top();
+                match tab {
+                    "colors" => colors(app, ui, &mut changes),
+                    "files" => files(app, ui, &mut changes),
+                    "drafting" => drafting(app, ui, &mut changes, &mut start),
+                    "selection" => selection(app, ui, &mut changes),
+                    "preferences" => preferences(app, ui, &mut changes),
+                    "profiles" => profiles(app, ui, &mut changes),
+                    _ => display(app, ui, &mut changes),
+                }
+                // The same height on every tab, so switching tabs doesn't move the buttons.
+                ui.add_space((MIN_TAB_HEIGHT - (ui.cursor().top() - top)).max(8.0));
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(crate::tl!("Close")).clicked() {
+                            close = true;
+                        }
+                        ui.label(
+                            RichText::new(crate::tl!("Changes apply at once and are kept for next time.")).small().color(Tokens::get().text_faint),
+                        );
+                    });
+                });
+            })
         });
     if close {
         *open = false;
@@ -86,7 +92,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool
 }
 
 fn grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Grid::new(id).num_columns(2).spacing(vec2(14.0, 8.0)).show(ui, add);
+    crate::rtl::grid(ui, |ui| egui::Grid::new(id).num_columns(2).spacing(vec2(14.0, 8.0)).show(ui, add));
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
@@ -98,6 +104,7 @@ fn theme_label(t: ThemePref) -> &'static str {
         ThemePref::System => crate::tl!("Use System Setting"),
         ThemePref::Light => crate::tl!("Light"),
         ThemePref::Dark => crate::tl!("Dark"),
+        ThemePref::Black => crate::tl!("Black"),
     }
 }
 
@@ -266,16 +273,27 @@ fn save_version_row(ui: &mut egui::Ui, app: &CadApp, changes: &mut Map<String, V
 }
 
 fn units_row(ui: &mut egui::Ui, app: &CadApp, changes: &mut Map<String, Value>) {
-    ui.label(crate::tl!("Units of new drawings"));
-    ui.horizontal(|ui| {
-        let metric = app.session.settings.measureinit;
-        if ui.radio(!metric, crate::tl!("Imperial (inches)")).clicked() && metric {
-            changes.insert("MEASUREINIT".into(), json!(0));
-        }
-        if ui.radio(metric, crate::tl!("Metric (millimetres)")).clicked() && !metric {
-            changes.insert("MEASUREINIT".into(), json!(1));
+    let caption = ui.label(crate::tl!("Units of new drawings"));
+    let choices = [
+        (1, crate::tl!("Imperial (inches)")),
+        (2, crate::tl!("Imperial (feet)")),
+        (4, crate::tl!("Metric (millimetres)")),
+        (5, crate::tl!("Metric (centimetres)")),
+        (6, crate::tl!("Metric (metres)")),
+    ];
+    let current = app.session.settings.new_drawing_units();
+    let mut units = current;
+    let shown = choices.iter().find(|(u, _)| *u == current).map_or("", |(_, label)| *label);
+    let combo = craft_ui::ComboBox::from_id_salt("options_new_units").selected_text(shown).show_ui(ui, |ui| {
+        for (u, label) in choices {
+            ui.selectable_value(&mut units, u, label);
         }
     });
+    combo.response.labelled_by(caption.id);
+    if units != current {
+        changes.insert("MEASUREINIT".into(), json!(i32::from(!matches!(units, 1 | 2))));
+        changes.insert("MEASUREINITUNITS".into(), json!(units));
+    }
 }
 
 fn autosave_row(ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
@@ -389,6 +407,16 @@ fn selection(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) 
         {
             changes.insert("PICKDRAG".into(), json!(if two_clicks { 0 } else { 2 }));
         }
+        let mut lasso = st.pickauto & 4 != 0;
+        if left
+            .checkbox(&mut lasso, crate::tl!("Allow press and drag for Lasso"))
+            .on_hover_text(crate::tl!(
+                "Drag on the drawing to draw a freehand selection: rightwards a window, leftwards a crossing. Space switches to Fence."
+            ))
+            .changed()
+        {
+            changes.insert("PICKAUTO".into(), json!(if lasso { st.pickauto | 4 } else { st.pickauto & !4 }));
+        }
         if left.checkbox(&mut grouping, crate::tl!("Object grouping")).changed() {
             changes.insert("PICKSTYLE".into(), json!((st.pickstyle & !1) | u8::from(grouping)));
         }
@@ -471,53 +499,55 @@ fn visual_effects(ctx: &egui::Context, st: &draftcraft_engine::Settings, open: &
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
-            ui.columns(2, |cols| {
-                let [left, right] = cols else { return };
-                heading(left, crate::tl!("Selection Area Effect"));
-                let mut area = st.selectionarea;
-                if left.checkbox(&mut area, crate::tl!("Indicate selection area")).changed() {
-                    changes.insert("SELECTIONAREA".into(), json!(i32::from(area)));
-                }
-                left.add_enabled_ui(st.selectionarea, |ui| {
-                    let window_caption = ui.label(crate::tl!("Window selection color:"));
-                    aci_row(ui, st.windowareacolor, "WINDOWAREACOLOR", changes, window_caption.id);
-                    let crossing_caption = ui.label(crate::tl!("Crossing selection color:"));
-                    aci_row(ui, st.crossingareacolor, "CROSSINGAREACOLOR", changes, crossing_caption.id);
-                    let opacity_caption = ui.label(crate::tl!("Selection area opacity:"));
-                    ui.horizontal(|ui| {
-                        let mut opacity = st.selectionareaopacity;
-                        let slider = ui.add(egui::Slider::new(&mut opacity, 0..=100).show_value(false)).labelled_by(opacity_caption.id);
-                        let field = ui.add(egui::DragValue::new(&mut opacity).range(0..=100)).labelled_by(opacity_caption.id);
-                        if slider.changed() || field.changed() {
-                            changes.insert("SELECTIONAREAOPACITY".into(), json!(opacity));
+            crate::rtl::body(ui, |ui| {
+                ui.columns(2, |cols| {
+                    let [left, right] = cols else { return };
+                    heading(left, crate::tl!("Selection Area Effect"));
+                    let mut area = st.selectionarea;
+                    if left.checkbox(&mut area, crate::tl!("Indicate selection area")).changed() {
+                        changes.insert("SELECTIONAREA".into(), json!(i32::from(area)));
+                    }
+                    left.add_enabled_ui(st.selectionarea, |ui| {
+                        let window_caption = ui.label(crate::tl!("Window selection color:"));
+                        aci_row(ui, st.windowareacolor, "WINDOWAREACOLOR", changes, window_caption.id);
+                        let crossing_caption = ui.label(crate::tl!("Crossing selection color:"));
+                        aci_row(ui, st.crossingareacolor, "CROSSINGAREACOLOR", changes, crossing_caption.id);
+                        let opacity_caption = ui.label(crate::tl!("Selection area opacity:"));
+                        ui.horizontal(|ui| {
+                            let mut opacity = st.selectionareaopacity;
+                            let slider = ui.add(egui::Slider::new(&mut opacity, 0..=100).show_value(false)).labelled_by(opacity_caption.id);
+                            let field = ui.add(egui::DragValue::new(&mut opacity).range(0..=100)).labelled_by(opacity_caption.id);
+                            if slider.changed() || field.changed() {
+                                changes.insert("SELECTIONAREAOPACITY".into(), json!(opacity));
+                            }
+                        });
+                    });
+
+                    heading(right, crate::tl!("Selection Preview Filter"));
+                    right.label(crate::tl!("Exclude:"));
+                    for (bit, label) in [
+                        (1u8, crate::tl!("Objects on locked layers")),
+                        (2, crate::tl!("Xrefs")),
+                        (4, crate::tl!("Tables")),
+                        (32, crate::tl!("Groups")),
+                        (8, crate::tl!("Multiline text")),
+                        (16, crate::tl!("Hatches")),
+                    ] {
+                        let mut on = st.previewfilter & bit != 0;
+                        if right.checkbox(&mut on, label).changed() {
+                            changes.insert("PREVIEWFILTER".into(), json!(if on { st.previewfilter | bit } else { st.previewfilter & !bit }));
+                        }
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(crate::tl!("Close")).clicked() {
+                            close = true;
                         }
                     });
                 });
-
-                heading(right, crate::tl!("Selection Preview Filter"));
-                right.label(crate::tl!("Exclude:"));
-                for (bit, label) in [
-                    (1u8, crate::tl!("Objects on locked layers")),
-                    (2, crate::tl!("Xrefs")),
-                    (4, crate::tl!("Tables")),
-                    (32, crate::tl!("Groups")),
-                    (8, crate::tl!("Multiline text")),
-                    (16, crate::tl!("Hatches")),
-                ] {
-                    let mut on = st.previewfilter & bit != 0;
-                    if right.checkbox(&mut on, label).changed() {
-                        changes.insert("PREVIEWFILTER".into(), json!(if on { st.previewfilter | bit } else { st.previewfilter & !bit }));
-                    }
-                }
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(crate::tl!("Close")).clicked() {
-                        close = true;
-                    }
-                });
-            });
+            })
         });
     if close {
         *open = false;
@@ -571,6 +601,11 @@ fn preferences(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>
         changes.insert("timeSensitiveRightClick".into(), json!(timed));
     }
     hint(ui, crate::tl!("Turned off, a right-click while a command runs always opens the shortcut menu."));
+    ui.add_space(6.0);
+    let mut mbuttonpan = app.session.settings.mbuttonpan;
+    if ui.checkbox(&mut mbuttonpan, crate::tl!("Middle button pans")).changed() {
+        changes.insert("MBUTTONPAN".into(), json!(i32::from(mbuttonpan)));
+    }
 }
 
 fn profiles(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
@@ -587,4 +622,82 @@ fn profiles(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
         }
     });
     hint(ui, crate::tl!("Reset keeps the interface language."));
+}
+
+/// A colour's row label in the Colors tab.
+fn color_label(key: &str) -> &'static str {
+    match key {
+        "titleBar" => crate::tl!("Title bar"),
+        "ribbon" => crate::tl!("Ribbon and toolbars"),
+        "panel" => crate::tl!("Panels"),
+        "tabActive" => crate::tl!("Active tab"),
+        "tabInactive" => crate::tl!("Inactive tabs and buttons"),
+        "text" => crate::tl!("Text"),
+        "accent" => crate::tl!("Accent"),
+        "modelBackground" => crate::tl!("Model background"),
+        "paperBackground" => crate::tl!("Layout paper"),
+        "gridMinor" => crate::tl!("Grid lines"),
+        "gridMajor" => crate::tl!("Grid major lines"),
+        "crosshair" => crate::tl!("Crosshair"),
+        "selection" => crate::tl!("Selection"),
+        _ => crate::tl!("Colors"),
+    }
+}
+
+/// Colors tab: a workspace mode, then each of its colours with Reset to Default; edits go into
+/// `changes` as `colors {mode: {key: value}}`.
+fn colors(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
+    use crate::workspaces::Mode;
+    let key = egui::Id::unique("options_colors_mode");
+    let current = crate::workspaces::mode(app);
+    let mut mode = ui.data(|d| d.get_temp::<&'static str>(key)).and_then(Mode::parse).unwrap_or(current);
+    let report = super::colors_json(app);
+    grid(ui, "options_colors", |ui| {
+        let caption = ui.label(crate::tl!("Workspace"));
+        let combo = craft_ui::ComboBox::from_id_salt("options_colors_mode").selected_text(crate::i18n::t(mode.name())).show_ui(ui, |ui| {
+            for m in Mode::all() {
+                ui.selectable_value(&mut mode, *m, crate::i18n::t(m.name()));
+            }
+        });
+        combo.response.labelled_by(caption.id);
+        ui.end_row();
+        let mut edits = Map::new();
+        for k in crate::theme::COLOR_KEYS {
+            let row = report.get(mode.name()).and_then(|m| m.get(k));
+            let shown = row.and_then(|r| r.get("color")).and_then(Value::as_str).and_then(super::parse_hex_alpha).unwrap_or(Color32::BLACK);
+            let custom = row.and_then(|r| r.get("custom")).and_then(Value::as_bool).unwrap_or(false);
+            let caption = ui.label(color_label(k));
+            ui.horizontal(|ui| {
+                let mut c = shown;
+                if ui.color_edit_button_srgba(&mut c).labelled_by(caption.id).changed() {
+                    edits.insert(k.into(), json!(super::hex_alpha(c)));
+                }
+                ui.monospace(super::hex_alpha(shown));
+                if ui.add_enabled(custom, egui::Button::new(crate::tl!("Reset to Default"))).clicked() {
+                    edits.insert(k.into(), Value::Null);
+                }
+            });
+            ui.end_row();
+        }
+        if !edits.is_empty() {
+            changes.insert("colors".into(), json!({ mode.name(): edits }));
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button(crate::tl!("Reset All to Default")).clicked() {
+            changes.insert("colors".into(), json!({ mode.name(): null }));
+        }
+        // Classic's colour presets (its default stays the pitch-black one).
+        if mode == Mode::Classic {
+            ui.separator();
+            ui.label(crate::tl!("Presets:"));
+            for (name, _) in crate::theme::COLOR_PRESETS.iter().skip(1) {
+                if ui.button(*name).on_hover_text(crate::tl!("Use this preset's colours")).clicked() {
+                    changes.insert("colors".into(), json!({ mode.name(): name }));
+                }
+            }
+        }
+    });
+    hint(ui, crate::tl!("Each workspace has its own colours; icons are the same in every workspace."));
+    ui.data_mut(|d| d.insert_temp(key, mode.name()));
 }
