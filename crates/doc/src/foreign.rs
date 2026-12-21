@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Handle, RawTag};
+use crate::{EntityKind, Handle, RawTag, Unknown};
 
 /// What a file handle stood for when the object it named is one DraftCraft writes itself (under a
 /// new handle on save): a kind and an upper-case name, e.g. `("LAYER", "WALLS")`,
@@ -75,6 +75,52 @@ pub struct Foreign {
     /// surfaces, which from 2013 on those entities don't carry themselves: each `ACDSRECORD`
     /// names its entity with a 320 handle (see [`Foreign::data_store_entities`]).
     pub data_store: Vec<RawTag>,
+    /// AutoCAD's own ACIS description of each 3D solid, body and region the file reader turned
+    /// into a DraftCraft one, by the entity's handle: saving an entity that is still as it was
+    /// read writes this back rather than a new description (see [`AcisSource`]).
+    pub acis: BTreeMap<Handle, AcisSource>,
+    /// Image definitions no image of the drawing uses, which AutoCAD keeps (External References
+    /// lists them as unreferenced) until they are detached: the writers list them in
+    /// `ACAD_IMAGE_DICT` beside the definitions of the drawing's images.
+    pub unused_images: Vec<UnusedImage>,
+    /// The file's plot style names (its `ACAD_PLOTSTYLENAME` dictionary), in file order. Saving
+    /// writes them all, also those no layer or object uses, as AutoCAD keeps them.
+    pub plot_style_names: Vec<String>,
+    /// A fingerprint of each justified text, attribute definition and block reference with
+    /// attributes as read, by handle: while the entity still matches it, the baseline start the
+    /// file stored for its texts is saved as it is (`draftcraft_io`'s `text_marks`).
+    pub texts_as_read: BTreeMap<Handle, u64>,
+}
+
+/// An image definition no image uses: its name in `ACAD_IMAGE_DICT`, the image file, its size in
+/// pixels, the size of one pixel when the file says, and the resolution unit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UnusedImage {
+    pub name: String,
+    pub path: String,
+    pub size: draftcraft_geom::Vec2,
+    pub pixel_size: Option<draftcraft_geom::Vec2>,
+    pub units: u8,
+}
+
+/// A 3DSOLID, BODY or REGION as AutoCAD saved it, kept when the file reader turns it into a
+/// DraftCraft solid or region. ACIS describes more than DraftCraft models (a solid's history,
+/// face colours and other attributes, the ACIS version, surfaces as their modeller defined them),
+/// so while the entity stays as it was read, saving writes AutoCAD's description back unchanged
+/// rather than DraftCraft's translation of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AcisSource {
+    /// The `$ACADVER` of the file it was read from (`AC1015`…): the ACIS version of its
+    /// description follows it, and an older AutoCAD discards a newer one.
+    pub acadver: String,
+    /// The entity as read: its type and its own groups (the description as SAT text up to
+    /// AutoCAD 2010, a GUID from 2013).
+    pub entity: Unknown,
+    /// The description as SAB, from the file's data store (AutoCAD 2013 and later).
+    pub sab: Option<Vec<u8>>,
+    /// The DraftCraft entity it was read as: the description is written back only while the
+    /// entity is still this.
+    pub read: EntityKind,
 }
 
 impl Foreign {
@@ -87,6 +133,10 @@ impl Foreign {
             && self.targets.is_empty()
             && self.class_order.is_empty()
             && self.data_store.is_empty()
+            && self.acis.is_empty()
+            && self.unused_images.is_empty()
+            && self.plot_style_names.is_empty()
+            && self.texts_as_read.is_empty()
     }
 
     /// The entities with a geometry record in the data store: an `ACDSRECORD` naming the entity

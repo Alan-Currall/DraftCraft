@@ -12,7 +12,7 @@ use draftcraft_doc::{
     Drawing, Entity, EntityKind, EntityStore, MAX_MLINE_CUTS, MAX_MLINE_ELEMENTS, MAX_MLINE_VERTICES, MLine, MLineCaps, MLineCut, MLineElement,
     MLineJust, MLineStyle, MLineVertex, STANDARD_MLINE_STYLE,
 };
-use draftcraft_dxf::{Section, Tag};
+use draftcraft_dxf::{SectionRef, Tag};
 use draftcraft_geom::{Vec2, Vec3};
 
 /// Most groups 41 kept per element and vertex (start, then break pairs).
@@ -349,10 +349,10 @@ fn has_mlines(store: &EntityStore) -> bool {
 }
 
 /// Read the multiline styles, then give every multiline its style's elements, caps and fill.
-pub(crate) fn resolve(secs: &[Section], d: &mut Drawing) {
+pub(crate) fn resolve(secs: &[SectionRef<'_>], d: &mut Drawing) {
     let mut styles: Vec<MLineStyle> = Vec::new();
     for s in secs.iter().filter(|s| s.name == "OBJECTS") {
-        each_record(&s.tags, |kind, tags| {
+        each_record(s.tags, |kind, tags| {
             if kind == "MLINESTYLE"
                 && styles.len() < MAX_STYLES
                 && let Some(st) = read_style(tags)
@@ -434,10 +434,15 @@ pub(crate) fn plan<'a>(d: &Drawing, every: impl Iterator<Item = &'a Entity>, mut
 }
 
 /// The `ACAD_MLINESTYLE` dictionary (owned by the root dictionary `root`) and its styles.
-pub(crate) fn objects(plan: &Plan, root: &str) -> Vec<Tag> {
+/// `current` is `$CMLSTYLE`, the current style's key in the dictionary as read: AutoCAD keys
+/// STANDARD as "Standard", other programs as "STANDARD", and the header names the style by its
+/// key, so the current style keeps the spelling the header gives it.
+pub(crate) fn objects(plan: &Plan, root: &str, current: &str) -> Vec<Tag> {
     let mut t = vec![Tag::s(0, "DICTIONARY"), Tag::s(5, plan.dict.clone()), Tag::s(330, root), Tag::s(100, "AcDbDictionary"), Tag::i(281, 1)];
     for (s, h) in &plan.styles {
-        t.push(Tag::s(3, s.name.trim()));
+        let name = s.name.trim();
+        let key = if name.eq_ignore_ascii_case(current.trim()) { current.trim() } else { name };
+        t.push(Tag::s(3, key));
         t.push(Tag::s(350, h.clone()));
     }
     for (s, h) in &plan.styles {

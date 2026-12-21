@@ -13,6 +13,8 @@
 #[cfg(target_arch = "wasm32")]
 pub mod download;
 #[cfg(target_arch = "wasm32")]
+mod fonts;
+#[cfg(target_arch = "wasm32")]
 mod host;
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -107,7 +109,13 @@ mod web {
     /// no file system either, so a dropped file is opened from its contents and APPLOAD says to
     /// drop a `.lsp` file rather than asking for a name it cannot read.
     fn services() -> Services {
-        Services { pick_save: Some(Box::new(|name: &str| Some(name.to_string()))), no_file_system: true, ..Services::default() }
+        Services {
+            pick_save: Some(Box::new(|name: &str| Some(name.to_string()))),
+            no_file_system: true,
+            // Interface fonts come from the site, one script at a time (`fonts.rs`).
+            fetch: Some(Box::new(crate::fonts::fetch)),
+            ..Services::default()
+        }
     }
 
     pub fn start() {
@@ -121,6 +129,7 @@ mod web {
         draftcraft_engine::cmd::file::set_pdf_hooks(draftcraft_engine::cmd::file::PdfHooks {
             pages: |b| draftcraft_io::pdf_read::pages(b).map_err(|e| e.to_string()),
             rasterize: |b, page, dpi| draftcraft_io::pdf_read::rasterize(b, page, dpi).map_err(|e| e.to_string()),
+            rasterize_region: |b, page, ppp, r| draftcraft_io::pdf_read::rasterize_region(b, page, ppp, r).map_err(|e| e.to_string()),
             import: draftcraft_io::pdf_read::import_flat,
         });
         draftcraft_engine::cmd::file::set_write_as(|d, name, o| {
@@ -131,6 +140,7 @@ mod web {
             groups: draftcraft_io::entity_groups,
             entity: draftcraft_io::entity_from_groups,
         });
+        crate::fonts::read_index();
         let Some(canvas) = app_canvas() else {
             log::error!("missing <canvas id=\"{CANVAS_ID}\">");
             return;

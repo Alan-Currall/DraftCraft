@@ -70,6 +70,7 @@ pub(super) fn object(cx: &Cx<'_>, r: &Rec<'_>) -> Option<ObjectWriter> {
         "DIMASSOC" => dim_assoc(cx, r)?,
         "TABLESTYLE" => table_style(cx, r)?,
         "SPATIAL_FILTER" => spatial_filter(cx, r)?,
+        "SORTENTSTABLE" => sort_entries(cx, r)?,
         "VISUALSTYLE"
         | "MATERIAL"
         | "ACDBSECTIONVIEWSTYLE"
@@ -77,7 +78,12 @@ pub(super) fn object(cx: &Cx<'_>, r: &Rec<'_>) -> Option<ObjectWriter> {
         | "CELLSTYLEMAP"
         | "IMAGEDEF"
         | "IMAGEDEF_REACTOR"
-        | "RASTERVARIABLES" => grouped(cx, r)?,
+        | "RASTERVARIABLES"
+        | "SUN"
+        | "RAPIDRTRENDERSETTINGS"
+        | "PLOTSETTINGS"
+        | "FIELD"
+        | "FIELDLIST" => grouped(cx, r)?,
         "MLINESTYLE" => mline_style(cx, r),
         "PDFDEFINITION" => {
             // The file and the page.
@@ -641,6 +647,24 @@ fn table_style_cells(cx: &Cx<'_>, w: &mut ObjectWriter, version: i64, head: Grou
     }
 }
 
+/// A SORTENTSTABLE (draw order), as the reader takes it apart: the entry count, each entry's sort
+/// handle in the data, then the block record it orders and each entry's entity among the
+/// references. An entry for an entity the file does not hold is left out.
+fn sort_entries(cx: &Cx<'_>, r: &Rec<'_>) -> Option<ObjectWriter> {
+    let g = r.sub("AcDbSortentsTable");
+    let entries: Vec<(u64, u64)> = g.all(331).zip(g.all(5)).map(|(e, k)| (hex(text(e)), hex(text(k)))).filter(|(e, _)| cx.known(*e) != 0).collect();
+    let mut w = begin(cx, cx.class("SORTENTSTABLE")?, r);
+    w.bl(u32::try_from(entries.len()).ok()?);
+    for (_, k) in &entries {
+        w.inline_handle(0, *k);
+    }
+    w.reference(Ref::SoftPointer, cx.known(g.h(330)));
+    for (e, _) in &entries {
+        w.reference(Ref::SoftPointer, *e);
+    }
+    Some(w)
+}
+
 /// SPATIAL_FILTER: a block reference's clip boundary. Its vertices, the boundary's normal and
 /// origin, whether it is shown, the front and back clip planes (each a flag and, when set, its
 /// distance), then the inverse of the block's transform and the boundary's own, twelve numbers
@@ -709,7 +733,16 @@ fn grouped(cx: &Cx<'_>, r: &Rec<'_>) -> Option<ObjectWriter> {
     while let Some(t) = tags.get(i) {
         i += 1;
         let Some(code) = u16::try_from(t.code).ok() else { continue };
-        let value = match xr_type(code)? {
+        // An image definition reactor's 330 names its image, which the DWG record holds as its
+        // owner (§20.4.82): its fields are the class version alone.
+        if r.kind == "IMAGEDEF_REACTOR" && code == 330 {
+            continue;
+        }
+        // A material's self-illumination is a real in an integer group (90), which it shares with
+        // the ambient colour's value: kept as a real, it is not cut to a whole number (the codec
+        // takes a whole number from a real where the colour wants one).
+        let kind = if r.kind == "MATERIAL" && code == 90 { Some(XrType::Real) } else { xr_type(code) };
+        let value = match kind? {
             XrType::Str => XrValue::Str(text(t).to_string()),
             XrType::Point => {
                 let y = tags.get(i).filter(|n| n.code == t.code + 10).map(Tag::f64);
@@ -724,11 +757,15 @@ fn grouped(cx: &Cx<'_>, r: &Rec<'_>) -> Option<ObjectWriter> {
             XrType::Int64 => XrValue::Int64(t.i64()),
             XrType::Bool => XrValue::Bool(t.i64() != 0),
             XrType::Bytes => XrValue::Bytes(bytes_of(text(t))),
+            // A field, and the drawing's list of them, name only the objects the file holds: one
+            // the writer leaves out becomes a null, which the codec leaves out of the list.
+            XrType::Handle if matches!(r.kind, "FIELD" | "FIELDLIST") => XrValue::Handle(Handle(cx.known(hex(text(t))))),
             XrType::Handle => XrValue::Handle(Handle(hex(text(t)))),
         };
         items.push((code, value));
     }
     let styles: Vec<(String, u64)> = cx.styles.iter().map(|(n, h)| (n.clone(), *h)).collect();
-    w.grouped(r.kind, items, &styles).ok()?;
+    let views: Vec<(String, u64)> = cx.views.iter().map(|(n, h)| (n.clone(), *h)).collect();
+    w.grouped(r.kind, items, &styles, &views).ok()?;
     Some(w)
 }

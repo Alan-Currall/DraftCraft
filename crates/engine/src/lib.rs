@@ -18,6 +18,7 @@ pub mod blockedit;
 pub mod capped_read;
 pub mod cmd;
 pub mod doc_path;
+pub mod fields;
 mod finite;
 pub mod grip_dims;
 pub mod grips;
@@ -34,9 +35,11 @@ pub mod settings_dir;
 pub mod snap;
 pub mod spatial;
 pub mod sysvars;
+pub mod ucs;
 pub mod undoctl;
 pub mod units;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use draftcraft_doc::{Common, Drawing, Entity, EntityKind, Handle, Space};
@@ -50,20 +53,24 @@ pub use draftcraft_doc as doc;
 pub use draftcraft_fonts as fonts;
 pub use draftcraft_geom as geom;
 pub use draftcraft_render as render;
-pub use prompt::{Accept, DisplayOnly, Drag, Input, Interactive, Picker, Prompt, Step};
+pub use prompt::{Accept, DisplayOnly, Drag, Input, Interactive, Picker, Prompt, Step, SubObject};
 
 mod doc_state;
 mod error;
+mod flat;
 mod last_used;
 mod running;
 mod session;
 mod settings;
 mod view;
+#[cfg(feature = "solids")]
+pub mod view3d;
 
 pub use doc_state::{DocState, Snapshot};
 pub use error::{EngineError, Result};
 pub use last_used::{LastUsed, LeaderOrder, LeaderType, MLeaderOptions};
 pub use running::{PendingWindow, Running};
+pub use session::{LassoMode, PendingLasso};
 pub use settings::Settings;
 pub use view::{ModelTile, ModelTiles, View};
 
@@ -93,6 +100,19 @@ pub struct Session {
     pub last_command: Option<String>,
     /// LASTPOINT.
     pub last_point: Vec2,
+    /// The Z of the point being given, when it was typed with three coordinates (`x,y,z`, or
+    /// `@dx,dy,dz` from [`Session::last_z`]); `None` for a picked point or `x,y`. Points are
+    /// plan points everywhere else; the 3D commands (SLICE, SECTION) read it.
+    pub point_z: Option<f64>,
+    /// While a drawing command runs in a 3D view with a tilted UCS: that UCS. The command works
+    /// in the UCS's own coordinates (as if it were flat) and what it adds or previews is moved
+    /// onto the UCS plane ([`Session::to_ucs_plane`]).
+    pub(crate) ucs_run: Option<ucs::UcsFrame>,
+    /// The running command has taken its first point: Dynamic UCS keeps its plane from then on.
+    pub(crate) ucs_run_locked: bool,
+    /// The Z of the last point given (typed with a height, or snapped in 3D; 0 for a plan point):
+    /// `@dx,dy,dz` counts from it.
+    pub last_z: f64,
     /// AREA and PERIMETER: the last area AREA or MEASUREGEOM measured (in their Add and Subtract
     /// modes the running total) and that area's perimeter. Not saved, as in AutoCAD.
     pub area: f64,
@@ -132,10 +152,15 @@ pub struct Session {
     pub clipboard: Vec<Entity>,
     pub clipboard_base: Vec2,
     pub pending_window: Option<PendingWindow>,
+    /// A lasso being dragged (PICKAUTO bit 4).
+    pub pending_lasso: Option<PendingLasso>,
     /// A selection mode typed at "Select objects" (W, C, F, WP, CP) collecting its points.
     pub select_mode: Option<select::SelectMode>,
     /// SIngle typed at "Select objects": the next selection ends the prompt.
     pub select_single: bool,
+    /// BOX typed at "Select objects": the next point starts a window (crossing when the other
+    /// corner is to its left), never a pick.
+    pub select_box: bool,
     pub untitled_counter: u32,
     /// The last dimension created (DIMCONTINUE / DIMBASELINE).
     pub last_dim: Option<Handle>,
@@ -151,12 +176,17 @@ pub struct Session {
     lisp_last: Option<std::result::Result<lisp::value::Value, String>>,
     /// What the last HATCHPICK kept (the Hatch and Gradient dialog's picks).
     pub hatch_picks: Option<cmd::hatch::HatchPicks>,
+    /// What the last DLGPICK kept (a dialog's point or objects: Block Definition, Field).
+    pub dialog_pick: Option<cmd::fieldcmd::DialogPick>,
     /// The object named with a point for the input a prompt picking one object is taking
     /// ([`Session::input_object`]): a pick at exactly that point picks that object
     /// ([`Session::pick_object`]).
     pick_hint: Option<(Handle, Vec2)>,
     /// The app's side of the settings file (CONFIGEXPORT, CONFIGIMPORT at the command line).
     pub config_interface: cmd::config::HostInterface,
+    /// PDF file bytes kept for this session so underlay refresh can re-render a page that was
+    /// attached from memory (or after the path is later missing). Never written to a drawing file.
+    pub(crate) pdf_bytes: HashMap<String, Arc<Vec<u8>>>,
 }
 
 impl Default for Session {
@@ -184,6 +214,10 @@ impl Session {
             log: Vec::new(),
             last_command: None,
             last_point: Vec2::ZERO,
+            point_z: None,
+            ucs_run: None,
+            ucs_run_locked: false,
+            last_z: 0.0,
             area: 0.0,
             perimeter: 0.0,
             distance: 0.0,
@@ -201,8 +235,10 @@ impl Session {
             clipboard: Vec::new(),
             clipboard_base: Vec2::ZERO,
             pending_window: None,
+            pending_lasso: None,
             select_mode: None,
             select_single: false,
+            select_box: false,
             untitled_counter: 0,
             last_dim: None,
             last_used: LastUsed::default(),
@@ -211,8 +247,10 @@ impl Session {
             lisp: lisp::LispState::default(),
             lisp_last: None,
             hatch_picks: None,
+            dialog_pick: None,
             pick_hint: None,
             config_interface: cmd::config::HostInterface::default(),
+            pdf_bytes: HashMap::new(),
         }
     }
 
@@ -236,6 +274,8 @@ impl Session {
             settings.snapunit = d.header.snap_unit();
             settings.gridunit = d.header.grid_unit();
         }
+        let a = self.input_ucs().rotation();
+        settings.ucs_angle = if a.is_finite() { a } else { 0.0 };
         settings
     }
     /// The space commands act on (model space while working inside a layout viewport).
@@ -270,6 +310,36 @@ impl Session {
     pub fn current_common(&self) -> Common {
         let Ok(d) = self.doc() else { return Common::default() };
         let h = &d.header;
+        // CETRANSPARENCY: ByLayer (default), ByBlock or a percentage 0..=90. The header may hold
+        // the DXF 440 transparency word (an integer) or a name/percentage as text.
+        let transparency = {
+            // Integer form: DXF group 440 encoding (top byte kind, low byte opacity).
+            if let Some(v) = h.get("CETRANSPARENCY").and_then(|v| v.as_i64()) {
+                match (v >> 24) & 0xff {
+                    1 => draftcraft_doc::Transparency::ByBlock,
+                    2 => {
+                        let alpha = u32::try_from(v & 0xff).unwrap_or(255);
+                        let opaque = (alpha * 100 + 127) / 255;
+                        let pct = u8::try_from(100u32.saturating_sub(opaque).min(90)).unwrap_or(90);
+                        draftcraft_doc::Transparency::Percent(pct)
+                    }
+                    _ => draftcraft_doc::Transparency::ByLayer,
+                }
+            } else {
+                // Text form: "ByLayer", "ByBlock" or a percentage "0..90".
+                let t = h.str("CETRANSPARENCY", "ByLayer");
+                if t.eq_ignore_ascii_case("ByBlock") {
+                    draftcraft_doc::Transparency::ByBlock
+                } else if t.eq_ignore_ascii_case("ByLayer") {
+                    draftcraft_doc::Transparency::ByLayer
+                } else {
+                    match t.trim_end_matches('%').trim().parse::<f64>() {
+                        Ok(p) if p.is_finite() && (0.0..=90.0).contains(&p) => draftcraft_doc::Transparency::Percent(p.round() as u8),
+                        _ => draftcraft_doc::Transparency::ByLayer,
+                    }
+                }
+            }
+        };
         Common {
             layer: h.str("CLAYER", "0"),
             color: draftcraft_color::Color::from_aci(h.i64("CECOLOR", 256) as i16),
@@ -277,6 +347,7 @@ impl Session {
             lineweight: draftcraft_doc::Lineweight::from_dxf(h.i64("CELWEIGHT", -1) as i16),
             ltscale: h.f64("CELTSCALE", 1.0),
             plot_style: h.str("CPLOTSTYLE", "ByLayer"),
+            transparency,
             ..Common::default()
         }
     }
@@ -309,6 +380,10 @@ impl Session {
         ) {
             common.thickness = Some(d.header.f64("THICKNESS", 0.0)).filter(|t| t.is_finite()).unwrap_or(0.0);
         }
+        // Field codes in new text are kept and their values shown (FIELD).
+        let mut kind = kind;
+        crate::fields::capture(self, &mut common, &mut kind);
+        let (common, kind) = self.to_ucs_plane(common, kind)?;
         let h = self.doc_mut()?.add(&space, common, kind)?;
         Ok(h)
     }

@@ -4,11 +4,15 @@
 //! invoked through `std::process::Command`.
 
 mod assets;
+mod family;
 mod ico;
 mod layers;
+mod packaging;
 mod parity;
 mod stats;
+mod upstream_sync;
 mod version;
+mod web_fonts;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -18,17 +22,29 @@ usage: cargo xtask <command>
 
 commands:
   assets          check that every icon/image/font/asset is attributed in ATTRIBUTION.md
+  family [--against FILE...]
+                  check that packaging/dev-family.json equals the copy in every sibling repository
+                  (fetched with `gh`, or the given local files); docs/app-identity.md
   layers          enforce the crate dependency layering (plan/architecture.md §3)
   wasm            cargo check --target wasm32-unknown-unknown for the wasm-safe crates
   test            cargo nextest run (cargo test without nextest) plus the doctests
   i18n            print the strings each interface language shows in English (never fails)
-  ci              fmt --check, clippy -D warnings, test, i18n, assets, layers, wasm (stops at first failure)
+  ci [--solids]   fmt --check, clippy -D warnings, test, i18n, assets, layers, upstream-sync check, wasm
+                  (stops at first failure);
+                  --solids: clippy and test with the 3D solids feature on, and the kernel's wasm check
   corpus [DIR] [--out DIR] [--keep-saved] [--same-format]
                   open -> save -> reopen every DXF/DWG of a real-file corpus (DIR, default
                   $DRAFTCRAFT_CORPUS_DIR or ../draftcraft-corpus) and write report.md + report.json
                   (default DIR/report); runs `draftcraft-cli roundtrip` in release mode
   stats [--exact] count tests and lines per crate (--exact: ask the test harness via `-- --list`)
   parity          recompute the AutoCAD menu-breadth checklist in docs/parity-checklist.md
+  web-fonts <craft-fonts checkout> <site dir>
+                  copy the interface fonts the web build downloads on demand into <site>/fonts
+                  and list them in <site>/index.html (the web deploy runs it after trunk build)
+  upstream-sync <rules|rename|commits|merge|vendor|check> [--upstream DIR] [--from SHA] [--to SHA]
+                  [--area model] [--path P]... [--write] [--json FILE] [--all]
+                  bring CADCraft's changes since the fork in as a three-way merge onto ours
+                  (docs/upstream-sync/model-sync-session.md; rules in docs/upstream-sync/rules.json)
   ico <out.ico> <in.png>...
                   pack square PNGs (<= 256 px) into a Windows .ico (see packaging/icons.sh)
 ";
@@ -38,15 +54,18 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     let result = match args.first().map(String::as_str) {
         Some("assets") => assets::run(&root()),
+        Some("family") => family::run(&root(), &rest),
         Some("layers") => cmd_layers(),
         Some("wasm") => cmd_wasm(),
-        Some("test") => cmd_test(),
+        Some("test") => cmd_test(&[]),
         Some("i18n") => cmd_i18n(),
-        Some("ci") => cmd_ci(),
+        Some("ci") => cmd_ci(rest.contains(&"--solids")),
         Some("corpus") => cmd_corpus(&rest),
         Some("stats") => stats::run(&root(), rest.contains(&"--exact")),
         Some("parity") => parity::run(&root()),
         Some("ico") => ico::run(&rest),
+        Some("upstream-sync") => upstream_sync::run(&root(), &rest),
+        Some("web-fonts") => web_fonts::run(&rest),
         Some("version") => version::run(&root(), &rest),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
@@ -147,6 +166,17 @@ fn cmd_wasm() -> Result<(), String> {
     run(c, &format!("cargo check --target wasm32-unknown-unknown --keep-going ({} crates)", set.len())).map_err(|e| format!("wasm check failed: {e}"))
 }
 
+/// The features `ci --solids` turns on: the 3D solids feature of every app (docs/solids.md).
+const SOLIDS_FEATURES: &str = "draftcraft/solids,draftcraft-cli/solids";
+
+/// The solids kernel checked for wasm32 (the web build keeps solids off, but the kernel must
+/// keep building there).
+fn cmd_wasm_solids() -> Result<(), String> {
+    let mut c = cargo();
+    c.args(["check", "--target", "wasm32-unknown-unknown", "-p", "draftcraft-solid", "--features", "kernel"]);
+    run(c, "cargo check --target wasm32-unknown-unknown -p draftcraft-solid --features kernel").map_err(|e| format!("solids wasm check failed: {e}"))
+}
+
 /// Whether `cargo nextest` is installed.
 fn has_nextest() -> bool {
     let mut c = cargo();
@@ -156,19 +186,20 @@ fn has_nextest() -> bool {
 
 /// Unit and integration tests (examples are not built) with nextest, or `cargo test` when
 /// nextest is missing, then the doctests, which nextest does not run.
-fn cmd_test() -> Result<(), String> {
+fn cmd_test(extra: &[&str]) -> Result<(), String> {
+    let more = extra.join(" ");
     let mut c = cargo();
     if has_nextest() {
-        c.args(["nextest", "run", "--workspace", "--lib", "--bins", "--tests"]);
-        run(c, "cargo nextest run --workspace --lib --bins --tests")?;
+        c.args(["nextest", "run", "--workspace", "--lib", "--bins", "--tests"]).args(extra);
+        run(c, &format!("cargo nextest run --workspace --lib --bins --tests {more}"))?;
     } else {
         eprintln!("note: cargo-nextest is not installed (cargo install cargo-nextest --locked); running cargo test");
-        c.args(["test", "--workspace", "--lib", "--bins", "--tests"]);
-        run(c, "cargo test --workspace --lib --bins --tests")?;
+        c.args(["test", "--workspace", "--lib", "--bins", "--tests"]).args(extra);
+        run(c, &format!("cargo test --workspace --lib --bins --tests {more}"))?;
     }
     let mut c = cargo();
-    c.args(["test", "--workspace", "--doc"]);
-    run(c, "cargo test --workspace --doc")
+    c.args(["test", "--workspace", "--doc"]).args(extra);
+    run(c, &format!("cargo test --workspace --doc {more}"))
 }
 
 /// The translation gap report (`draftcraft-ui-egui`'s ignored `i18n::tests::translation_gaps`).
@@ -183,9 +214,11 @@ fn cmd_i18n() -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_ci() -> Result<(), String> {
+fn cmd_ci(solids: bool) -> Result<(), String> {
     type Step = (&'static str, Box<dyn Fn() -> Result<(), String>>);
-    let steps: Vec<Step> = vec![
+    let extra: Vec<&'static str> = if solids { vec!["--features", SOLIDS_FEATURES] } else { Vec::new() };
+    let (clippy_extra, test_extra) = (extra.clone(), extra);
+    let mut steps: Vec<Step> = vec![
         (
             "fmt",
             Box::new(|| {
@@ -196,18 +229,22 @@ fn cmd_ci() -> Result<(), String> {
         ),
         (
             "clippy",
-            Box::new(|| {
+            Box::new(move || {
                 let mut c = cargo();
-                c.args(["clippy", "--workspace", "--all-targets", "--keep-going", "--", "-D", "warnings"]);
-                run(c, "cargo clippy --workspace --all-targets --keep-going -- -D warnings")
+                c.args(["clippy", "--workspace", "--all-targets", "--keep-going"]).args(&clippy_extra).args(["--", "-D", "warnings"]);
+                run(c, &format!("cargo clippy --workspace --all-targets --keep-going {} -- -D warnings", clippy_extra.join(" ")))
             }),
         ),
-        ("test", Box::new(cmd_test)),
+        ("test", Box::new(move || cmd_test(&test_extra))),
         ("i18n", Box::new(cmd_i18n)),
         ("assets", Box::new(|| assets::run(&root()))),
         ("layers", Box::new(cmd_layers)),
+        ("upstream-sync", Box::new(|| upstream_sync::ci_check(&root()))),
         ("wasm", Box::new(cmd_wasm)),
     ];
+    if solids {
+        steps.push(("wasm-solids", Box::new(cmd_wasm_solids)));
+    }
     let mut done = Vec::new();
     for (name, f) in &steps {
         eprintln!("\n=== ci: {name} ===");

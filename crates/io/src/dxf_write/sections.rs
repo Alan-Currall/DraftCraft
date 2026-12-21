@@ -3,12 +3,12 @@ use super::blocks::{arrow_block_entities, dim_block_entities, dim_block_plan, re
 use super::common::annotative_xdata;
 use super::ctx::{AssocObj, Ctx};
 use super::entity::{entity, hatch_reactors};
-use super::header::{code_page, header_vars};
+use super::header::{code_page, header_vars, model_ucs};
 use super::layout::{paper_views, record_head, sheet_first, table_head, vport_table};
 use super::objects::{draftcraft_fonts_name, group_obj, mleader_style_obj, scale_list, table_style_obj};
 use super::{
     Block, Color, DimStyle, DimVal, Drawing, Entity, EntityKind, EntityStore, Group, HVal, Handle, HashMap, Layout, MLeaderStyle, PageSetup, Space,
-    TableStyle, Tag, Vec2, Vec3, Version, W, dxf_ext,
+    TableStyle, Tag, Ucs, Vec2, Vec3, Version, W, dxf_ext,
 };
 
 struct TableWritePlan<'a> {
@@ -170,7 +170,8 @@ fn write_tables(w: &mut W, plan: TableWritePlan<'_>) -> HashMap<String, String> 
     // UCS: named user coordinate systems (DXF Reference, UCS).
     let th = table_head(w, "UCS", d.ucss.len());
     for u in &d.ucss {
-        record_head(w, "UCS", &th, "AcDbUCSTableRecord");
+        let h = record_head(w, "UCS", &th, "AcDbUCSTableRecord");
+        w.ucss.insert(u.name.to_ascii_uppercase(), h);
         w.s(2, &u.name);
         w.i(70, 0);
         w.p(10, u.origin);
@@ -180,6 +181,13 @@ fn write_tables(w: &mut W, plan: TableWritePlan<'_>) -> HashMap<String, String> 
         w.f(146, 0.0);
     }
     w.s(0, "ENDTAB");
+    // The active VPORT's named UCS (written before this table had handles).
+    for (i, name) in std::mem::take(&mut w.vport_ucs) {
+        let h = w.ucss.get(&name).cloned();
+        if let (Some(h), Some(t)) = (h, w.t.get_mut(i)) {
+            *t = Tag::s(345, h);
+        }
+    }
     let apps = ["ACAD", dxf_ext::APP, "AcadAnnotative", dxf_ext::LAYER_TRANSPARENCY_APP, dxf_ext::LAYER_DESCRIPTION_APP];
     let th = table_head(w, "APPID", apps.len());
     for app in apps {
@@ -252,8 +260,16 @@ fn write_dimstyles(w: &mut W, d: &Drawing, cx: &mut Ctx, version: Version) {
         w.i(70, 0);
         let v = serde_json::to_value(s).unwrap_or_default();
         let defaults = serde_json::to_value(DimStyle::default()).unwrap_or_default();
-        let mut newer =
-            W { t: Vec::new(), next: 0, pstyles: HashMap::new(), layers: HashMap::new(), reactors: HashMap::new(), taken: Default::default() };
+        let mut newer = W {
+            t: Vec::new(),
+            next: 0,
+            pstyles: HashMap::new(),
+            layers: HashMap::new(),
+            ucss: HashMap::new(),
+            vport_ucs: Vec::new(),
+            reactors: HashMap::new(),
+            taken: Default::default(),
+        };
         for (field, code, kind) in dxf_ext::DIM_CODES {
             let Some(enc) = v.get(*field).and_then(|x| cx.encode(*kind, x)) else { continue };
             // DIMPOST is written even when empty: a reader that defaults a missing one to "<>"
@@ -314,7 +330,7 @@ fn write_header(w: &mut W, d: &Drawing, version: Version) -> usize {
         w.s(9, "$EXTMAX");
         w.p(10, ext.max.to3(0.0));
     }
-    header_vars(w, d);
+    header_vars(w, d, version);
     let seed_pos = w.t.len();
     w.s(9, "$HANDSEED");
     w.s(5, "0");
@@ -405,6 +421,8 @@ struct LayoutWriteData<'a> {
     flags: i64,
     page: &'a PageSetup,
     view: Option<(Vec2, f64)>,
+    /// The layout's current UCS (none for model space, whose UCS is in the header).
+    ucs: Option<&'a Ucs>,
     /// The layout's limits as read (`None`: the default 0,0 to 12,9).
     limits: Option<(Vec2, Vec2)>,
 }
@@ -486,12 +504,21 @@ fn layout_obj(w: &mut W, context: LayoutWriteContext<'_>, data: LayoutWriteData<
     w.p(12, Vec3::ZERO);
     w.p(14, Vec3::ZERO);
     w.p(15, Vec3::ZERO);
+    // The layout's current UCS: origin, X and Y axes, orthographic type, then (after the
+    // block record) the named UCS it is. Usable by the rule the reader applies, so what is
+    // written reads back.
+    let u = data.ucs.filter(|u| u.origin.is_finite() && dxf_ext::usable_axes(u.x_axis, u.y_axis));
     w.f(146, 0.0);
-    w.p(13, Vec3::ZERO);
-    w.p(16, Vec3::new(1.0, 0.0, 0.0));
-    w.p(17, Vec3::new(0.0, 1.0, 0.0));
+    w.p(13, u.map_or(Vec3::ZERO, |u| u.origin));
+    w.p(16, u.map_or(Vec3::new(1.0, 0.0, 0.0), |u| u.x_axis));
+    w.p(17, u.map_or(Vec3::new(0.0, 1.0, 0.0), |u| u.y_axis));
     w.i(76, 0);
     w.s(330, brh);
+    // The named UCS it is, only while its frame is still that record's (as for model space).
+    let named = u.and_then(|u| dxf_ext::named_ucs(&d.ucss, &u.name, u.origin, u.x_axis, u.y_axis));
+    if let Some(h) = named.and_then(|u| w.ucss.get(&u.name.to_ascii_uppercase())).cloned() {
+        w.s(345, h);
+    }
     // The saved paper-space view (centre, height) as DraftCraft xdata.
     if let Some((c, height)) = view.filter(|(c, v)| c.x.is_finite() && c.y.is_finite() && v.is_finite()) {
         w.s(1001, dxf_ext::APP);
@@ -551,7 +578,17 @@ fn write_layout_objects(w: &mut W, plan: &ObjectWritePlan<'_>) {
     layout_obj(
         w,
         LayoutWriteContext { drawing: d, dictionary: layout_dict },
-        LayoutWriteData { handle: model_layout, name: "Model", tab: 0, block_record: ms_br, flags: 1, page: &model_page, view: None, limits: None },
+        LayoutWriteData {
+            handle: model_layout,
+            name: "Model",
+            tab: 0,
+            block_record: ms_br,
+            flags: 1,
+            page: &model_page,
+            view: None,
+            ucs: None,
+            limits: None,
+        },
     );
     for (i, (_, brh, l)) in ps_brs.iter().enumerate() {
         let h = layout_handles.get(i).cloned().unwrap_or_default();
@@ -566,6 +603,7 @@ fn write_layout_objects(w: &mut W, plan: &ObjectWritePlan<'_>) {
                 flags: 1,
                 page: &l.page,
                 view: l.view,
+                ucs: l.ucs.as_ref(),
                 limits: l.limits,
             },
         );
@@ -660,7 +698,7 @@ fn write_style_objects(w: &mut W, plan: &ObjectWritePlan<'_>, mleader_dict: &str
         mleader_style_obj(w, s, h, mleader_dict, byblock_ltype.as_deref(), cx.style(&s.text_style));
     }
     // Multiline styles.
-    w.t.extend(crate::dxf_mline::objects(&cx.mlines, root_dict));
+    w.t.extend(crate::dxf_mline::objects(&cx.mlines, root_dict, &plan.d.header.str("CMLSTYLE", "")));
     // Table styles.
     w.s(0, "DICTIONARY");
     w.s(5, table_style_dict.clone());
@@ -718,6 +756,46 @@ fn write_named_objects(w: &mut W, plan: &ObjectWritePlan<'_>) {
     scale_list(w, scales, scale_dict, root_dict);
 }
 
+/// Each 3D solid's extension dictionary and its record of the exact body (`solid_file`).
+fn write_solid_records(w: &mut W, d: &Drawing, cx: &Ctx) {
+    let stores = std::iter::once(&d.model).chain(d.layouts.iter().map(|l| &l.entities)).chain(d.blocks.values().map(|b| &b.entities));
+    let mut solids: Vec<(&Entity, &draftcraft_doc::Solid3d)> = Vec::new();
+    for st in stores {
+        for e in st.iter() {
+            if let EntityKind::Solid3d(so) = &e.kind {
+                solids.push((e, so));
+            }
+        }
+    }
+    for (e, so) in solids {
+        let Some((xdict, rec)) = cx.solids.get(&e.handle) else { continue };
+        let eh = e.handle.hex();
+        w.s(0, "DICTIONARY");
+        w.s(5, xdict.clone());
+        w.group("ACAD_REACTORS", 330, &[&eh]);
+        w.s(330, eh);
+        w.s(100, "AcDbDictionary");
+        w.i(280, 1);
+        w.i(281, 1);
+        w.s(3, crate::solid_file::KEY);
+        w.s(360, rec.clone());
+        w.s(0, "XRECORD");
+        w.s(5, rec.clone());
+        w.group("ACAD_REACTORS", 330, &[xdict]);
+        w.s(330, xdict.clone());
+        w.s(100, "AcDbXrecord");
+        w.i(280, 1);
+        let parts = crate::solid_file::meshes(so);
+        for (code, v) in crate::solid_file::record_groups(so, &parts) {
+            match v {
+                crate::solid_file::Value::S(s) => w.s(code, s),
+                crate::solid_file::Value::I(i) => w.i(code, i),
+                crate::solid_file::Value::F(f) => w.f(code, f),
+            }
+        }
+    }
+}
+
 fn write_associative_objects(w: &mut W, cx: &Ctx) {
     // Dimension associativity: extension dictionary + DIMASSOC per dimension.
     let mut assoc: Vec<(&Handle, &AssocObj)> = cx.assoc.iter().collect();
@@ -773,6 +851,7 @@ fn write_objects(w: &mut W, plan: ObjectWritePlan<'_>) {
     write_style_objects(w, &plan, &mleader_dict, &mleader_handles);
     write_named_objects(w, &plan);
     write_associative_objects(w, plan.cx);
+    write_solid_records(w, plan.d, plan.cx);
     write_layout_objects(w, &plan);
     // Raster image definitions.
     w.t.extend(crate::dxf_image::objects(&plan.cx.images, plan.root_dict));
@@ -946,9 +1025,19 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
         .flat_map(|s| s.iter())
         .chain(d.blocks.values().flat_map(|b| b.entities.iter()))
         .map(|e| e.handle.0)
-        .filter(|&h| h >= next)
+        // All of them, not only those above `next`: past the top of the range the numbering
+        // wraps into the reserved band, below `next`, where the drawing's own handles can sit.
         .collect();
-    let mut w = W { t: Vec::new(), next, pstyles: HashMap::new(), layers: HashMap::new(), reactors: hatch_reactors(d), taken };
+    let mut w = W {
+        t: Vec::new(),
+        next,
+        pstyles: HashMap::new(),
+        layers: HashMap::new(),
+        ucss: HashMap::new(),
+        vport_ucs: Vec::new(),
+        reactors: hatch_reactors(d),
+        taken,
+    };
     // Pre-allocate handles for block records.
     let paper_layouts = d.paper_space_layouts();
     let ms_br = w.h();
@@ -983,10 +1072,17 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
     let mut arrow_defs = arrow_block_definitions(d, &every, &user_blocks, &mut w, &mut cx);
     let mut table_defs = table_block_definitions(d, &every, &mut w, &mut cx);
     // Image definitions (IMAGEDEF objects) of raster images anywhere in the drawing.
-    cx.images = crate::dxf_image::plan(every.iter().copied(), || w.h());
+    cx.images = crate::dxf_image::plan(every.iter().copied(), &d.foreign.unused_images, || w.h());
     cx.underlays = crate::dxf_underlay::plan(every.iter().copied(), || w.h());
     cx.mlines = crate::dxf_mline::plan(d, every.iter().copied(), || w.h());
     plan_dimension_associations(d, &all_spaces, &mut w, &mut cx);
+    for e in &every {
+        if let EntityKind::Solid3d(so) = &e.kind
+            && !so.body.is_empty()
+        {
+            cx.solids.insert(e.handle, (w.h(), w.h()));
+        }
+    }
     let default_table_style = [TableStyle::default()];
     let table_styles: &[TableStyle] = if d.table_styles.is_empty() { &default_table_style } else { &d.table_styles };
     cx.table_styles = table_styles.iter().map(|s| (s.name.clone(), w.h())).collect();
@@ -1005,6 +1101,10 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
     if let Some(name) = d.header.get("CMLEADERSTYLE").and_then(HVal::as_str) {
         xrecords.push((dxf_ext::MLEADER_STYLE_KEY, w.h(), vec![name.to_string()]));
     }
+    let ucs_name = model_ucs(d).name;
+    if !ucs_name.is_empty() {
+        xrecords.push((dxf_ext::UCS_NAME_KEY, w.h(), vec![ucs_name]));
+    }
     if let Some(chunks) = dxf_ext::constraint_chunks(&d.constraints, &d.parametric) {
         xrecords.push((dxf_ext::CONSTRAINTS_KEY, w.h(), chunks));
     }
@@ -1020,10 +1120,17 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
     // The annotation scale list: the ACAD_SCALELIST dictionary of SCALE objects.
     let scale_dict = w.h();
     let scales: Vec<(&draftcraft_doc::AnnoScale, String)> = d.scales.iter().filter(|s| s.is_valid()).map(|s| (s, w.h())).collect();
-    // Plot style names used by layers and objects (Normal always), each a placeholder object.
+    // Plot style names (Normal always): the file's, then those layers and objects use, each a
+    // placeholder object.
     let pstyle_dict = w.h();
     let mut pstyle_names: Vec<String> = vec![draftcraft_doc::NORMAL_STYLE.to_string()];
-    let named = d.layers.iter().map(|l| l.plot_style.as_str()).chain(every.iter().map(|e| e.common.plot_style.as_str()));
+    let named = d
+        .foreign
+        .plot_style_names
+        .iter()
+        .map(String::as_str)
+        .chain(d.layers.iter().map(|l| l.plot_style.as_str()))
+        .chain(every.iter().map(|e| e.common.plot_style.as_str()));
     for n in named {
         let n = n.trim();
         let logical = n.is_empty() || n.eq_ignore_ascii_case("bylayer") || n.eq_ignore_ascii_case("byblock");
@@ -1056,6 +1163,7 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
         if let Some(b) = blk {
             w.i(70, i64::from(b.units));
             w.i(280, i64::from(b.explodable));
+            w.i(281, i64::from(b.scale_uniformly));
             if let Some(a) = &b.array {
                 w.s(1001, dxf_ext::APP);
                 w.xdata(dxf_ext::array_xdata(a));
@@ -1125,8 +1233,7 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
     // Generated geometry entities (dimension, arrowhead and table blocks) need handles.
     for (_, _, ents) in dim_defs.iter_mut().chain(arrow_defs.iter_mut()).chain(table_defs.iter_mut()) {
         for e in ents.iter_mut().filter(|e| e.handle.0 == 0) {
-            e.handle = Handle(w.next);
-            w.next = w.next.saturating_add(1);
+            e.handle = Handle(w.next_handle());
         }
     }
     for (n, h, ents) in &dim_defs {

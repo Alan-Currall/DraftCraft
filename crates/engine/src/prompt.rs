@@ -31,12 +31,13 @@ impl Accept {
 /// [Truecolor/COlorbook] <BYLAYER>:". A prompt asking for something else besides its keywords has
 /// it: "Enter block name or [?]:", "Specify insertion base point or [Basepoint/…]:". Read from
 /// AutoCAD's command line over measured runs, where no prompt was written both ways.
-const NO_OR: [&str; 28] = [
+const NO_OR: [&str; 29] = [
     "Bring to front",
     "Calculate rectangle dimensions based on",
     "Choose mode for selected object conversion",
     "Create annotative block",
     "Enter a configuration option",
+    "Enter a dimension style option",
     "Enter a plotting preference",
     "Enter an annotation option",
     "Enter an option",
@@ -61,6 +62,13 @@ const NO_OR: [&str; 28] = [
     "Use landing",
     "Viewport View Locking",
 ];
+
+/// The part of a solid a point prompt picks: the edge or the face nearest the click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum SubObject {
+    Edge,
+    Face,
+}
 
 /// A prompt shown on the command line.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -98,19 +106,45 @@ pub struct Prompt {
     /// pointer boxes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub distance: bool,
+    /// The prompt asks for a height above the last point (a solid's height): in a 3D view the
+    /// cursor's height there is the answer, entered as a number ([`Input::Text`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vertical: bool,
+    /// The point answers by picking the edge or face of a solid nearest to it: the 3D view
+    /// lights that part up under the cursor and takes a click only on one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub: Option<SubObject>,
     /// The prompt picks one object whatever it says: an AutoLISP `entsel`/`nentsel`, whose message
     /// the routine writes, so it cannot be read for the word "Select" (#1598).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub picks_one: bool,
 }
 
-/// Parse `@distance<angle` (relative polar), returning `(distance, angle in radians)`.
+/// Parse `@distance<angle` (relative polar), returning `(distance, angle in radians)`. The
+/// world-relative forms `@*distance<angle` and `*@distance<angle` measure the angle in the WCS.
 /// Returns `None` for any other form.
 pub fn parse_polar_text(text: &str, angles: &crate::units::AngleSettings) -> Option<(f64, f64)> {
-    let body = text.trim().strip_prefix('@')?; // relative form only
+    let t = text.trim();
+    let (mut world, t) = match t.strip_prefix('*') {
+        Some(r) => (true, r.trim_start()),
+        None => (false, t),
+    };
+    let body = t.strip_prefix('@')?.trim(); // relative form only
+    let body = match body.strip_prefix('*') {
+        Some(r) => {
+            world = true;
+            r.trim_start()
+        }
+        None => body,
+    };
+    let angles = if world { angles.world() } else { *angles };
     let (d, a) = body.split_once('<')?;
-    let dist = d.trim().parse::<f64>().ok()?;
-    let angle = angles.amount(a.trim())?;
+    // Read as `parse_point_in` reads it, fractions (`1/2`) included.
+    let dist = crate::units::parse_distance(d)?;
+    // The direction `@d<a` draws along, as `parse_point_in` reads it (ANGBASE, ANGDIR and the
+    // UCS applied): a world angle.
+    let a = a.trim();
+    let angle = if a.starts_with('<') { angles.direction(&format!("<{a}"))? } else { angles.direction(a)? };
     (dist.is_finite() && angle.is_finite()).then_some((dist, angle))
 }
 
@@ -157,6 +191,16 @@ impl Prompt {
     /// Asks for a distance from the base (the `distance` field).
     pub fn distance(mut self) -> Self {
         self.distance = true;
+        self
+    }
+    /// Picks an edge or a face of a solid (the `sub` field).
+    pub fn picks_part(mut self, s: SubObject) -> Self {
+        self.sub = Some(s);
+        self
+    }
+    /// Asks for a height above the last point (the `vertical` field).
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
         self
     }
     /// Accept deferred tangent/perpendicular snaps (the `deferred` field).
@@ -291,6 +335,12 @@ pub trait Interactive: Send {
     fn editing_mtext(&self) -> Option<draftcraft_doc::MText> {
         None
     }
+    /// The text [`Interactive::editing_mtext`] gives is single-line text (TEXT, an attribute
+    /// definition) edited in place: the editor shows no formatting toolbar
+    /// or ruler and hands back plain text.
+    fn editing_single_line(&self) -> bool {
+        false
+    }
     /// What the drawing area shows in place of the drawing while the command runs (DVIEW draws
     /// only its preview set); `None` shows the drawing.
     fn display_only(&self, _s: &Session) -> Option<DisplayOnly> {
@@ -333,14 +383,31 @@ pub fn parse_point(text: &str, last: Vec2) -> Option<Vec2> {
 /// `parse_point` with polar angles read per `angles` (AUNITS, ANGBASE, ANGDIR); `d<<a` and
 /// `d<<<a` measure from +X counterclockwise (in degrees and in AUNITS).
 pub fn parse_point_with(text: &str, last: Vec2, angles: &crate::units::AngleSettings) -> Option<Vec2> {
+    parse_point_in(text, last, angles, &crate::ucs::UcsFrame::WORLD)
+}
+
+/// `parse_point_with` in a UCS: coordinates are UCS coordinates (`x,y` from its origin along its
+/// axes, `@dx,dy` along its axes), and polar angles are measured as `angles` says (which carries
+/// the UCS rotation, [`crate::units::AngleSettings::ucs`]). A `*` prefix reads the point in
+/// world coordinates instead. `last` and the result are world points.
+pub fn parse_point_in(text: &str, last: Vec2, angles: &crate::units::AngleSettings, ucs: &crate::ucs::UcsFrame) -> Option<Vec2> {
     let t = text.trim();
     if t.is_empty() {
         return None;
     }
-    let t = t.strip_prefix('*').map_or(t, str::trim_start);
+    let (mut world, t) = match t.strip_prefix('*') {
+        Some(r) => (true, r.trim_start()),
+        None => (false, t),
+    };
     let (rel, body) = if let Some(b) = t.strip_prefix('@') {
         let b = b.trim();
-        (true, b.strip_prefix('*').map_or(b, str::trim_start))
+        match b.strip_prefix('*') {
+            Some(r) => {
+                world = true;
+                (true, r.trim_start())
+            }
+            None => (true, b),
+        }
     } else if let Some(b) = t.strip_prefix('#') {
         (false, b.trim())
     } else {
@@ -349,11 +416,15 @@ pub fn parse_point_with(text: &str, last: Vec2, angles: &crate::units::AngleSett
     if rel && body.is_empty() {
         return Some(last);
     }
+    let (frame, angles) = if world { (crate::ucs::UcsFrame::WORLD, angles.world()) } else { (*ucs, *angles) };
+    // `p`: a world displacement (polar, whose angle already says the UCS's direction), or UCS
+    // coordinates (`x,y`).
     let p = if let Some((d, a)) = body.split_once('<') {
         let dist = crate::units::parse_distance(d)?;
         // `d<<a` / `d<<<a`: the override prefixes keep their `<<` / `<<<`.
         let ang = if a.starts_with('<') { angles.direction(&format!("<{a}"))? } else { angles.direction(a)? };
-        Vec2::from_angle(ang) * dist
+        let v = Vec2::from_angle(ang) * dist;
+        if rel { last + v } else { frame.origin.xy() + v }
     } else {
         let parts: Vec<&str> = body.split(',').collect();
         if parts.len() < 2 || parts.len() > 3 {
@@ -364,15 +435,45 @@ pub fn parse_point_with(text: &str, last: Vec2, angles: &crate::units::AngleSett
         if let Some(z) = parts.get(2) {
             crate::units::parse_distance(z)?;
         }
-        Vec2::new(x, y)
+        let v = Vec2::new(x, y);
+        if rel { last + frame.vec_to_wcs(v) } else { frame.to_wcs(v) }
     };
-    let r = if rel { last + p } else { p };
-    r.is_finite().then_some(r)
+    p.is_finite().then_some(p)
+}
+
+/// The Z of a point typed with three coordinates: `x,y,z` gives `z`, `@dx,dy,dz` gives
+/// `last_z + dz`; `None` for any other point.
+pub fn typed_z(text: &str, last_z: f64) -> Option<f64> {
+    let t = text.trim();
+    let t = t.strip_prefix('*').map_or(t, str::trim_start);
+    let (rel, body) = match t.strip_prefix('@') {
+        Some(b) => (true, b.trim()),
+        None => (false, t.strip_prefix('#').unwrap_or(t).trim()),
+    };
+    let body = body.strip_prefix('*').map_or(body, str::trim_start);
+    if body.contains('<') {
+        return None;
+    }
+    let parts: Vec<&str> = body.split(',').collect();
+    let z = crate::units::parse_distance(parts.get(2).filter(|_| parts.len() == 3)?)?;
+    let z = if rel { last_z + z } else { z };
+    z.is_finite().then_some(z)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_heights() {
+        assert_eq!(typed_z("1,2,3", 9.0), Some(3.0));
+        assert_eq!(typed_z("@1,2,3", 9.0), Some(12.0));
+        assert_eq!(typed_z("#1,2,-4", 9.0), Some(-4.0));
+        assert_eq!(typed_z("1,2", 9.0), None);
+        assert_eq!(typed_z("5<30", 9.0), None);
+        assert_eq!(typed_z("1,2,x", 9.0), None);
+        assert_eq!(typed_z("1,2,1e400", 9.0), None);
+    }
 
     #[test]
     fn points() {
