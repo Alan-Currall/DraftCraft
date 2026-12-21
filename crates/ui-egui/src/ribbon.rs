@@ -1053,14 +1053,32 @@ fn text_w(p: &egui::Painter, s: &str) -> f32 {
 /// then shows that tool's picture and name and runs it when its main part is clicked.
 pub type Picks = std::collections::BTreeMap<String, String>;
 
+/// Whether a split button takes on the tool last picked from its list: only when the list offers
+/// the button's own tool as well, so that picking it again brings the button back. Dimension (DIM),
+/// Measure (MEASUREGEOM) and Visual Styles (VSCURRENT) don't list their own tool: they keep
+/// showing and running it, or one pick would take it off the ribbon for good.
+fn follows(btn: &Btn) -> bool {
+    btn.more.iter().any(|(_, cmd, _)| *cmd == btn.cmd)
+}
+
 /// A split button as it shows now: the tool picked from its list last (its icon, command and
-/// label) once there is one, and whether that is so. A pick the list no longer offers is ignored.
+/// label) once there is one, and whether that is so. A pick the list no longer offers is ignored,
+/// and so is any pick for a button that keeps its own tool ([`follows`]).
 fn shown(btn: &Btn, picks: &Picks) -> (Btn, bool) {
-    let picked = picks.get(btn.cmd).and_then(|c| btn.more.iter().find(|(_, cmd, _)| *cmd != SEP.1 && cmd.eq_ignore_ascii_case(c) && known(cmd)));
+    let picked = picks
+        .get(btn.cmd)
+        .filter(|_| follows(btn))
+        .and_then(|c| btn.more.iter().find(|(_, cmd, _)| *cmd != SEP.1 && cmd.eq_ignore_ascii_case(c) && known(cmd)));
     match picked {
         Some(&(icon, cmd, label)) => (Btn { icon, cmd, label, more: btn.more }, true),
         None => (*btn, false),
     }
+}
+
+/// The pick to remember when `tool` is chosen from the list of the split button `own` (as it is
+/// defined, before [`shown`]): none for a button that keeps its own tool ([`follows`]).
+fn pick_of(own: &Btn, tool: &'static str) -> Option<(&'static str, &'static str)> {
+    follows(own).then_some((own.cmd, tool))
 }
 
 /// Remember the tool picked from a split button's list (and keep the list's first tool, which is
@@ -2003,7 +2021,7 @@ fn paint_lit(p: &egui::Painter, r: Rect) {
 
 fn large_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, br: Rect, btn: &Btn, id: egui::Id, out: &mut Out) {
     let t = Tokens::get();
-    let own = btn.cmd;
+    let own = *btn;
     let (btn, picked) = shown(btn, &app.ui.ribbon_picks);
     let btn = &btn;
     let enabled = known(btn.cmd);
@@ -2028,7 +2046,7 @@ fn large_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, br: Rect, bt
         egui::Popup::menu(&mresp).show(|ui| {
             if let Some(c) = tool_menu(ui, btn.more) {
                 out.command = Some(c);
-                out.pick = Some((own, c));
+                out.pick = pick_of(&own, c);
             }
         });
     }
@@ -2055,7 +2073,7 @@ fn large_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, br: Rect, bt
 #[allow(clippy::too_many_arguments)]
 fn small_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, btn: &Btn, labelled: bool, id: egui::Id, out: &mut Out) {
     let t = Tokens::get();
-    let own = btn.cmd;
+    let own = *btn;
     let (btn, picked) = shown(btn, &app.ui.ribbon_picks);
     let btn = &btn;
     let enabled = known(btn.cmd);
@@ -2094,7 +2112,7 @@ fn small_button(app: &CadApp, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, btn
         egui::Popup::menu(&aresp).show(|ui| {
             if let Some(c) = tool_menu(ui, btn.more) {
                 out.command = Some(c);
-                out.pick = Some((own, c));
+                out.pick = pick_of(&own, c);
             }
         });
     }
@@ -2601,6 +2619,56 @@ mod tests {
         picks.clear();
         picks.insert("arc".into(), "arc.sce".into());
         assert!(!shown(&circle, &picks).1);
+        assert_eq!(pick_of(&circle, "circle.ttr"), Some(("circle", "circle.ttr")), "a pick from its list is remembered");
+    }
+
+    /// Dimension runs DIM and lists only the dimension types: a pick from that list runs once, is
+    /// not remembered, and a saved one is ignored, so DIM never leaves the ribbon. Linear, with the
+    /// same list, lists its own tool and takes on the pick.
+    #[test]
+    fn a_split_button_whose_list_lacks_its_own_tool_keeps_it() {
+        let dimension = d(Icon::DimLinear, "dim", "Dimension", DIM_MORE);
+        let linear = d(Icon::DimLinear, "dimlinear", "Linear", DIM_MORE);
+        assert!(!follows(&dimension) && follows(&linear));
+        assert_eq!(pick_of(&dimension, "dimaligned"), None);
+        assert_eq!(pick_of(&linear, "dimaligned"), Some(("dimlinear", "dimaligned")));
+        let picks = Picks::from([("dim".to_string(), "dimaligned".to_string()), ("dimlinear".to_string(), "dimaligned".to_string())]);
+        let (shown_dim, picked) = shown(&dimension, &picks);
+        assert!(!picked && shown_dim.cmd == "dim" && shown_dim.label == "Dimension");
+        let (shown_linear, picked) = shown(&linear, &picks);
+        assert!(picked && shown_linear.cmd == "dimaligned" && shown_linear.label == "Aligned");
+    }
+
+    /// Every split button on the ribbon takes on the tool last picked from its list, except those
+    /// whose list lacks their own tool. A new split button lands here when its list leaves its own
+    /// tool out, so that this is a choice.
+    #[test]
+    fn only_dimension_measure_and_visual_styles_keep_their_own_tool() {
+        let mut keep: Vec<&str> = Vec::new();
+        for tab in tabs().chain(context::CONTEXT_TABS) {
+            for panel in tab.panels {
+                for col in panel.cols {
+                    let btns: Vec<&Btn> = match col {
+                        Large(b) => vec![b],
+                        Small(bs) | Icons(bs) => bs.iter().collect(),
+                        Layers(rows, labelled) => rows.iter().flat_map(|r| r.iter()).chain(labelled.iter()).collect(),
+                        Props => Vec::new(),
+                    };
+                    for b in btns.into_iter().filter(|b| !b.more.is_empty() && !follows(b)) {
+                        if !keep.contains(&b.cmd) {
+                            keep.push(b.cmd);
+                        }
+                    }
+                }
+            }
+        }
+        keep.sort_unstable();
+        let mut expected = vec!["dim", "measuregeom"];
+        if cfg!(feature = "solids") {
+            expected.push("vscurrent");
+        }
+        expected.sort_unstable();
+        assert_eq!(keep, expected);
     }
 
     #[test]

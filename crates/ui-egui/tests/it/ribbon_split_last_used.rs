@@ -21,7 +21,11 @@ fn harness(app: CadApp) -> Harness<'static, CadApp> {
 fn new_app() -> CadApp {
     let mut s = draftcraft_engine::Session::new();
     s.open_drawing(draftcraft_engine::doc::Drawing::new_metric(), "T", None);
-    CadApp::new(s, Services::default())
+    let mut app = CadApp::new(s, Services::default());
+    // No menu bar (on by default off macOS): its Dimension menu is not the ribbon's Dimension
+    // button, which the tests find by its label.
+    app.ui.in_window_menu = false;
+    app
 }
 
 /// Whether a ribbon button (or two, for a split one) carries `label`.
@@ -60,6 +64,29 @@ fn a_split_button_shows_and_runs_the_tool_last_picked() {
     main.click();
     h.run();
     assert_eq!(running(&h), "circle.2p", "the main part repeats the pick");
+}
+
+/// Dimension runs DIM and lists only the dimension types, not DIM: a tool picked from its list
+/// runs once, and the button stays Dimension, still running DIM.
+#[test]
+fn dimension_keeps_running_dim_after_a_pick_from_its_list() {
+    let mut h = harness(new_app());
+    let lower = h.get_all_by_label("Dimension").max_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
+    lower.click();
+    h.run_steps(4);
+    // A list entry is named with its command too ("Aligned\nDIMALIGNED").
+    h.get_by_label_contains("Aligned").click();
+    h.run_steps(4);
+    assert_eq!(running(&h), "dimaligned", "the picked tool runs");
+    assert!(h.state().ui.ribbon_picks.is_empty(), "nothing is remembered for Dimension");
+
+    h.state_mut().session.cancel();
+    h.run();
+    assert!(!has(&h, "Aligned"), "the button keeps its own name");
+    let main = h.get_all_by_label("Dimension").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
+    main.click();
+    h.run();
+    assert_eq!(running(&h), "dim", "the button still runs DIM");
 }
 
 #[test]
