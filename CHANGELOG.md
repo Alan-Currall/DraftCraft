@@ -11,6 +11,12 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+### New
+- Classic toolbars have flyouts: a button with a small triangle in its corner holds related tools, such as Circle's eight ways of drawing a circle, Rectangle and Polygon, Ellipse and Elliptical Arc, or Trim and Extend. Click the triangle, or press and hold the button, to open the list; the tool you pick runs and the button shows it from then on, also after DraftCraft restarts. A flyout offers the same tools as the ribbon's button for that tool.
+- In Customize User Interface you can add a flyout to a toolbar, remove it, or turn on Use Own Button so it always shows its first tool.
+- In Customize User Interface you can choose how each ribbon button with a drop-down list behaves: Split Follow shows the tool you last picked, Split always shows its own tool, and Drop Down opens the list wherever you click it. Reset to Default brings a button's usual behaviour back.
+- Clear Remembered Picks in Customize User Interface makes every ribbon button and toolbar flyout show its own tool again.
+
 ### Improved
 - A ribbon button with a drop-down list, such as Circle, Arc, Rectangle, Trim, Fillet or Array, now shows the tool you last picked from its list, and clicking the button runs that tool again; each button keeps its pick when DraftCraft restarts. Dimension, Measure and Visual Styles still show and run their own command.
 

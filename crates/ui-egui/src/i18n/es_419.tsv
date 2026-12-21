@@ -2183,3 +2183,18 @@
 	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	La línea de comandos muestra solo el dibujo, la línea de comandos y la barra de estado. Para recuperar las barras de herramientas, escriba WORKSPACE en la línea de comandos, presione Enter e ingrese Dibujo 2D o Clásico. También puede hacer clic en Espacio de trabajo en la barra de estado.
 	Switch	Cambiar
 	Enter workspace name	Escriba el nombre del espacio de trabajo
+	Split Follow	Dividir y seguir
+	Split	Dividir
+	Drop Down	Lista desplegable
+	Ribbon Split Buttons	Botones divididos de la cinta
+	Reset Split Buttons	Restablecer botones divididos
+	Clear Remembered Picks	Borrar selecciones recordadas
+	Split buttons and flyouts show their own tool again.	Los botones divididos y las barras desplegables vuelven a mostrar su propia herramienta.
+	Flyouts	Barras desplegables
+	Use Own Button	Usar botón propio
+	The button always shows the list's first tool instead of the one picked last.	El botón siempre muestra la primera herramienta de la lista en lugar de la última elegida.
+	Add Flyout	Agregar barra desplegable
+	{tool} flyout	Barra desplegable de {tool}
+	Copies objects in rows and columns	Copia objetos en filas y columnas
+	Copies objects along a path	Copia objetos a lo largo de una trayectoria
+	Copies objects around a center point	Copia objetos alrededor de un punto central
