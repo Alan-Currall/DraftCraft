@@ -382,62 +382,62 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     }
     let top_start = pos.y - st.top;
     let fill = if settings.opaque { t.panel } else { t.panel.gamma_multiply(0.55) };
-    let area =
-        egui::Area::new(egui::Id::unique("mtext_editor_area")).order(egui::Order::Foreground).fixed_pos(pos2(pos.x, top_start)).show(ctx, |ui| {
-            egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.0, t.accent)).inner_margin(egui::Margin::same(0)).show(ui, |ui| {
-                ui.set_width(width);
-                let y0 = ui.cursor().top();
-                // The grip strip along the top moves the box out of the way of the drawing.
-                let (grip, resp) = ui.allocate_exact_size(vec2(width, 8.0), Sense::drag());
-                let dots = if resp.hovered() || resp.dragged() { t.text } else { t.text_dim };
-                for i in -2..=2 {
-                    ui.painter().circle_filled(grip.center() + vec2(i as f32 * 6.0, 0.0), 1.2, dots);
+    let area = egui::Area::new(egui::Id::unique("mtext_editor_area")).order(egui::Order::Foreground).fixed_pos(pos2(pos.x, top_start));
+    let shown = area.show(ctx, |ui| {
+        egui::Frame::NONE.fill(fill).stroke(Stroke::new(1.0, t.accent)).inner_margin(egui::Margin::same(0)).show(ui, |ui| {
+            ui.set_width(width);
+            let y0 = ui.cursor().top();
+            // The grip strip along the top moves the box out of the way of the drawing.
+            let (grip, resp) = ui.allocate_exact_size(vec2(width, 8.0), Sense::drag());
+            let dots = if resp.hovered() || resp.dragged() { t.text } else { t.text_dim };
+            for i in -2..=2 {
+                ui.painter().circle_filled(grip.center() + vec2(i as f32 * 6.0, 0.0), 1.2, dots);
+            }
+            let resp = resp.on_hover_text(crate::tl!("Drag to move the text editor")).on_hover_cursor(egui::CursorIcon::Grab);
+            if resp.dragged() {
+                st.offset += resp.drag_delta();
+            }
+            if !single {
+                if settings.toolbar {
+                    toolbar(ui, &mut st, base_h);
                 }
-                let resp = resp.on_hover_text(crate::tl!("Drag to move the text editor")).on_hover_cursor(egui::CursorIcon::Grab);
-                if resp.dragged() {
-                    st.offset += resp.drag_delta();
+                if settings.ruler {
+                    ruler(ui, &mut st, px, width, base_h);
                 }
-                if !single {
-                    if settings.toolbar {
-                        toolbar(ui, &mut st, base_h);
-                    }
-                    if settings.ruler {
-                        ruler(ui, &mut st, px, width, base_h);
-                    }
+            }
+            if pad > 0.0 {
+                ui.add_space(pad);
+            }
+            st.top = ui.cursor().top() - y0;
+            if let Some(m) = text_box(ui, &mut st, (base_h, px, width, single), &t, &mut settings) {
+                menu = Some(m);
+            }
+            if let EditorKind::Dimension { measured } = &ed.kind {
+                // What `<>` stands for: the measured value, as the dimension's style writes it.
+                ui.label(RichText::new(format!("<> = {measured}")).small().color(t.text_dim));
+            }
+            if pad > 0.0 {
+                ui.add_space(pad);
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                if ui.button(crate::tl!("OK")).clicked() {
+                    done = Done::Ok;
                 }
-                if pad > 0.0 {
-                    ui.add_space(pad);
+                if ui.button(crate::tl!("Cancel")).clicked() {
+                    done = Done::Cancel;
                 }
-                st.top = ui.cursor().top() - y0;
-                if let Some(m) = text_box(ui, &mut st, (base_h, px, width, single), &t, &mut settings) {
-                    menu = Some(m);
-                }
-                if let EditorKind::Dimension { measured } = &ed.kind {
-                    // What `<>` stands for: the measured value, as the dimension's style writes it.
-                    ui.label(RichText::new(format!("<> = {measured}")).small().color(t.text_dim));
-                }
-                if pad > 0.0 {
-                    ui.add_space(pad);
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(4.0);
-                    if ui.button(crate::tl!("OK")).clicked() {
-                        done = Done::Ok;
-                    }
-                    if ui.button(crate::tl!("Cancel")).clicked() {
-                        done = Done::Cancel;
-                    }
-                    let finish = if single {
-                        crate::tl!("Enter to finish")
-                    } else if ui.ctx().os().is_mac() {
-                        crate::tl!("⌘↩ to finish")
-                    } else {
-                        crate::tl!("Ctrl+Enter to finish")
-                    };
-                    ui.label(RichText::new(finish).small().color(t.text_dim));
-                });
+                let finish = if single {
+                    crate::tl!("Enter to finish")
+                } else if ui.ctx().os().is_mac() {
+                    crate::tl!("⌘↩ to finish")
+                } else {
+                    crate::tl!("Ctrl+Enter to finish")
+                };
+                ui.label(RichText::new(finish).small().color(t.text_dim));
             });
         });
+    });
     ctx.data_mut(|d| d.insert_temp(settings_id(), settings));
     match menu {
         Some(MenuAction::Field) => {
@@ -457,7 +457,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         && armed
         && let Some(p) = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.primary_pressed()))
     {
-        st.pressed_outside = !area.response.rect.contains(p) && on_drawing(app, ctx, p);
+        st.pressed_outside = !shown.response.rect.contains(p) && on_drawing(app, ctx, p);
     }
     if done != Done::No {
         // A button or the ribbon ended the editor.
@@ -465,9 +465,10 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         // Keys belong to the Field dialog while it is open over the editor.
     } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         done = Done::Cancel;
-    } else if ctx.input(|i| (i.modifiers.command || single) && i.key_pressed(egui::Key::Enter)) {
-        done = Done::Ok;
-    } else if st.pressed_outside && ctx.input(|i| i.pointer.primary_released()) {
+    } else if ctx.input(|i| (i.modifiers.command || single) && i.key_pressed(egui::Key::Enter))
+        || (st.pressed_outside && ctx.input(|i| i.pointer.primary_released()))
+    {
+        // Enter (Ctrl+Enter in multiline text), or a click on the drawing outside one line.
         done = Done::Ok;
     }
     match done {
