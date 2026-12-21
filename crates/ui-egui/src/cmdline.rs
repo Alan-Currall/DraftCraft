@@ -663,19 +663,32 @@ fn wake_lines(app: &mut CadApp, ui: &egui::Ui, canvas: Rect, bar: Rect) {
     };
 }
 
+/// The command bar over `canvas` (see [`show`]): floating at the bottom-centre, or docked across
+/// the whole bottom edge in Classic.
+fn bar_rect(canvas: Rect, docked: bool) -> Rect {
+    let h = 24.0;
+    if docked {
+        let w = canvas.width().max(0.0);
+        return Rect::from_min_size(pos2(canvas.left(), canvas.bottom() - h), vec2(w, h));
+    }
+    let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
+    Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h))
+}
+
+/// Whether `p` is on the command line shown over `canvas` (its bar, history and AutoComplete
+/// list), so that a view drawn underneath leaves it alone.
+pub fn covers(app: &CadApp, canvas: Rect, p: Pos2) -> bool {
+    crate::workspaces::shows_command_line(app) && zones(app, canvas, bar_rect(canvas, docked(app))).all.contains(p)
+}
+
 /// Draw the floating command bar and its history over the bottom-centre of `canvas`; the bar is 48 % of the canvas width, clamped to 360–760 points and never wider than the canvas minus 8 points.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     let t = Tokens::get();
     let docked = docked(app);
-    let h = 24.0;
-    // Docked (Classic): across the whole bottom edge, square-cornered, history always shown.
-    let (w, bar, round) = if docked {
-        let w = canvas.width().max(0.0);
-        (w, Rect::from_min_size(pos2(canvas.left(), canvas.bottom() - h), vec2(w, h)), 0.0)
-    } else {
-        let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
-        (w, Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h)), 3.0)
-    };
+    let bar = bar_rect(canvas, docked);
+    let w = bar.width();
+    let h = bar.height();
+    let round = if docked { 0.0 } else { 3.0 };
     let p = ui.painter_at(canvas);
     wake_lines(app, ui, canvas, bar);
     history(app, ui, canvas, bar);

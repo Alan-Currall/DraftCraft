@@ -11,6 +11,9 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+### Fixed
+- The grid and the command line now stay visible after you orbit into a 3D view: the grid lies on the current UCS, behind your model, follows the snap base, snap angle and isometric grid, and turns on and off with F7 as in the plan view.
+
 ### New
 - Workspace modes: the workspace list on the Quick Access Toolbar and the status bar now offers 2D Drafting (the ribbon, as before, and still the default), Classic (a menu bar in the style of the early-2000s AutoCAD layout with docked toolbars: Standard and Layers and Properties across the top, Draw and Object Snap down the left, Modify and a palette launcher down the right beside the Properties palette, every button with a tooltip giving its name, what it does and its command, a command window docked at the bottom with three lines of history, in a pitch-black look with a white grid), 3D Modeling, and Command Line (only the drawing, the command line and the status bar: no menus, toolbars, file tabs, ViewCube or navigation bar, and choosing it in the interface asks you to confirm first, telling you how to get back). "Make This My Default" starts DraftCraft in the chosen mode, WORKSPACE (or WSCURRENT) typed at the command line switches by name or by the start of a name, and never asks, and a saved workspace remembers the mode it came from.
 - Saved workspaces, the Quick Access Toolbar, hidden ribbon tabs and customized toolbars are now kept when DraftCraft restarts, and it reopens in the workspace you left when that is your default.
@@ -69,6 +72,7 @@ How to write it (see AGENTS.md):
 - Tool Palettes, QuickCalc, DesignCenter, the Sheet Set Manager and Help open beside the ViewCube and the navigation bar instead of on top of them, so the ViewCube no longer seems to vanish when one of them opens; a palette left over the ViewCube is moved aside when it is opened again.
 - Each layout keeps its own UCS when a DWG is opened, and a saved drawing's paper space UCS is the current layout's, so AutoCAD no longer opens a layout in a UCS it was changed from; an orthographic UCS (Top, Front…) is no longer named after the UCS was turned away from it.
 - Save As no longer seems to do nothing for STEP, ACIS or NC1: it offers STEP and ACIS only for drawings with 3D solids, no longer lists other commands' file types, and says in a message why a chosen type can't be saved.
+- Some STEP files with curved spline faces open again instead of being refused with "unordered knots".
 - HATCH by picking an internal point keeps the arcs of its boundary: a hatch in a circle is two half circles, not 100 short lines, so AREA and the pattern origin are exact. BOUNDARY keeps the arcs too, and an associative hatch keeps them when its objects move.
 - One hatch picked both inside a shape and around it fills both, and AREA on a hatch measures what is filled, also where an island touches the outer boundary.
 - SPLINE leaves out a second click on the same point, so the spline gets no kink there, and the preview no longer shows one with the cursor on the last point.
