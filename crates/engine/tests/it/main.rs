@@ -39,6 +39,7 @@ mod data_extraction;
 mod dim_baseline_spacing;
 mod dim_chain;
 mod dim_commands;
+mod dim_edit_from_file;
 mod dim_explode_text;
 mod dim_properties;
 mod dim_radial_inside;
