@@ -31,9 +31,11 @@ pub const PROFILE_VARS: &[&str] = &[
     "DYNDIGRIP",
     "DYNDIVIS",
     "OSNAPHATCH",
+    "3DOSMODE",
     "LWDISPLAY",
     "QPMODE",
     "SELECTIONEFFECT",
+    "DEFAULTGIZMO",
     "SELECTIONPREVIEW",
     "PREVIEWEFFECT",
     "PREVIEWFILTER",
@@ -50,9 +52,13 @@ pub const PROFILE_VARS: &[&str] = &[
     "CURSORSIZE",
     "PICKFIRST",
     "PICKADD",
+    "MBUTTONPAN",
     "PICKDRAG",
+    "PICKAUTO",
+    "LAYERDLGMODE",
     "MAXARRAY",
     "MEASUREINIT",
+    "MEASUREINITUNITS",
 ];
 
 /// The most profile entries [`restore`] reads (a saved profile is untrusted input).
@@ -122,8 +128,10 @@ pub fn reset(s: &mut Session) {
     let d = Settings::default();
     let st = &mut s.settings;
     st.osmode = d.osmode;
+    st.osmode3d = d.osmode3d;
     st.polarmode = d.polarmode;
     st.otrack = d.otrack;
+    st.ducs = d.ducs;
     st.polar_flags = d.polar_flags;
     st.polarang = d.polarang;
     st.polaraddang = d.polaraddang;
@@ -144,6 +152,9 @@ pub fn reset(s: &mut Session) {
     st.pickfirst = d.pickfirst;
     st.pickadd = d.pickadd;
     st.pickdrag = d.pickdrag;
+    st.pickauto = d.pickauto;
+    st.layerdlgmode = d.layerdlgmode;
+    st.mbuttonpan = d.mbuttonpan;
     st.maxarray = d.maxarray;
 }
 

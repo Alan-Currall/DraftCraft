@@ -24,7 +24,7 @@ pub use template::{qnew_template, set_qnew_template};
 /// endless device must be rejected before it exhausts memory (CWE-400), so native opens read
 /// through [`crate::capped_read`] rather than buffering to EOF.
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_DRAWING_BYTES: usize = 512 << 20;
+pub(crate) const MAX_DRAWING_BYTES: usize = 512 << 20;
 /// Largest `.scr` script accepted from a local path.
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_SCRIPT_BYTES: usize = 64 << 20;
@@ -91,6 +91,8 @@ pub struct PdfHooks {
     pub pages: fn(&[u8]) -> std::result::Result<Vec<(f64, f64)>, String>,
     /// Page (from 0) as pixels on white paper at up to this many dots per inch.
     pub rasterize: fn(&[u8], usize, f64) -> std::result::Result<draftcraft_doc::Raster, String>,
+    /// A rectangle of the page (`[x, y, w, h]` in points, y up) at `ppp` device pixels per point.
+    pub rasterize_region: fn(&[u8], usize, f64, [f64; 4]) -> std::result::Result<draftcraft_doc::Raster, String>,
     /// Page (from 0) as objects in points (lower-left corner at the origin, y up), reading
     /// vectors, fills, text; plus how many images were left out and whether content was cut.
     pub import: fn(&[u8], usize, bool, bool, bool) -> std::result::Result<(Vec<draftcraft_doc::ImportedShape>, usize, bool), String>,
@@ -175,6 +177,71 @@ fn save_options(cmd: &str, p: &Value) -> Result<SaveAs> {
     Ok(SaveAs { version, binary, portable_fonts })
 }
 
+/// Whether the drawing holds a 3D solid: in model space, or in a block a reference there places
+/// (as deep as [`draftcraft_doc::MAX_BLOCK_DEPTH`]). STEP and ACIS files hold only solids.
+pub fn has_3d_solids(d: &Drawing) -> bool {
+    use draftcraft_doc::EntityKind;
+    fn any<'a>(
+        d: &Drawing,
+        entities: impl Iterator<Item = &'a std::sync::Arc<draftcraft_doc::Entity>>,
+        depth: usize,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> bool {
+        if depth > draftcraft_doc::MAX_BLOCK_DEPTH {
+            return false;
+        }
+        for e in entities {
+            match &e.kind {
+                EntityKind::Solid3d(_) => return true,
+                EntityKind::Insert(ins) => {
+                    // Each block is looked into once, so a drawing of many references stays quick.
+                    if seen.insert(ins.block.to_uppercase())
+                        && let Some(b) = d.blocks.get(&ins.block)
+                        && any(d, b.entities.iter(), depth + 1, seen)
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+    any(d, d.model.iter(), 0, &mut std::collections::HashSet::new())
+}
+
+/// The file types Save As offers for this drawing, as (label, extension), the drawing formats
+/// first. STEP and ACIS are offered only for a drawing with 3D solids (and in a build with
+/// them): they hold nothing else. Files other commands write (NC1OUT's plate, ETRANSMIT's
+/// package, ATTOUT's text...) aren't drawings and aren't offered.
+pub fn save_as_types(d: &Drawing) -> Vec<(&'static str, &'static str)> {
+    let mut types =
+        vec![("Drawing (DWG)", "dwg"), ("Drawing (DXF)", "dxf"), ("Drawing Template (DWT)", "dwt"), ("SVG", "svg"), ("PNG", "png"), ("PDF", "pdf")];
+    if cfg!(feature = "solids") && has_3d_solids(d) {
+        types.push(("STEP model (STEP)", "step"));
+        types.push(("ACIS model (SAB)", "sab"));
+        types.push(("ACIS model (SAT)", "sat"));
+    }
+    types
+}
+
+/// Why Save As can't write this drawing to `path`, in words for the user; `None` when it can.
+/// Checked before anything is written, so a refused save leaves the drawing and its file as
+/// they were.
+pub fn save_as_refusal(d: &Drawing, path: &str) -> Option<String> {
+    let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let upper = ext.to_ascii_uppercase();
+    match ext.as_str() {
+        "step" | "stp" | "sat" | "sab" if !cfg!(feature = "solids") => Some(format!("{upper} files hold 3D solids, which this build of DraftCraft doesn't have.")),
+        "step" | "stp" | "sat" | "sab" if !has_3d_solids(d) => Some(format!(
+            "{upper} is not a valid save format for a 2D drawing: it holds only 3D solids, and this drawing has none. Save it as DWG or DXF, or make solids first (EXTRUDE, PRESSPULL)."
+        )),
+        "nc1" | "nc" => Some("NC1 is not a drawing format: it holds one steel plate. Use File ▸ Export NC1 Plate (NC1OUT), which asks for the plate's outline and thickness.".to_string()),
+        "dcss" | "zip" | "txt" | "toml" => Some(format!("{upper} is not a drawing format; Save As writes DWG, DXF, DWT, SVG, PNG, PDF and, for 3D solids, STEP and ACIS.")),
+        _ => None,
+    }
+}
+
 /// Whether `path` names a DXF file (or has no extension, which saves as DXF).
 fn is_dxf(path: &str) -> bool {
     Format::from_path(path) == Some(Format::Dxf)
@@ -189,7 +256,27 @@ fn write_bytes(s: &Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<Vec<
     }
     // A drawing file is the drawing outside the Block Editor; an image is what is shown.
     let d: &draftcraft_doc::Drawing = if is_drawing_file(path) { s.state()?.drawing() } else { s.doc()? };
-    let copy = (opts.portable_fonts && is_drawing_file(path)).then(|| Drawing { portable_fonts: true, ..d.clone() });
+    let mut copy: Option<Drawing> = None;
+    if is_drawing_file(path) {
+        if opts.portable_fonts {
+            copy.get_or_insert_with(|| d.clone()).portable_fonts = true;
+        }
+        // Each model viewport's 3D view as it is now.
+        if let Some(vports) = super::view::shown_vports(s.state()?, s.viewport_px, d) {
+            copy.get_or_insert_with(|| d.clone()).vports = vports;
+        }
+        // The space shown now (TILEMODE 1 model space, 0 a layout, which is then the active one),
+        // as AutoCAD saves it.
+        let layout = s.state()?.space.layout();
+        let tilemode = i64::from(layout.is_none());
+        if d.header.i64("TILEMODE", 1) != tilemode || layout.is_some_and(|l| d.active_layout.as_deref() != Some(l)) {
+            let c = copy.get_or_insert_with(|| d.clone());
+            c.header.set_i64("TILEMODE", tilemode);
+            if let Some(l) = layout {
+                c.active_layout = Some(l.to_string());
+            }
+        }
+    }
     let d = copy.as_ref().unwrap_or(d);
     let r = if opts.version.is_none() && !opts.binary {
         (hooks.write)(d, path)
@@ -206,13 +293,15 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["File", "New Drawing..."])
             .key("Cmd+N")
             .alias(&["qnew"])
-            .params("{metric?: bool (default MEASUREINIT), template?: path to a .dwt/.dxf template (\".\" for none; default QNEWTEMPLATE)}")
+            .params(
+                "{units?: in|ft|mm|cm|m, metric?: bool (default MEASUREINIT; the unit is MEASUREINITUNITS when it is in that system: in or ft, mm, cm or m), template?: path to a .dwt/.dxf template (\".\" for none; default QNEWTEMPLATE)}",
+            )
             .enabled(always)
             .noundo(),
         CommandSpec::new("open", "Open...", run_open)
             .menu(&["File", "Open..."])
             .key("Cmd+O")
-            .params("{path} | {data: base64, name} → {index, entities?, warnings: what reading left out}")
+            .params("{path, readOnly?: never save over the file} | {data: base64, name} → {index, entities?, warnings: what reading left out}")
             .enabled(always)
             .noundo(),
         CommandSpec::new("close", "Close", run_close).menu(&["File", "Close"]).key("Cmd+W").params("{index?}").noundo(),
@@ -297,9 +386,32 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(r) = template::run_new(s, p)? {
         return Ok(r);
     }
-    let metric = s.settings.measureinit;
-    let i = s.new_drawing(bool_or(p, "metric", metric));
+    let insunits = match p.get("units") {
+        Some(v) => new_units(v).ok_or_else(|| bad("new", "`units` must be in, ft, mm, cm or m"))?,
+        None => match p.get("metric").and_then(Value::as_bool) {
+            // `metric` picks the system; its unit is the remembered one when that is in it.
+            Some(metric) => crate::Settings::new_units_in(metric, s.settings.measureinit_units),
+            None => s.settings.new_drawing_units(),
+        },
+    };
+    let i = s.new_drawing_in(insunits);
     Ok(json!({ "index": i, "title": s.docs.get(i).map(|d| d.title.clone()) }))
+}
+
+/// NEW's `units`: inches, feet, millimetres, centimetres or metres, by name or INSUNITS code
+/// (1, 2, 4, 5, 6).
+fn new_units(v: &Value) -> Option<i64> {
+    if let Some(code) = v.as_i64() {
+        return [1, 2, 4, 5, 6].contains(&code).then_some(code);
+    }
+    match v.as_str()?.trim().to_ascii_lowercase().as_str() {
+        "in" | "inch" | "inches" => Some(1),
+        "ft" | "foot" | "feet" => Some(2),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(6),
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(4),
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(5),
+        _ => None,
+    }
 }
 
 fn file_name(path: &str) -> String {
@@ -314,6 +426,13 @@ pub struct ReadFile {
     binary_dxf: bool,
     name: String,
     path: Option<String>,
+}
+
+impl ReadFile {
+    /// The drawing read, before it is added to a session (a preview of the file).
+    pub fn drawing(&self) -> &Drawing {
+        &self.drawing
+    }
 }
 
 /// Read and decode `path` (the slow half of `OPEN {path}`). Needs no session; runs anywhere.
@@ -405,6 +524,11 @@ fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
             let bytes =
                 crate::capped_read::read_capped(std::path::Path::new(path), MAX_DRAWING_BYTES).map_err(|e| bad("open", format!("{path}: {e}")))?;
             let i = open_bytes(s, &bytes, path, Some(path.to_string()))?;
+            if p.get("readOnly").and_then(Value::as_bool) == Some(true)
+                && let Some(st) = s.docs.get_mut(i)
+            {
+                st.read_only = true;
+            }
             super::blocks::xref::after_open(s, i);
             super::image::after_open(s, i);
             super::underlay::after_open(s, i);
@@ -463,8 +587,16 @@ fn save_as(s: &mut Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<usiz
     if s.doc()?.refedit.is_some() {
         return Err(bad(cmd, "A block reference is being edited in place: finish with REFCLOSE (Save or Discard) before saving."));
     }
+    let st = s.state()?;
+    if st.read_only && st.path.as_deref() == Some(path) {
+        return Err(bad(cmd, "this drawing is open read-only: save it under another name with saveas {path}"));
+    }
     let bytes = write_bytes(s, cmd, path, opts)?;
     let n = commit_save(s, path, &bytes, store)?;
+    // Saved as another drawing file: from now on it is that file's drawing, and an ordinary one.
+    if is_drawing_file(path) {
+        s.state_mut()?.read_only = false;
+    }
     if is_drawing_file(path) {
         let st = s.state_mut()?;
         st.binary_dxf = opts.binary;
@@ -649,6 +781,40 @@ pub fn save_keeps_current(_path: &std::path::Path) -> bool {
     false
 }
 
+/// The mode of a new backup: no more open than the drawing (`src_mode`, group `src_gid`) nor than the
+/// `.bak` it replaces (`old`: mode and group). The backup keeps the old `.bak`'s group, so when that
+/// differs from the drawing's group, its group bits are dropped and its other bits are capped by
+/// the drawing's group bits: a member of the drawing's group must not gain access through `other`.
+#[cfg(unix)]
+fn backup_mode(src_mode: u32, src_gid: u32, old: Option<(u32, u32)>) -> u32 {
+    let mut mode = src_mode & 0o777;
+    if let Some((old_mode, old_gid)) = old {
+        mode &= old_mode;
+        if old_gid != src_gid {
+            mode = without_group(src_mode, mode);
+        }
+    }
+    mode
+}
+
+/// `mode` for a backup that is not in the drawing's group: no group bits, and `other` capped by the
+/// drawing's group bits (`src_mode`).
+#[cfg(unix)]
+fn without_group(src_mode: u32, mode: u32) -> u32 {
+    (mode & !0o070) & (!0o007 | ((src_mode & 0o070) >> 3))
+}
+
+/// A first backup is created in the process's (or folder's) group, not the drawing's: move it to the
+/// drawing's group before any data is written, else drop its group bits ([`without_group`]).
+#[cfg(unix)]
+fn adopt_source_group(out: &std::fs::File, src: &std::fs::Metadata) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+    if out.metadata()?.gid() == src.gid() || fchown(out, None, Some(src.gid())).is_ok() {
+        return Ok(());
+    }
+    out.set_permissions(std::fs::Permissions::from_mode(without_group(src.mode(), src.mode() & 0o777)))
+}
+
 /// Before `path` is replaced: copy it to its `.bak`, streamed and written atomically too
 /// ([`crate::atomic_write::write_atomic_with`]). Nothing
 /// to keep when there is no file yet. A file that doesn't look like a drawing
@@ -672,19 +838,23 @@ fn backup(path: &std::path::Path) -> std::io::Result<()> {
     // failed write leaves the old .bak as it was; a symlink at the .bak is replaced, never
     // written through.
     #[cfg(unix)]
-    let permissions = {
-        use std::os::unix::fs::PermissionsExt;
-        let mut mode = src.metadata()?.permissions().mode() & 0o777;
-        if let Ok(m) = std::fs::symlink_metadata(&bak)
-            && m.is_file()
-        {
-            mode &= m.permissions().mode();
-        }
-        Some(std::fs::Permissions::from_mode(mode))
+    let source_metadata = src.metadata()?;
+    #[cfg(unix)]
+    let first_backup = std::cell::Cell::new(false);
+    #[cfg(unix)]
+    let permissions = || {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let old = std::fs::symlink_metadata(&bak).ok().filter(|m| m.is_file());
+        first_backup.set(old.is_none());
+        Ok(Some(std::fs::Permissions::from_mode(backup_mode(source_metadata.mode(), source_metadata.gid(), old.map(|m| (m.mode(), m.gid()))))))
     };
     #[cfg(not(unix))]
-    let permissions = None;
-    crate::atomic_write::write_atomic_with(&bak, permissions, |out| {
+    let permissions = || Ok(None);
+    crate::atomic_write::write_atomic_with_permissions(&bak, permissions, |out| {
+        #[cfg(unix)]
+        if first_backup.get() {
+            adopt_source_group(out, &source_metadata)?;
+        }
         std::io::Write::write_all(out, &head)?;
         std::io::copy(&mut src, out).map(|_| ())
     })
@@ -731,6 +901,9 @@ fn run_save(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_saveas(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path").ok_or_else(|| bad("saveas", "`path` is required"))?.to_string();
     let opts = save_options("saveas", p)?;
+    if let Some(why) = save_as_refusal(s.state()?.drawing(), &path) {
+        return Err(bad("saveas", why));
+    }
     let n = save_as(s, "saveas", &path, &opts)?;
     let mut r = saved(&path, n);
     if is_drawing_file(&path) {
@@ -905,6 +1078,9 @@ pub fn loss_on_save(s: &Session, path: &str) -> std::collections::BTreeMap<Strin
 
 /// Report what the file `path`, just written at the drawing's own version, left out.
 pub(super) fn report_loss(s: &mut Session, r: &mut Value, path: &str) {
+    if is_drawing_file(path) {
+        report_solids_as_meshes(s, r);
+    }
     if is_dxf_file(path) {
         if drawing_version(s, path) >= Version::R2013 {
             report_sat_text_dropped(s, r);
@@ -933,6 +1109,40 @@ fn is_drawing_file(path: impl AsRef<std::path::Path>) -> bool {
 /// Whether `path` is a DXF file.
 fn is_dxf_file(path: impl AsRef<std::path::Path>) -> bool {
     Format::from_path(path) == Some(Format::Dxf)
+}
+
+/// DraftCraft's 3D solids in the drawing that a DXF or DWG file holds as meshes, across model
+/// space, layouts and block definitions: those the ACIS writer can't describe yet (free-form
+/// surfaces); the others are saved as AutoCAD's own 3DSOLIDs.
+fn mesh_solid_count(s: &Session) -> usize {
+    let Ok(st) = s.state() else { return 0 };
+    let d = st.drawing();
+    let stores = std::iter::once(&d.model).chain(d.layouts.iter().map(|l| &l.entities)).chain(d.blocks.values().map(|b| &b.entities));
+    // A solid still as it was read from AutoCAD is saved back with AutoCAD's own description.
+    let as_read = |e: &draftcraft_doc::Entity| d.foreign.acis.get(&e.handle).is_some_and(|src| src.read == e.kind);
+    let as_mesh = |e: &draftcraft_doc::Entity| match &e.kind {
+        #[cfg(feature = "solids")]
+        draftcraft_doc::EntityKind::Solid3d(so) => !as_read(e) && !super::solids::saves_as_acis(so),
+        #[cfg(not(feature = "solids"))]
+        draftcraft_doc::EntityKind::Solid3d(_) => !as_read(e),
+        _ => false,
+    };
+    stores.map(|st| st.iter().filter(|e| as_mesh(e)).count()).sum()
+}
+
+/// Say which 3D solids go into DXF and DWG as meshes with the exact body beside them, because
+/// the ACIS writer can't describe them yet (docs/solids.md): other programs see the meshes.
+fn report_solids_as_meshes(s: &mut Session, r: &mut Value) {
+    let n = mesh_solid_count(s);
+    if n == 0 {
+        return;
+    }
+    s.echo(format!(
+        "{n} 3D solid(s) saved as polyface meshes with DraftCraft's exact body attached: DraftCraft reopens them as solids; AutoCAD and other programs see meshes."
+    ));
+    if let Some(o) = r.as_object_mut() {
+        o.insert("solidsAsMeshes".into(), json!(n));
+    }
 }
 
 /// Say on the command line which solid modeler entities a DXF of 2013 or later left out because
@@ -1095,6 +1305,52 @@ mod tests {
     use crate::Session;
     use crate::temp_dir::TempDir;
 
+    /// A backup is never more open than the drawing or the old `.bak`, and loses the group bits when
+    /// it would keep the old `.bak`'s group while the drawing is in another.
+    #[cfg(unix)]
+    #[test]
+    fn backup_mode_drops_group_bits_for_a_different_group() {
+        use super::backup_mode;
+        assert_eq!(backup_mode(0o640, 10, None), 0o640);
+        assert_eq!(backup_mode(0o640, 10, Some((0o664, 10))), 0o640);
+        assert_eq!(backup_mode(0o640, 10, Some((0o664, 20))), 0o600);
+        assert_eq!(backup_mode(0o644, 10, Some((0o644, 20))), 0o604);
+        assert_eq!(backup_mode(0o600, 10, Some((0o664, 10))), 0o600);
+    }
+
+    /// With no `.bak` yet, the first backup takes the drawing's group (when the user is in another
+    /// group, as `id -G` says), never the group the new file would be created in.
+    #[cfg(unix)]
+    #[test]
+    fn first_backup_takes_the_drawings_group() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+        let dir = TempDir::new("first-bak-grp");
+        let src = dir.join("a.dxf");
+        std::fs::write(&src, "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n").unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let own = std::fs::metadata(&src).unwrap().gid();
+        let other = std::process::Command::new("id")
+            .arg("-G")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|g| g.parse::<u32>().ok()).find(|g| *g != own));
+        if let Some(gid) = other {
+            chown(&src, None, Some(gid)).unwrap();
+        }
+        super::backup(&src).unwrap();
+        let (s, b) = (std::fs::metadata(&src).unwrap(), std::fs::metadata(super::backup_path(&src)).unwrap());
+        assert_eq!((b.gid(), b.mode() & 0o777), (s.gid(), 0o640));
+    }
+
+    /// The fail-safe when the group cannot be adopted: no group bits, `other` capped by the group's.
+    #[cfg(unix)]
+    #[test]
+    fn without_group_drops_group_bits_and_caps_other() {
+        assert_eq!(super::without_group(0o640, 0o640), 0o600);
+        assert_eq!(super::without_group(0o604, 0o604), 0o600);
+        assert_eq!(super::without_group(0o644, 0o644), 0o604);
+    }
+
     fn active_title(s: &Session) -> String {
         s.state().unwrap().title.clone()
     }
@@ -1107,6 +1363,60 @@ mod tests {
         let r = s.execute("script", &json!({ "path": path })).unwrap();
         assert_eq!(r["lines"], 3);
         assert_eq!(s.state().unwrap().doc.model.len(), 2, "the comment is skipped, circle and rectang draw");
+    }
+
+    /// Save As offers STEP and ACIS only for a drawing with 3D solids, and refuses them, NC1 and
+    /// other commands' files with a reason before anything is written: they used to fail on
+    /// the command line only, so choosing one looked like nothing happened.
+    #[test]
+    fn save_as_offers_and_refuses_only_what_the_drawing_can_be_saved_as() {
+        let mut s = Session::new();
+        s.execute("line", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
+        let d = s.state().unwrap().drawing().clone();
+        let exts: Vec<&str> = super::save_as_types(&d).into_iter().map(|(_, e)| e).collect();
+        assert_eq!(exts, ["dwg", "dxf", "dwt", "svg", "png", "pdf"], "a 2D drawing");
+        for name in ["part.step", "part.STP", "part.sat", "part.sab"] {
+            let why = super::save_as_refusal(&d, name).unwrap_or_default();
+            assert!(why.contains("not a valid save format for a 2D drawing") || why.contains("this build"), "{name}: {why}");
+        }
+        assert!(super::save_as_refusal(&d, "plate.nc1").is_some_and(|w| w.contains("NC1OUT")));
+        for name in ["set.dcss", "package.zip", "values.txt", "settings.toml"] {
+            assert!(super::save_as_refusal(&d, name).is_some_and(|w| w.contains("not a drawing format")), "{name}");
+        }
+        for name in ["a.dwg", "a.dxf", "a.dwt", "a.svg", "a.png", "a.pdf", "noextension"] {
+            assert_eq!(super::save_as_refusal(&d, name), None, "{name}");
+        }
+        // Refused before anything is written: no file, and the drawing keeps its name.
+        let dir = TempDir::new("saveas-refused");
+        let path = dir.path_str("part.step");
+        let e = s.execute("saveas", &json!({ "path": path })).unwrap_err().to_string();
+        assert!(e.contains("2D drawing") || e.contains("this build"), "{e}");
+        assert!(!std::path::Path::new(&path).exists());
+        assert_eq!(s.state().unwrap().path, None);
+    }
+
+    /// A drawing with a 3D solid, also one placed by a block reference, is offered STEP and ACIS.
+    #[cfg(feature = "solids")]
+    #[test]
+    fn save_as_offers_step_and_acis_for_3d_solids() {
+        use draftcraft_doc::EntityKind;
+        let mut s = Session::new();
+        let r = s.execute("box", &json!({ "corner1": [0, 0, 0], "corner2": [10, 10], "height": 10 })).unwrap();
+        let h = r["handle"].clone();
+        let d = s.state().unwrap().drawing().clone();
+        assert!(super::has_3d_solids(&d));
+        let exts: Vec<&str> = super::save_as_types(&d).into_iter().map(|(_, e)| e).collect();
+        assert!(["step", "sab", "sat"].iter().all(|e| exts.contains(e)), "{exts:?}");
+        assert_eq!(super::save_as_refusal(&d, "part.step"), None);
+        // The box goes into block B (and leaves model space); a reference to B is placed.
+        s.execute("block", &json!({ "name": "B", "base": [0, 0], "handles": [h], "keep": "delete" })).unwrap();
+        s.execute("insert", &json!({ "name": "B", "at": [50, 0] })).unwrap();
+        let d = s.state().unwrap().drawing().clone();
+        assert_eq!(d.model.len(), 1, "model space holds only the reference");
+        assert!(d.model.iter().all(|e| matches!(e.kind, EntityKind::Insert(_))), "no solid left in model space");
+        assert!(super::has_3d_solids(&d), "in a block placed in model space");
+        let exts: Vec<&str> = super::save_as_types(&d).into_iter().map(|(_, e)| e).collect();
+        assert!(["step", "sab", "sat"].iter().all(|e| exts.contains(e)), "{exts:?}");
     }
 
     #[test]

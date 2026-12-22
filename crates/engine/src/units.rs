@@ -269,11 +269,20 @@ pub struct AngleSettings {
     pub angbase: f64,
     /// ANGDIR 1: positive angles turn clockwise.
     pub clockwise: bool,
+    /// The current UCS's X axis, radians counterclockwise from world +X: directions are measured
+    /// in the UCS (ANGBASE from its X axis, the overrides and bearings too). Sizes of angles
+    /// ([`AngleSettings::amount`], [`AngleSettings::rotation`]) don't depend on it.
+    pub ucs: f64,
 }
 
 impl AngleSettings {
+    /// The same settings with directions measured in the World UCS (`*` coordinates).
+    pub fn world(&self) -> Self {
+        AngleSettings { ucs: 0.0, ..*self }
+    }
+
     pub fn from_header(h: &draftcraft_doc::Header) -> Self {
-        AngleSettings { aunits: h.i64("AUNITS", 0), angbase: h.f64("ANGBASE", 0.0), clockwise: h.i64("ANGDIR", 0) != 0 }
+        AngleSettings { aunits: h.i64("AUNITS", 0), angbase: h.f64("ANGBASE", 0.0), clockwise: h.i64("ANGDIR", 0) != 0, ucs: 0.0 }
     }
 
     /// A typed angle size in radians (included angles, sweeps, angles from an axis): a bare
@@ -295,29 +304,30 @@ impl AngleSettings {
     /// (AutoCAD refuses `<<N45dE` and `<<N`).
     pub fn direction(&self, s: &str) -> Option<f64> {
         let t = s.trim();
+        let ucs = |a: f64| Some(a + self.ucs).filter(|v| v.is_finite());
         if let Some(r) = t.strip_prefix("<<<") {
-            return parse_units(r, self.aunits).map(|(a, _)| a);
+            return parse_units(r, self.aunits).and_then(|(a, _)| ucs(a));
         }
         if let Some(r) = t.strip_prefix("<<") {
-            return parse_units(r, 0).filter(|(_, bearing)| !bearing).map(|(a, _)| a);
+            return parse_units(r, 0).filter(|(_, bearing)| !bearing).and_then(|(a, _)| ucs(a));
         }
         let (a, _) = parse_units(t, self.aunits)?;
-        let v = self.angbase + if self.clockwise { -a } else { a };
-        v.is_finite().then_some(v)
+        ucs(self.angbase + if self.clockwise { -a } else { a })
     }
 
     /// Direction `dir` (radians counterclockwise from +X) as the drawing shows directions, in
     /// radians: from ANGBASE in the ANGDIR sense, 0 up to a full turn. (A block turned 2.23°
     /// shows as 87.77 in a drawing measured clockwise from north, as in AutoCAD's Properties.)
     pub fn shown(&self, dir: f64) -> f64 {
-        let a = if self.clockwise { self.angbase - dir } else { dir - self.angbase };
+        let local = dir - self.ucs;
+        let a = if self.clockwise { self.angbase - local } else { local - self.angbase };
         a.rem_euclid(std::f64::consts::TAU)
     }
 
     /// The direction (radians counterclockwise from +X) the drawing shows as `v` (radians): the
     /// inverse of [`AngleSettings::shown`].
     pub fn unshown(&self, v: f64) -> f64 {
-        (self.angbase + if self.clockwise { -v } else { v }).rem_euclid(std::f64::consts::TAU)
+        (self.ucs + self.angbase + if self.clockwise { -v } else { v }).rem_euclid(std::f64::consts::TAU)
     }
 }
 
@@ -418,9 +428,12 @@ fn parse_dms(t: &str) -> Option<f64> {
 }
 
 impl crate::Session {
-    /// How typed angles are read in the current drawing (the defaults without one).
+    /// How typed angles are read in the current drawing (the defaults without one): directions
+    /// are measured in the current UCS.
     pub fn angle_settings(&self) -> AngleSettings {
-        self.doc().map(|d| AngleSettings::from_header(&d.header)).unwrap_or_default()
+        let a = self.doc().map(|d| AngleSettings::from_header(&d.header)).unwrap_or_default();
+        let ucs = self.input_ucs().rotation();
+        AngleSettings { ucs: if ucs.is_finite() { ucs } else { 0.0 }, ..a }
     }
 }
 
@@ -445,27 +458,45 @@ impl DrawingUnits {
 /// After the drawing's units changed from `before`, carry the change into the dimension styles
 /// that showed the old units: a style whose format (DIMLUNIT, DIMAUNIT) or precision (DIMDEC,
 /// DIMADEC) was the drawing's own takes the new one, so the dimensions read the way the drawing
-/// now does; a style set to something else on purpose keeps it. Returns the styles changed.
+/// now does; a style set to something else on purpose keeps it. The dimensions of the styles
+/// that changed are redrawn. Returns the styles changed.
 pub fn dim_styles_follow_units(d: &mut draftcraft_doc::Drawing, before: DrawingUnits) -> Vec<String> {
     let now = DrawingUnits::of(d);
     if now == before {
         return Vec::new();
     }
     let byte = |v: i64| u8::try_from(v).ok();
+    // Architectural and fractional formats read the precision as a denominator (1/2^n), the
+    // others as decimal places.
+    let fractional = |u: i64| matches!(u, 4 | 5);
+    // The header's DIM* variables that differ from the current style are overrides the user
+    // set; the others are the style's own values and follow it below.
+    let current = d.header.str("DIMSTYLE", "Standard");
+    let overrides = d.dim_overrides();
+    let kept: Vec<(&str, draftcraft_doc::HVal)> = draftcraft_doc::DIMVARS
+        .iter()
+        .filter(|(_, field)| overrides.contains_key(*field))
+        .filter_map(|(var, _)| d.header.get(var).cloned().map(|h| (*var, h)))
+        .collect();
     let mut changed = Vec::new();
     for st in &mut d.dim_styles {
         let mut touched = false;
+        let mut reads_precision_otherwise = false;
         // DIMLUNIT 1..5 are LUNITS 1..5.
         if now.lunits != before.lunits
             && i64::from(st.linear_unit) == before.lunits
             && let Some(v) = byte(now.lunits).filter(|v| (1..=5).contains(v))
         {
+            reads_precision_otherwise = fractional(before.lunits) != fractional(now.lunits);
             st.linear_unit = v;
             touched = true;
         }
-        if now.luprec != before.luprec
-            && i64::from(st.decimals) == before.luprec
+        // A style that moves between decimal and fractional formats takes the drawing's
+        // precision too: its own would now mean something else (ISO-25's 2 decimal places are
+        // quarter inches in fractional units, so 10 7/16 would read 10 1/2).
+        if (reads_precision_otherwise || (now.luprec != before.luprec && i64::from(st.decimals) == before.luprec))
             && let Some(v) = byte(now.luprec).filter(|v| *v <= 8)
+            && st.decimals != v
         {
             st.decimals = v;
             touched = true;
@@ -489,6 +520,16 @@ pub fn dim_styles_follow_units(d: &mut draftcraft_doc::Drawing, before: DrawingU
             changed.push(st.name.clone());
         }
     }
+    // New dimensions take the current style through the header's DIM* variables: when that
+    // style followed, so do they (a DWG or DXF header holds them all, and left behind they
+    // would read as overrides and keep the old format). The user's own overrides stay.
+    if changed.iter().any(|n| n.eq_ignore_ascii_case(&current)) {
+        d.sync_dim_vars();
+        for (k, h) in kept {
+            d.header.set(k, h);
+        }
+    }
+    d.regenerate_dims(&changed);
     changed
 }
 
@@ -530,7 +571,7 @@ mod tests {
 
     #[test]
     fn directions_show_from_angbase_in_the_angdir_sense() {
-        let north_clockwise = AngleSettings { aunits: 0, angbase: 90f64.to_radians(), clockwise: true };
+        let north_clockwise = AngleSettings { aunits: 0, angbase: 90f64.to_radians(), clockwise: true, ucs: 0.0 };
         // AutoCAD shows a block turned 2.22729505553431° as 87.77 in such a drawing.
         let shown = north_clockwise.shown(2.22729505553431f64.to_radians()).to_degrees();
         assert!((shown - 87.77270494446569).abs() < 1e-9, "{shown}");
@@ -540,7 +581,7 @@ mod tests {
         let plain = AngleSettings::default();
         assert!((plain.shown(0.5) - 0.5).abs() < 1e-12 && (plain.unshown(0.5) - 0.5).abs() < 1e-12);
         // Counterclockwise from a base of 30°: 45° shows as 15.
-        let based = AngleSettings { aunits: 0, angbase: 30f64.to_radians(), clockwise: false };
+        let based = AngleSettings { aunits: 0, angbase: 30f64.to_radians(), clockwise: false, ucs: 0.0 };
         assert!((based.shown(45f64.to_radians()).to_degrees() - 15.0).abs() < 1e-9);
     }
 
@@ -635,7 +676,7 @@ mod tests {
         // What surveyor's units show for a due bearing can be typed back, e.g. `@10<E`. AutoCAD 2024
         // reads the letter as an angle like any other, from ANGBASE in the ANGDIR sense: with
         // ANGBASE 90 and ANGDIR 1, `@10<N` draws east.
-        let a = AngleSettings { aunits: 4, angbase: PI / 2.0, clockwise: true };
+        let a = AngleSettings { aunits: 4, angbase: PI / 2.0, clockwise: true, ucs: 0.0 };
         for (t, want) in [("E", PI / 2.0), ("n", 0.0), ("W", 1.5 * PI), ("s", PI)] {
             let got = a.direction(t).unwrap().rem_euclid(2.0 * PI);
             assert!((got - want).abs() < 1e-12, "{t}: {got}");

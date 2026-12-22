@@ -39,6 +39,7 @@ pub(super) fn model(expected: &Drawing, actual: &Drawing, context: &str) {
             explodable,
             units,
             array,
+            scale_uniformly,
         } = block.as_ref();
         equal(name, &back.name, &path, "name");
         equal(annotative, &back.annotative, &path, "annotative");
@@ -51,6 +52,7 @@ pub(super) fn model(expected: &Drawing, actual: &Drawing, context: &str) {
         equal(explodable, &back.explodable, &path, "explodable");
         equal(units, &back.units, &path, "units");
         equal(array, &back.array, &path, "array");
+        equal(scale_uniformly, &back.scale_uniformly, &path, "scale_uniformly");
         entities(expected, actual, contents, &back.entities, &path);
     }
 }
@@ -151,6 +153,7 @@ fn entity(expected: &Entity, actual: &Entity, context: &str) {
     equal(handle, &actual.handle, context, "handle");
     common(properties, &actual.common, &format!("{context}.common"));
     match (kind, &actual.kind) {
+        (EntityKind::Region(r), EntityKind::Region(other)) => region(r, other, context),
         (EntityKind::Line(Line { a, b }), EntityKind::Line(other)) => {
             equal(a, &other.a, context, "line.a");
             equal(b, &other.b, context, "line.b");
@@ -188,7 +191,6 @@ fn entity(expected: &Entity, actual: &Entity, context: &str) {
             | EntityKind::Helix(_)
             | EntityKind::MLine(_)
             | EntityKind::MLeader(_)
-            | EntityKind::Region(_)
             | EntityKind::Dimension(_)
             | EntityKind::Tolerance(_)
             | EntityKind::Viewport(_),
@@ -198,10 +200,46 @@ fn entity(expected: &Entity, actual: &Entity, context: &str) {
     }
 }
 
+/// A region's loops, field by field. Saved as AutoCAD's REGION (ACIS, with solids), an arc is a
+/// circle and its two ends, so its bulge comes back through the arc's angles: a converted angle,
+/// with the angles' roundoff. The points, the loops and everything else are exact.
+fn region(expected: &draftcraft_doc::Region, actual: &draftcraft_doc::Region, context: &str) {
+    let draftcraft_doc::Region { loops } = expected;
+    equal(&loops.len(), &actual.loops.len(), context, "region.loops");
+    for (i, (e, a)) in loops.iter().zip(&actual.loops).enumerate() {
+        let path = format!("{context}.region.loop[{i}]");
+        let draftcraft_doc::HatchLoop { vertices, outer, sources, edges } = e;
+        equal(outer, &a.outer, &path, "outer");
+        equal(edges, &a.edges, &path, "edges");
+        equal(sources, &a.sources, &path, "sources");
+        equal(&vertices.len(), &a.vertices.len(), &path, "vertices");
+        for (j, (ev, av)) in vertices.iter().zip(&a.vertices).enumerate() {
+            let at = format!("{path}.vertex[{j}]");
+            equal(&ev.p, &av.p, &at, "p");
+            angle(ev.bulge, av.bulge, &at, "bulge");
+            equal(&(ev.start_width, ev.end_width), &(av.start_width, av.end_width), &at, "widths");
+        }
+    }
+}
+
 fn common(expected: &Common, actual: &Common, context: &str) {
     // No `..`: adding a field requires deciding its preservation contract here.
-    let Common { layer, color, linetype, lineweight, ltscale, transparency, visible, thickness, extrusion, plot_style, anno_scales, xdata } =
-        expected;
+    let Common {
+        layer,
+        color,
+        linetype,
+        lineweight,
+        ltscale,
+        transparency,
+        visible,
+        thickness,
+        extrusion,
+        plot_style,
+        anno_scales,
+        anno_authored,
+        anno_contexts,
+        xdata,
+    } = expected;
     equal(layer, &actual.layer, context, "layer");
     equal(color, &actual.color, context, "color");
     equal(linetype, &actual.linetype, context, "linetype");
@@ -213,11 +251,13 @@ fn common(expected: &Common, actual: &Common, context: &str) {
     equal(extrusion, &actual.extrusion, context, "extrusion");
     equal(plot_style, &actual.plot_style, context, "plot_style");
     equal(anno_scales, &actual.anno_scales, context, "anno_scales");
+    equal(anno_authored, &actual.anno_authored, context, "anno_authored");
+    equal(anno_contexts, &actual.anno_contexts, context, "anno_contexts");
     equal(xdata, &actual.xdata, context, "xdata");
 }
 
 fn text(expected: &Text, actual: &Text, context: &str) {
-    let Text { insert, align_pt, height, value, rotation, width_factor, oblique, style, halign, valign } = expected;
+    let Text { insert, align_pt, height, value, rotation, width_factor, oblique, style, halign, valign, backwards, upside_down } = expected;
     equal(insert, &actual.insert, context, "insert");
     equal(align_pt, &actual.align_pt, context, "align_pt");
     equal(height, &actual.height, context, "height");
@@ -228,10 +268,12 @@ fn text(expected: &Text, actual: &Text, context: &str) {
     equal(style, &actual.style, context, "style");
     equal(halign, &actual.halign, context, "halign");
     equal(valign, &actual.valign, context, "valign");
+    equal(backwards, &actual.backwards, context, "backwards");
+    equal(upside_down, &actual.upside_down, context, "upside_down");
 }
 
 fn mtext(expected: &MText, actual: &MText, context: &str) {
-    let MText { insert, height, width, attach, rotation, style, contents, line_spacing, line_spacing_exact, columns } = expected;
+    let MText { insert, height, width, attach, rotation, style, contents, line_spacing, line_spacing_exact, columns, background } = expected;
     equal(insert, &actual.insert, context, "mtext.insert");
     equal(height, &actual.height, context, "mtext.height");
     equal(width, &actual.width, context, "mtext.width");
@@ -242,6 +284,7 @@ fn mtext(expected: &MText, actual: &MText, context: &str) {
     equal(line_spacing, &actual.line_spacing, context, "mtext.line_spacing");
     equal(line_spacing_exact, &actual.line_spacing_exact, context, "mtext.line_spacing_exact");
     equal(columns, &actual.columns, context, "mtext.columns");
+    equal(background, &actual.background, context, "mtext.background");
 }
 
 fn attrib(expected: &Attrib, actual: &Attrib, context: &str) {

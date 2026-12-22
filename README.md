@@ -6,13 +6,14 @@
 </p>
 
 <p align="center">
-  <b>Open-source 2D drafting with the ribbon you know, built in pure Rust.</b>
+  <b>Open-source 2D drafting and 3D modeling with the ribbon you know, built in pure Rust.</b>
 </p>
 
 <p align="center">
   DWG and DXF drawings with the command line, object snaps, layers, dimensions, hatches, blocks and layouts
-  you already know, under a Windows-style ribbon. It runs natively on macOS, Windows and Linux, and agents
-  can drive it through MCP.
+  you already know, under a Windows-style ribbon, and since 3.0 real 3D solids: extrude, revolve, sweep and
+  loft, booleans, fillets and chamfers, 3DSOLID in DWG and DXF, STEP import and export. It runs natively on
+  macOS, Windows and Linux, and agents can drive it through MCP.
 </p>
 
 <p align="center">
@@ -38,19 +39,28 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#downloads">Downloads</a> ·
   <a href="#why-draftcraft">Why DraftCraft™</a> ·
+  <a href="#3d-modeling">3D modeling</a> ·
   <a href="#conic-arcs">Conic arcs</a> ·
   <a href="#what-works-today">What works today</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#drive-it-from-agents-mcp-and-the-cli">Agents</a> ·
   <a href="#made-by">Made by</a> ·
-  <a href="#license">License</a>
+  <a href="#license">License</a> ·
+  <a href="TRADEMARKS.md">Trademarks</a>
 </p>
+
+> [!IMPORTANT]
+> **Trademarks.** DraftCraft™, SteelCraft™ and KerfCraft™ are claimed trademarks of
+> [DraftCraft Engineering Ventures](https://github.com/DraftCraft-DEV) (the D.E.V. family). They are claimed,
+> not registered. The list is in [TRADEMARKS.md](TRADEMARKS.md) and the terms of use are in the
+> [brand agreement](docs/brand/BRAND-AGREEMENT.md).
 
 > [!NOTE]
 > **DraftCraft™ is a fork.** It's [CADCraft](https://github.com/storytold/cadcraft), the ArtCraft team's
 > open-source CAD application, grown toward native, lossless DWG by [WithShalom Studios](https://github.com/withshalom)
 > (originally as DWGCraft) and given the Windows-style ribbon you know from AutoCAD by
-> [SkryxDev](https://github.com/SkryxDev) (originally as RustDraft).
+> [SkryxDev](https://skryxdev.com) (originally as RustDraft), the founders of
+> [DraftCraft Engineering Ventures](https://draftcraft.dev), which makes it.
 > It is not made, endorsed or supported by the ArtCraft team, and it is not affiliated with Autodesk, Inc.
 > AutoCAD and DWG are Autodesk's trademarks, used only to say which files and workflows DraftCraft works with.
 
@@ -90,6 +100,9 @@
   bar sits in the title bar.
 - **Open files.** DWG and DXF are read and written by DraftCraft's own code at the version you choose
   (2000 to 2018), and the DWG files open in AutoCAD without recovery. Plot to PDF, export SVG and PNG.
+- **3D solids, new in 3.0.** Switch to the 3D Modeling workspace: BOX, CYLINDER and the other primitives,
+  EXTRUDE, REVOLVE, SWEEP, LOFT and PRESSPULL, UNION, SUBTRACT and INTERSECT, FILLETEDGE and CHAMFEREDGE,
+  SLICE and SECTION, visual styles and orbit. Solids are saved as 3DSOLID in DWG and DXF.
 - **Things other CAD tools don't do.** CONIC draws exact conic arcs, saved as rational splines every DWG
   and DXF program reads.
 - **Fast and native.** Pure Rust and egui, no Electron, no web view, drawing on the GPU.
@@ -97,6 +110,33 @@
   a person, call any command with JSON, inspect the drawing and render it — over MCP, a JSON control
   channel or the CLI.
 - **Free.** MIT OR Apache-2.0, with no account and no subscription.
+
+## 3D modeling
+
+<p align="center">
+  <img src="docs/screenshots/draftcraft-3d.png" width="100%" alt="The 3D Modeling workspace: a bracket with a bored boss, two ribs and four holes, shaded with edges in a south-east isometric view, under the Home tab with the Modeling, Solid Editing and Section panels">
+  <br><sub><b>3D Modeling</b>: a bracket made of a box, a cylinder and two ribs, joined with UNION, bored with SUBTRACT and finished with FILLETEDGE and CHAMFEREDGE.</sub>
+</p>
+
+DraftCraft 3.0 adds solid modeling. Choose **3D Modeling** in the workspace list of the Quick Access Toolbar
+and the ribbon gets the Solid and Visualize tabs.
+
+| Area | Commands |
+|---|---|
+| Primitives | BOX, CYLINDER, CONE, SPHERE, TORUS, WEDGE |
+| From profiles | EXTRUDE (with taper), REVOLVE, SWEEP, LOFT, PRESSPULL |
+| Booleans and edges | UNION, SUBTRACT, INTERSECT, FILLETEDGE, CHAMFEREDGE, INTERFERE |
+| Cutting and drawings | SLICE, SECTION, FLATSHOT |
+| Moving in 3D | 3DMOVE, 3DROTATE, 3DSCALE, MIRROR3D, 3DARRAY, 3DALIGN, LINE and other commands with z coordinates, 3D object snaps |
+| Views | ViewCube, 3DORBIT, VPOINT, Wireframe, Hidden, X-ray, Shades of Gray, Realistic, Conceptual and Shaded with edges |
+| Inquiry | MASSPROP (volume, centroid, moments of inertia) |
+| Files | 3DSOLID in DWG and DXF, read and written (AutoCAD's solids open too), STEP import and export, NC1 steel plates (NC1, NC1OUT) |
+
+```text
+box 0,0,0 100,60 10             a plate
+cylinder 50,30,0 18 40          a boss
+union                           then pick both
+```
 
 ## Conic arcs
 
@@ -140,7 +180,7 @@ DraftCraft is young and moving fast. [ROADMAP.md](ROADMAP.md) has what is missin
 
 | Area | Status |
 |---|---|
-| Interface | Windows-style ribbon (10 tabs, split buttons, layer and property lists), application menu, Quick Access Toolbar, file tabs, floating command line, ViewCube and navigation bar, status bar toggles and drawing units, Properties and Layers palettes, What's New after every update, 18 languages |
+| Interface | Windows-style ribbon (10 tabs, split buttons, layer and property lists), application menu, Quick Access Toolbar, file tabs, floating command line, ViewCube and navigation bar, status bar toggles and drawing units, Properties and Layers palettes, What's New after every update, 76 languages |
 | Command line | AutoCAD command names and aliases, prompts with keywords, AutoComplete that learns the commands you use most, `@dx,dy`, `@d<a`, `#x,y`, direct distance entry, transparent commands, scripts |
 | Draw | LINE, PLINE (arcs, widths), CIRCLE, ARC, RECTANG, POLYGON, ELLIPSE, SPLINE, CONIC, POINT, XLINE, RAY, DONUT, REVCLOUD, WIPEOUT, TEXT, MTEXT |
 | Modify | ERASE, MOVE, COPY, ROTATE, SCALE, MIRROR, STRETCH, OFFSET, TRIM, EXTEND, FILLET, CHAMFER, BREAK, JOIN, EXPLODE, arrays, draw order, OVERKILL, grips |
@@ -149,6 +189,7 @@ DraftCraft is young and moving fast. [ROADMAP.md](ROADMAP.md) has what is missin
 | Hatches and blocks | Pattern, solid and gradient fills; blocks, attributes, ATTOUT and ATTIN, the Block Editor and dynamic blocks, in-place editing, external references |
 | Parametric | Geometric and dimensional constraints, AUTOCONSTRAIN, parameters with expressions |
 | Layouts and output | Paper-space layouts, viewports, page setups, plot styles, PLOT and EXPORTPDF (arcs, circles and splines kept as true curves), SVG and PNG export |
+| 3D | Solid primitives, EXTRUDE, REVOLVE, SWEEP, LOFT, PRESSPULL, booleans, FILLETEDGE, CHAMFEREDGE, SLICE, SECTION, FLATSHOT, 3D transforms and object snaps, visual styles, STEP import and export ([3D modeling](#3d-modeling)) |
 | Files | DWG (AutoCAD 2000 to 2018) and DXF reading and writing with DraftCraft's own code, at a chosen version; AUDIT and RECOVER; autosave and drawing recovery. Objects DraftCraft doesn't model yet can be lost on save |
 | Settings | Export Settings and Import Settings (CONFIGEXPORT, CONFIGIMPORT): your setup in one TOML file you can take to another computer |
 | Automation | MCP server, JSON control channel, `draftcraft-cli`, AutoLISP, scripts and alias files |
@@ -211,16 +252,18 @@ tag is pushed; see [docs/releasing.md](docs/releasing.md).
 
 ## Drive it from agents, MCP and the CLI
 
-DraftCraft ships an [MCP](https://modelcontextprotocol.io) server. Add it to Claude Desktop, Claude Code or
-any MCP client, and the agent draws in the open DraftCraft window while you watch (on macOS it opens the app
-when needed):
+DraftCraft ships an [MCP](https://modelcontextprotocol.io) server. In DraftCraft, open **Tools ▸ Connect AI
+(MCP)** (or **Add-ins ▸ Connect AI**), turn it on and click your AI app: Claude Desktop, Cursor and Codex
+(ChatGPT) are set up in one click, Claude Code and any other MCP client with a copied command or setting.
+The agent draws in the open DraftCraft window while you watch, and opens the app when it's needed. By hand,
+the setting is:
 
 ```json
 {
   "mcpServers": {
     "draftcraft": {
       "command": "/Applications/DraftCraft.app/Contents/MacOS/draftcraft-cli",
-      "args": ["mcp", "--connect", "127.0.0.1:7982", "--launch"]
+      "args": ["mcp", "--connect", "127.0.0.1:7979", "--launch"]
     }
   }
 }
@@ -327,10 +370,14 @@ Pull requests are welcome too: fork the repository, make your change on a branch
 
 ## Made by
 
-DraftCraft™ is made by **[DraftCraft Engineering Ventures](https://github.com/DraftCraft-DEV)**:
-**[SkryxDev](https://github.com/SkryxDev)** and **[WithShalom Studios](https://github.com/withshalom)** together. SkryxDev built the program as RustDraft (versions 1.0 and
-1.1): the Windows-style ribbon, CONIC's conic arcs and DWG files that AutoCAD opens. WithShalom Studios brought the
-DraftCraft name and its work toward native, lossless DWG, which joins the main build as it lands. Both started from
+DraftCraft™ is made by **[DraftCraft Engineering Ventures](https://draftcraft.dev)** {D.E.V.}
+([GitHub](https://github.com/DraftCraft-DEV)), founded by **[SkryxDev](https://skryxdev.com)** and
+**[WithShalom Studios](https://github.com/withshalom)**. Copyright (c) 2026 DraftCraft Engineering Ventures, founded by
+SkryxDev and WithShalom Studios.
+
+SkryxDev built RustDraft (versions 1.0 and 1.1), from which DraftCraft grew: the Windows-style ribbon, CONIC's
+conic arcs and DWG files that AutoCAD opens. WithShalom Studios brought the DraftCraft name and its work toward
+native, lossless DWG, which joins the main build as it lands. Both started from
 [CADCraft](https://github.com/storytold/cadcraft) by the ArtCraft Team and the CADCraft contributors, credited in
 [NOTICE](NOTICE).
 
@@ -345,7 +392,9 @@ WithShalom Studios created them, first claimed DraftCraft as its trademark, and 
 Engineering Ventures on 19 November 2026 ([the record](docs/brand/trademark-assignment.md)).
 The licences above cover the code, not the name, the logo or the icon: you may fork and redistribute the code,
 but a modified version must not be presented as DraftCraft. The full terms are in
-[docs/brand/LICENSE-brand.txt](docs/brand/LICENSE-brand.txt).
+[docs/brand/LICENSE-brand.txt](docs/brand/LICENSE-brand.txt). The whole D.E.V. family's marks (DraftCraft™,
+SteelCraft™, KerfCraft™) are listed in [TRADEMARKS.md](TRADEMARKS.md), with their terms in the
+[family brand agreement](docs/brand/BRAND-AGREEMENT.md).
 
 <details>
 <summary>DraftCraft brand terms</summary>

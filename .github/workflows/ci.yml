@@ -21,7 +21,24 @@ jobs:
     # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
     with:
-      # Same craft-fonts commit as release.yml.
+      # Same craft-fonts commit as packages.yml.
+      craft-fonts-ref: baf0f2ccd1745893aa6337a35141ec12a23d4fc1
+      timeout-minutes: 90
+      packages: >-
+        pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
+        libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
+        libgl1-mesa-dev
+
+  gate-solids:
+    # The same gates with the 3D solids feature on (docs/solids.md): clippy and the tests of
+    # every solids code path, and the solids kernel checked for wasm32.
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
+    with:
+      command: cargo xtask ci --solids
+      # Its own dependency cache, and its own main CI turn: the gate keys the turn on `os` and
+      # `cache-name`, so two calls with the same ones share a turn, and gate-solids' turn cancelled
+      # gate's on every push to main (main's CI ended "cancelled").
+      cache-name: solids
       craft-fonts-ref: b076417b5880bd4154bd22f00695b1d28c6bea83
       timeout-minutes: 90
       packages: >-
