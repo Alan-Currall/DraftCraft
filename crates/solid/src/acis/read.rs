@@ -767,10 +767,31 @@ fn uv_at(c: &Curve2, t: f64) -> Option<[f64; 2]> {
 /// Spans of a pcurve moved onto the kernel's parameter.
 const REMAP_SPANS: usize = 32;
 
+/// Whether the edge's ACIS parameter range is a part of its pcurve's, not the whole of it.
+fn runs_along_part(given: &Curve2, param: &EdgeParam) -> bool {
+    let (Some([a, b]), [e0, e1]) = (given.interval(), param.range) else { return false };
+    let (lo, hi) = (e0.min(e1), e0.max(e1));
+    let slack = 1e-6 * (hi - lo);
+    a - slack <= lo && hi <= b + slack && hi - lo < (b - a) - slack
+}
+
+/// The most a pcurve on `surface` strays from its edge at the edge's ends and middle.
+fn strays(c: &Curve2, surface: &RecSurface, edge: &solidcore_record::brep::Curve, [t0, t1]: [f64; 2]) -> Option<f64> {
+    let ts = [t0, 0.5 * (t0 + t1), t1];
+    let uv: Vec<[f64; 2]> = ts.iter().map(|t| uv_at(c, *t)).collect::<Option<_>>()?;
+    let on = solidcore_ops::pcurve::surface_points(surface, &uv)?;
+    ts.iter().zip(&on).try_fold(0.0f64, |m, (t, p)| {
+        let q = record_point(edge, *t)?;
+        Some(m.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()))
+    })
+}
+
 /// An ACIS pcurve on the kernel's parameter of its edge: for each kernel parameter `s`, the edge's
 /// point there, its ACIS parameter, and the ACIS pcurve's (u, v) at that; a cubic through those
-/// with their tangents (Hermite), a Bézier segment per span.
-fn remapped(given: &Curve2, param: &EdgeParam, edge: &solidcore_record::brep::Curve, [t0, t1]: [f64; 2]) -> Option<Curve2> {
+/// with their tangents (Hermite), a Bézier segment per span. The pcurve's range is the edge's, at
+/// its own scale; with `part` it is on the edge's ACIS parameter and the edge runs along a part of
+/// it (each half of a split circle has the whole circle's pcurve).
+fn remapped(given: &Curve2, param: &EdgeParam, edge: &solidcore_record::brep::Curve, [t0, t1]: [f64; 2], part: bool) -> Option<Curve2> {
     let [a, b] = given.interval()?;
     let [e0, e1] = param.range;
     if !(t1 > t0 && (e1 - e0).abs() > 1e-300) {
@@ -779,7 +800,8 @@ fn remapped(given: &Curve2, param: &EdgeParam, edge: &solidcore_record::brep::Cu
     // `near` and the returned value are the edge's ACIS parameter; the pcurve's is linear in it.
     let f = |s: f64, near: f64| -> Option<(f64, [f64; 2])> {
         let e = param.how.at(record_point(edge, s)?, near);
-        let tau = (a + (e - e0) / (e1 - e0) * (b - a)).clamp(a.min(b), a.max(b));
+        let tau = if part { e } else { a + (e - e0) / (e1 - e0) * (b - a) };
+        let tau = tau.clamp(a.min(b), a.max(b));
         Some((e, uv_at(given, tau)?))
     };
     let h = (t1 - t0) / REMAP_SPANS as f64;
@@ -1305,7 +1327,17 @@ impl Trims for Kernel {
                     if (a - t0).abs() <= slack && (b - t1).abs() <= slack {
                         return Some(c.clone());
                     }
-                    remapped(c, how.as_ref()?, e.nurbs.unwrap_or(e.curve), e.interval)
+                    let (how, edge) = (how.as_ref()?, e.nurbs.unwrap_or(e.curve));
+                    let whole = remapped(c, how, edge, e.interval, false)?;
+                    if !runs_along_part(c, how) {
+                        return Some(whole);
+                    }
+                    // Either can be meant: the one that lies on the edge is.
+                    let off = |c: &Curve2| strays(c, surface, edge, e.interval).unwrap_or(f64::INFINITY);
+                    match remapped(c, how, edge, e.interval, true) {
+                        Some(part) if off(&part) < off(&whole) => Some(part),
+                        _ => Some(whole),
+                    }
                 });
                 row.push(pc);
             }
@@ -1610,6 +1642,34 @@ mod slit_tests {
         // No edges, or a coedge the data doesn't have.
         assert!(!slit(&[]));
         assert!(!is_slit(&serde_json::json!({ "boundary": { "coedges": ["gone"] } }), &HashMap::new()));
+    }
+}
+
+#[cfg(test)]
+mod remap_tests {
+    use super::*;
+
+    #[test]
+    fn a_pcurve_longer_than_its_edge_is_taken_along_the_edge_only() {
+        // An edge 4 long, the second half of a line whose pcurve runs from -4 to 4.
+        let edge = RecCurve::Line { start: [0.0; 3], end: [4.0, 0.0, 0.0] };
+        let param = EdgeParam { how: AcisParam::Line { origin: [0.0; 3], direction: [1.0, 0.0, 0.0] }, range: [0.0, 4.0] };
+        let given = Curve2::Spline { knots: vec![-4.0, -4.0, 4.0, 4.0], points: vec![[0.0, 0.0], [1.0, 0.0]] };
+        assert!(runs_along_part(&given, &param));
+        let ends = |part: bool| [0.0, 1.0].map(|t| uv_at(&remapped(&given, &param, &edge, [0.0, 1.0], part).unwrap(), t).unwrap()[0]);
+        assert!((ends(true)[0] - 0.5).abs() < 1e-9 && (ends(true)[1] - 1.0).abs() < 1e-9, "{:?}", ends(true));
+        assert!(ends(false)[0].abs() < 1e-9 && (ends(false)[1] - 1.0).abs() < 1e-9, "{:?}", ends(false));
+        // The patch u = x / 8 + 1/2: the part is the one on the edge.
+        let patch = RecSurface::Spline {
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![vec![[-4.0, 0.0, 0.0], [-4.0, 1.0, 0.0]], vec![[4.0, 0.0, 0.0], [4.0, 1.0, 0.0]]],
+        };
+        let off = |part: bool| strays(&remapped(&given, &param, &edge, [0.0, 1.0], part).unwrap(), &patch, &edge, [0.0, 1.0]).unwrap();
+        assert!(off(true) < 1e-9 && (off(false) - 4.0).abs() < 1e-9, "{} {}", off(true), off(false));
+        // A pcurve on a range of its own (a loft's side on [0, 1]) is not a part.
+        let side = Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, 0.0], [1.0, 0.0]] };
+        assert!(!runs_along_part(&side, &param));
     }
 }
 
