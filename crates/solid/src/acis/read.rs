@@ -1372,7 +1372,25 @@ fn on_surface(surface: &RecSurface, domain: [[f64; 2]; 2], p: P3, guess: [f64; 2
 /// surface, more of them where the lifted pcurve strays, until it is within `tolerance` of the
 /// edge everywhere it is checked; a polyline in (u, v) on the edge's own parameter. `None`
 /// where a point isn't on the surface within the tolerance, or past `MAX_TRACE_POINTS`.
+///
+/// An edge that starts on the surface's seam has two starts there, one at either end of u (or of
+/// v), and runs on from only one of them (a cylinder joined to the side of another: the second
+/// half of the cut between them). Where the nearest start leads nowhere, the others are tried.
 fn traced(surface: &RecSurface, domain: [[f64; 2]; 2], curve: &RecCurve, interval: [f64; 2], tolerance: f64) -> Option<Curve2> {
+    [[false, false], [true, false], [false, true], [true, true]]
+        .into_iter()
+        .find_map(|across| traced_from(surface, domain, curve, interval, tolerance, across))
+}
+
+/// [`traced`] from the start nearest the edge's, or with `across` from the other end of u, of v.
+fn traced_from(
+    surface: &RecSurface,
+    domain: [[f64; 2]; 2],
+    curve: &RecCurve,
+    interval: [f64; 2],
+    tolerance: f64,
+    across: [bool; 2],
+) -> Option<Curve2> {
     let edge = solidcore_ops::pcurve::EdgePointEval::new(curve)?;
     let [t0, t1] = interval;
     if !(t0.is_finite() && t1.is_finite() && t1 > t0 && tolerance.is_finite() && tolerance > 0.0) {
@@ -1390,7 +1408,12 @@ fn traced(surface: &RecSurface, domain: [[f64; 2]; 2], curve: &RecCurve, interva
         .collect();
     let gp = solidcore_ops::pcurve::surface_points(surface, &grid)?;
     let d2 = |a: P3, b: P3| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
-    let seed = grid.iter().zip(&gp).min_by(|x, y| d2(*x.1, p0).total_cmp(&d2(*y.1, p0))).map(|(uv, _)| *uv)?;
+    let mut seed = grid.iter().zip(&gp).min_by(|x, y| d2(*x.1, p0).total_cmp(&d2(*y.1, p0))).map(|(uv, _)| *uv)?;
+    for ((s, [lo, hi]), far) in seed.iter_mut().zip(domain).zip(across) {
+        if far {
+            *s = if *s < 0.5 * (lo + hi) { hi } else { lo };
+        }
+    }
     let (uv0, gap) = on_surface(surface, domain, p0, seed)?;
     if gap > tolerance {
         return None;
@@ -1565,6 +1588,26 @@ mod traced_tests {
         assert!(knots.windows(2).all(|w| w[0] <= w[1]), "{knots:?}");
         assert_eq!(c.interval(), Some([a, b]));
         assert!(solidcore_record::brep::check_curve2(&c, &mut solidcore_record::brep::Budget::input()).is_ok());
+    }
+
+    /// A square tube, its seam along the edge x = y = 0: u runs (0,0), (1,0), (1,1), (0,1), (0,0).
+    #[test]
+    fn an_edge_that_starts_on_the_seam_is_traced_on_the_side_it_runs_to() {
+        let ring = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
+        let tube = RecSurface::Spline {
+            u_knots: vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: ring.iter().map(|p| vec![[p[0], p[1], 0.0], [p[0], p[1], 1.0]]).collect(),
+        };
+        let line = |to: P3| RecCurve::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, 0.0, 0.0], to] };
+        let ends = |to: P3| {
+            let c = traced(&tube, [[0.0, 4.0], [0.0, 1.0]], &line(to), [0.0, 1.0], 1e-6).unwrap();
+            [0.0, 1.0].map(|t| solidcore_ops::pcurve::eval(&c, t).unwrap()[0])
+        };
+        // Up the side u starts on, and up the side it ends on.
+        let (a, b) = (ends([1.0, 0.0, 1.0]), ends([0.0, 1.0, 1.0]));
+        assert!(a[0].abs() < 1e-6 && (a[1] - 1.0).abs() < 1e-6, "{a:?}");
+        assert!((b[0] - 4.0).abs() < 1e-6 && (b[1] - 3.0).abs() < 1e-6, "{b:?}");
     }
 
     #[test]

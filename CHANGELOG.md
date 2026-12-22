@@ -11,6 +11,9 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+### Fixed
+- 3D solids made of cylinders joined at an angle open instead of being left out.
+
 ## 3.4.0
 
 ### New
