@@ -1947,3 +1947,18 @@
 	Command Line shows only the drawing, the command line and the status bar. To bring the toolbars back, type WORKSPACE at the command line, press Enter, and enter 2D Drafting or Classic. You can also click Workspace in the status bar.	Режим «Командная строка» показывает только чертёж, командную строку и строку состояния. Чтобы вернуть панели инструментов, введите WORKSPACE в командной строке, нажмите Enter и введите 2D-черчение или Классический. Также можно нажать «Рабочее пространство» в строке состояния.
 	Switch	Перейти
 	Enter workspace name	Введите имя рабочего пространства
+	Split Follow	Разделить с отслеживанием
+	Split	Разделить
+	Drop Down	Раскрывающийся список
+	Ribbon Split Buttons	Разделённые кнопки ленты
+	Reset Split Buttons	Сбросить разделённые кнопки
+	Clear Remembered Picks	Очистить запомненный выбор
+	Split buttons and flyouts show their own tool again.	Разделённые кнопки и выпадающие панели снова показывают собственный инструмент.
+	Flyouts	Выпадающие панели
+	Use Own Button	Использовать собственную кнопку
+	The button always shows the list's first tool instead of the one picked last.	Кнопка всегда показывает первый инструмент списка, а не последний выбранный.
+	Add Flyout	Добавить выпадающую панель
+	{tool} flyout	Выпадающая панель «{tool}»
+	Copies objects in rows and columns	Копирует объекты по строкам и столбцам
+	Copies objects along a path	Копирует объекты вдоль траектории
+	Copies objects around a center point	Копирует объекты вокруг центральной точки
