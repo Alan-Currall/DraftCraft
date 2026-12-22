@@ -18,8 +18,8 @@ use draftcraft_doc::{Drawing, EntityKind, EntityStore, Handle, Insert, MAX_BLOCK
 use draftcraft_engine::view3d::{View3d, VisualStyle};
 use draftcraft_engine::{Input, SubObject};
 use draftcraft_geom::{Mat3, Mat4, Vec2, Vec3};
-use draftcraft_render::Kind;
 use draftcraft_render::wire3d::{Placement, Wire3d};
+use draftcraft_render::{Kind, Within};
 use egui::{Color32, ColorImage, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2};
 
 use crate::CadApp;
@@ -139,29 +139,34 @@ fn block_has_solids(d: &Drawing, name: &str, depth: usize, memo: &mut HashMap<St
 }
 
 /// The solids of `st` placed by `m`, each with the handle that selects it: its own at the top,
-/// the outermost block reference's inside blocks (nested to [`MAX_BLOCK_DEPTH`]).
+/// the outermost block reference's inside blocks (nested to [`MAX_BLOCK_DEPTH`]). Each comes with
+/// its colour and whether that is colour 7; one the plan view doesn't show (hidden, or on a layer
+/// that is off or frozen) is left out, and so is everything in a block reference it doesn't show.
 #[allow(clippy::too_many_arguments)]
 fn collect_solids(
     d: &Drawing,
     st: &EntityStore,
     m: Option<Mat4>,
     top: Option<Handle>,
+    within: &Within,
     depth: usize,
     visits: &mut usize,
     memo: &mut HashMap<String, bool>,
-    out: &mut Vec<(Handle, Solid3d)>,
+    out: &mut Vec<(Handle, Solid3d, (Rgb, bool))>,
 ) {
-    for e in st.iter() {
+    for e in st.iter().filter(|e| matches!(e.kind, EntityKind::Solid3d(_) | EntityKind::Insert(_))) {
+        let Some(color) = within.shown(d, e) else { continue };
         match &e.kind {
             EntityKind::Solid3d(so) => {
                 let mut so = so.clone();
                 if let Some(m) = &m {
                     so.placement = m.mul(&so.placement);
                 }
-                out.push((top.unwrap_or(e.handle), so));
+                out.push((top.unwrap_or(e.handle), so, color));
             }
             EntityKind::Insert(ins) if depth < MAX_BLOCK_DEPTH && block_has_solids(d, &ins.block, depth, memo) => {
                 let Some(b) = d.block(&ins.block) else { continue };
+                let inner = within.inside(d, e);
                 for row in 0..ins.rows.max(1) {
                     for col in 0..ins.cols.max(1) {
                         *visits += 1;
@@ -170,7 +175,7 @@ fn collect_solids(
                         }
                         let here = insert_matrix(ins, e.common.extrusion, b.base, col, row);
                         let m = m.as_ref().map_or(here, |outer| outer.mul(&here));
-                        collect_solids(d, &b.entities, Some(m), Some(top.unwrap_or(e.handle)), depth + 1, visits, memo, out);
+                        collect_solids(d, &b.entities, Some(m), Some(top.unwrap_or(e.handle)), &inner, depth + 1, visits, memo, out);
                     }
                 }
             }
@@ -211,19 +216,18 @@ impl Scene {
         let mut scene =
             Scene { key, segs: Vec::new(), fills: Vec::new(), tris: Vec::new(), solids: Vec::new(), smooth: Vec::new(), snaps: Vec::new() };
         let mut solid_handles = std::collections::HashSet::new();
-        let mut placed: Vec<(Handle, Solid3d)> = Vec::new();
+        let mut placed: Vec<(Handle, Solid3d, (Rgb, bool))> = Vec::new();
         if let Some(st) = d.space(&Space::Model) {
             let (mut visits, mut memo) = (0usize, HashMap::new());
-            collect_solids(d, st, None, None, 0, &mut visits, &mut memo, &mut placed);
+            collect_solids(d, st, None, None, &Within::default(), 0, &mut visits, &mut memo, &mut placed);
         }
         {
-            for (handle, so) in &placed {
-                let handle = *handle;
+            for (handle, so, color) in &placed {
+                let (handle, (color, aci7)) = (*handle, *color);
                 if d.space(&Space::Model).and_then(|st| st.get(handle)).is_some_and(|e| matches!(e.kind, EntityKind::Solid3d(_))) {
                     solid_handles.insert(handle);
                 }
                 let Ok(index) = u32::try_from(scene.solids.len()) else { break };
-                let (color, aci7) = colors.get(&handle).copied().unwrap_or((Rgb(255, 255, 255), true));
                 scene.solids.push(SolidInfo { handle, color, aci7 });
                 for wire in &so.look.wires {
                     for w in wire.windows(2) {
@@ -274,7 +278,7 @@ impl Scene {
         if let Some(st) = d.space(&Space::Model) {
             let mut visits = 0usize;
             for e in st.iter() {
-                if matches!(e.kind, EntityKind::Solid3d(_)) {
+                if matches!(e.kind, EntityKind::Solid3d(_)) || !d.is_visible(e) {
                     continue;
                 }
                 match place(d, e, 0, &mut visits) {
@@ -463,6 +467,10 @@ fn block_3d(d: &Drawing, ins: &Insert, normal: Vec3, depth: usize, visits: &mut 
         *visits += 1;
         if *visits > MAX_INSERT_VISITS {
             return None;
+        }
+        // What the plan view leaves out of the block. Layer 0 is the reference's layer, which shows.
+        if !child.common.visible || (child.common.layer != "0" && d.layer(&child.common.layer).is_some_and(|l| !l.visible())) {
+            continue;
         }
         let (child_flat, child_wire) = match &child.kind {
             // Solids in blocks are drawn with the solids; attribute definitions don't show.
@@ -2235,6 +2243,43 @@ mod tests {
         assert!(faces_out(&scene, Vec3::new(105.0, -5.0, 5.0)));
         // Its edges are 3D edges of the solid, not its plan drawn flat.
         assert!(scene.segs.iter().all(|g| g.solid.is_some()), "flat segments of the block's solid");
+    }
+
+    /// The 3D view drew every solid, whatever its layer, and one the plan view leaves out in white.
+    #[test]
+    fn solids_the_plan_view_does_not_show_are_not_in_the_3d_view() {
+        let mut s = draftcraft_engine::Session::new();
+        let cube = |s: &mut draftcraft_engine::Session, x: f64| {
+            let r = s.execute("box", &serde_json::json!({"corner1": [x, 0], "corner2": [x + 10.0, 10], "height": 10})).unwrap();
+            Handle::parse_hex(r["handle"].as_str().unwrap()).unwrap()
+        };
+        let [red, off, frozen, hidden, inner] = [0.0, 20.0, 40.0, 60.0, 80.0].map(|x| cube(&mut s, x));
+        s.execute("block", &serde_json::json!({"name": "CUBE", "base": [80, 0], "handles": [format!("{:X}", inner.0)], "keep": "delete"})).unwrap();
+        let mut reference = |x: f64| {
+            let r = s.execute("insert", &serde_json::json!({"name": "CUBE", "at": [x, 0]})).unwrap();
+            Handle::parse_hex(r["handle"].as_str().unwrap()).unwrap()
+        };
+        let (red_block, frozen_block) = (reference(100.0), reference(120.0));
+        let mut d = Drawing::clone(&s.state().unwrap().doc);
+        for (layer, color, objects) in [("Red", 1, [red, red_block]), ("Off", 3, [off, off]), ("Frozen", 5, [frozen, frozen_block])] {
+            d.ensure_layer(layer);
+            d.layer_mut(layer).unwrap().color = draftcraft_color::Color::Index(color);
+            for h in objects {
+                d.modify_entity(h, |e| e.common.layer = layer.into()).unwrap();
+            }
+        }
+        d.layer_mut("Off").unwrap().on = false;
+        d.layer_mut("Frozen").unwrap().frozen = true;
+        d.hidden_objects.insert(hidden);
+        let scene = Scene::build(&d, (1, 1));
+        // The red box and the block on the red layer, whose box (on layer 0) takes its colour.
+        let shown: Vec<(Handle, Rgb, bool)> = scene.solids.iter().map(|s| (s.handle, s.color, s.aci7)).collect();
+        assert_eq!(shown, [(red, Rgb(255, 0, 0), false), (red_block, Rgb(255, 0, 0), false)]);
+        // All of them back: the layers on and thawed, nothing hidden.
+        d.layer_mut("Off").unwrap().on = true;
+        d.layer_mut("Frozen").unwrap().frozen = false;
+        d.hidden_objects.clear();
+        assert_eq!(Scene::build(&d, (1, 2)).solids.len(), 6);
     }
 
     #[test]
