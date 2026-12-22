@@ -989,6 +989,30 @@ fn grow(lo: &mut [f64; 3], hi: &mut [f64; 3], p: P3) {
     }
 }
 
+/// Whether a loop only runs along its edges and straight back: each of them in it twice, once each
+/// way. ACIS leaves such a loop on a face where another part of the solid touches it along a line
+/// (a round bar lying on a plate). It encloses nothing, so it bounds nothing: on a face that
+/// has a real bound it is left out, where the kernel refuses a loop without area.
+fn is_slit(lp: &Value, coedges: &HashMap<&str, &Value>) -> bool {
+    let mut uses: HashMap<&str, [usize; 2]> = HashMap::new();
+    for co in ids(lp.get("boundary").and_then(|b| b.get("coedges"))) {
+        let Some(co) = coedges.get(co) else { return false };
+        let Some(edge) = co.get("edge").and_then(Value::as_str) else { return false };
+        let [forward, back] = uses.entry(edge).or_default();
+        *(if co.get("sense").and_then(Value::as_str) == Some("reversed") { back } else { forward }) += 1;
+    }
+    !uses.is_empty() && uses.values().all(|n| *n == [1, 1])
+}
+
+/// The loops of `face` that bound it: all of them, but a slit ([`is_slit`]) only on a face that
+/// has nothing else, so that no face loses its last bound.
+fn bounding_loops<'a>(face: &Value, loops: &HashMap<&str, &'a Value>, coedges: &HashMap<&str, &Value>) -> Vec<&'a Value> {
+    let face_loops: Vec<&Value> = ids(face.get("loops").and_then(|l| l.get("loops"))).iter().filter_map(|l| loops.get(l).copied()).collect();
+    let slits: Vec<bool> = face_loops.iter().map(|l| is_slit(l, coedges)).collect();
+    let bounded = slits.contains(&false);
+    face_loops.into_iter().zip(slits).filter(|(_, slit)| !(*slit && bounded)).map(|(l, _)| l).collect()
+}
+
 /// The decoded B-rep's solids as STEP text.
 /// `turn` picks the parameterization of a sphere face with several loops ([`turned_sphere`]).
 fn step(v: &Value, mm: f64, turn: usize) -> Result<(String, Vec<Owner>, Vec<FacePcurves>)> {
@@ -1054,8 +1078,7 @@ fn step(v: &Value, mm: f64, turn: usize) -> Result<(String, Vec<Owner>, Vec<Face
                     let mut bounds = Vec::new();
                     let spline = matches!(surface_geometry, Surface::BSpline(_));
                     let mut given = FacePcurves { uses: Vec::new() };
-                    for lp in ids(face.get("loops").and_then(|l| l.get("loops"))) {
-                        let Some(lp) = loops.get(lp) else { continue };
+                    for lp in bounding_loops(face, &loops, &coedges) {
                         let mut oriented = Vec::new();
                         let mut apex = None;
                         for co in ids(lp.get("boundary").and_then(|b| b.get("coedges"))) {
@@ -1560,6 +1583,34 @@ fn bodies_of(v: &Value, mm: f64, turn: usize) -> Result<Vec<Body>> {
         return Err(err("the ACIS data holds no solid"));
     }
     Ok(out.into_iter().map(|(_, b)| b).collect())
+}
+
+#[cfg(test)]
+mod slit_tests {
+    use super::*;
+
+    /// A loop with the given uses (edge, reversed), among others' coedges.
+    fn slit(uses: &[(&str, bool)]) -> bool {
+        let names: Vec<String> = (0..uses.len()).map(|i| format!("c{i}")).collect();
+        let records: Vec<Value> =
+            uses.iter().map(|(e, back)| serde_json::json!({ "edge": e, "sense": if *back { "reversed" } else { "forward" } })).collect();
+        let coedges: HashMap<&str, &Value> = names.iter().map(String::as_str).zip(&records).collect();
+        is_slit(&serde_json::json!({ "boundary": { "coedges": names } }), &coedges)
+    }
+
+    #[test]
+    fn a_loop_along_an_edge_and_back_is_a_slit_and_a_real_bound_is_not() {
+        assert!(slit(&[("a", false), ("a", true)]));
+        assert!(slit(&[("a", false), ("b", true), ("b", false), ("a", true)]));
+        // A circle, a triangle, a cylinder's bound along its seam and back, an edge twice one way.
+        assert!(!slit(&[("a", false)]));
+        assert!(!slit(&[("a", false), ("b", false), ("c", true)]));
+        assert!(!slit(&[("top", false), ("seam", false), ("bottom", true), ("seam", true)]));
+        assert!(!slit(&[("a", false), ("a", false)]));
+        // No edges, or a coedge the data doesn't have.
+        assert!(!slit(&[]));
+        assert!(!is_slit(&serde_json::json!({ "boundary": { "coedges": ["gone"] } }), &HashMap::new()));
+    }
 }
 
 #[cfg(test)]
