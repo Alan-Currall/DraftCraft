@@ -826,6 +826,11 @@ fn raster(cx: &Cx<'_>, r: &Rec<'_>) -> Option<ObjectWriter> {
     if clip.len() < 2 {
         clip = vec![[-0.5, -0.5], [size[0] - 0.5, size[1] - 0.5]];
     }
+    // A wipeout's polygon is stored open, as AutoCAD stores it in a DWG (its DXF repeats the
+    // first vertex at the end, as the DXF writer does).
+    if r.kind == "WIPEOUT" && clip.len() >= 4 && clip.first() == clip.last() {
+        clip.pop();
+    }
     let rectangle = clip.len() == 2;
     w.bs(if rectangle { 1 } else { 2 });
     if !rectangle {
