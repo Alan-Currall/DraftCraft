@@ -18,6 +18,12 @@ How to write it (see AGENTS.md):
 - With "Specify on screen" in the Attach Image or Attach PDF Underlay dialog, a file that is missing or can't be read now keeps the dialog open and says why, instead of closing it and leaving you at the command line.
 - The Attach Image dialog's preview now finds a file named relative to the drawing's folder, as attaching it does, instead of saying "File not found.".
 - An AutoLISP routine that changes an object with entmod no longer removes the object's extended data (xdata) from other applications.
+- Saving a drawing as DWG keeps the spelling of built-in names the file used, such as CONTINUOUS and STANDARD in older files, instead of changing them to Continuous or Standard.
+- A viewport inside a block keeps the shape that clips it when the drawing is saved.
+- A block attribute set to ByLayer stays ByLayer, and on its block reference's layer, when the drawing is saved, instead of taking the colour or layer of the block's attribute definition.
+- Dimensions in drawings from older AutoCAD versions keep the geometry they were drawn with when the drawing is saved, and show their measurement.
+- A wipeout saved as DWG keeps the corners it had, instead of gaining a copy of its first corner.
+- Ellipses, leaders and multiline text drawn with their normal pointing down keep it when the drawing is saved, instead of being turned to face up.
 
 ## 3.4.0
 
