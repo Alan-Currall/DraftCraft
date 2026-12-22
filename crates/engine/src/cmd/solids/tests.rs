@@ -583,6 +583,54 @@ fn zoom_extents_takes_in_objects_off_the_xy_plane() {
     assert!((mid.z - 25.0).abs() < 1e-6, "{mid:?}");
 }
 
+/// ZOOM In, Out, a factor and All changed the plan view behind a 3D view, and nothing on screen.
+#[test]
+fn zoom_in_out_and_all_work_in_a_3d_view() {
+    let mut s = Session::new();
+    s.viewport_px = (1600.0, 1000.0);
+    s.execute("box", &json!({"corner1": [0, 0], "corner2": [20, 20], "height": 20})).unwrap();
+    s.execute("vpoint", &json!({"view": "swiso"})).unwrap();
+    s.execute("zoom", &json!({"mode": "extents"})).unwrap();
+    let v = s.view3d().unwrap();
+    let mut zoomed = |p: Value| {
+        s.execute("zoom", &p).unwrap();
+        s.view3d().unwrap()
+    };
+    let close = |a: crate::view3d::View3d, height: f64| {
+        assert!((a.height - height).abs() < 1e-9 && (a.center - v.center).len() < 1e-9, "{a:?}");
+    };
+    close(zoomed(json!({"mode": "out"})), v.height * 2.0);
+    close(zoomed(json!({"mode": "in"})), v.height);
+    close(zoomed(json!({"mode": "scale", "factor": 4.0})), v.height / 4.0);
+    close(zoomed(json!({"mode": "all"})), v.height);
+    assert!(s.execute("zoom", &json!({"mode": "scale", "factor": -1.0})).is_err());
+    close(s.view3d().unwrap(), v.height);
+}
+
+/// ZOOM Extents in a 3D view takes a block reference on a wall where it stands (its extents are in
+/// the wall's coordinates), and leaves out what is hidden or on a frozen layer.
+#[test]
+fn zoom_extents_of_a_3d_view_takes_in_what_shows_where_it_is() {
+    let mut s = Session::new();
+    s.viewport_px = (1600.0, 1000.0);
+    s.execute("box", &json!({"corner1": [0, 0], "corner2": [10, 10], "height": 10})).unwrap();
+    let plate = s.execute("rectang", &json!({"p1": [0, 0], "p2": [2, 2]})).unwrap();
+    s.execute("block", &json!({"name": "PLATE", "base": [0, 0], "handles": [h(&plate)], "keep": "delete"})).unwrap();
+    let on_wall = s.execute("insert", &json!({"name": "PLATE", "at": [500, 700]})).unwrap();
+    let far = s.execute("box", &json!({"corner1": [9000, 0], "corner2": [9010, 10], "height": 10})).unwrap();
+    let handle = |v: &Value| draftcraft_doc::Handle::parse_hex(v["handle"].as_str().unwrap()).unwrap();
+    let (on_wall, far) = (handle(&on_wall), handle(&far));
+    // On the plane facing +X, 500 and 700 are 500 along Y and 700 up.
+    s.doc_mut().unwrap().modify_entity(on_wall, |e| e.common.extrusion = draftcraft_geom::Vec3::new(1.0, 0.0, 0.0)).unwrap();
+    s.doc_mut().unwrap().hidden_objects.insert(far);
+    s.execute("vpoint", &json!({"view": "right"})).unwrap();
+    s.execute("zoom", &json!({"mode": "extents"})).unwrap();
+    let v = s.view3d().unwrap();
+    let (x, y) = v.axes();
+    let middle = x * v.center.x + y * v.center.y;
+    assert!((middle.y - 251.0).abs() < 1e-6 && (middle.z - 351.0).abs() < 1e-6, "{middle:?}");
+}
+
 /// Sections that start at different places around their outlines are lined up before lofting:
 /// the kernel joins the sections' pieces in order, and starts far apart twist the solid into a
 /// waist.

@@ -430,10 +430,11 @@ impl View3d {
 }
 
 /// Every point that bounds the drawing's model space: a solid's mesh corners, and the corners
-/// of every other object's extents (on the XY plane).
+/// of every other object's extents (on its plane). Hidden objects and frozen layers don't count, as
+/// in the plan view's extents.
 fn each_model_point(d: &Drawing, f: &mut impl FnMut(Vec3)) {
     let Some(st) = d.space(&Space::Model) else { return };
-    for e in st.iter() {
+    for e in st.iter().filter(|e| d.in_extents(e)) {
         each_point(d, e, f);
     }
 }
@@ -453,9 +454,21 @@ fn each_point(d: &Drawing, e: &draftcraft_doc::Entity, f: &mut impl FnMut(Vec3))
                 Placement::Lifted(z) => z,
                 Placement::Flat => 0.0,
             };
+            // A dimension or a block reference on a tilted plane has its extents in that
+            // plane's coordinates, and stands there.
+            let n = e.common.extrusion.normalized();
+            let tilted = n.is_finite() && n.x.hypot(n.y) > 1e-9;
+            let height = match &e.kind {
+                EntityKind::Dimension(dim) if tilted => Some(dim.defpt.dot(n)),
+                EntityKind::Insert(ins) if tilted => Some(ins.insert.z),
+                _ => None,
+            };
             let b = draftcraft_doc::extent_bounds(d, e);
             if b.min.is_finite() && b.max.is_finite() && b.min.x <= b.max.x {
-                b.corners().iter().for_each(|c| f(c.to3(z)));
+                match height {
+                    Some(up) => b.corners().iter().for_each(|c| f(Mat4::ocs(n).apply(c.to3(up)))),
+                    None => b.corners().iter().for_each(|c| f(c.to3(z))),
+                }
             }
         }
     }

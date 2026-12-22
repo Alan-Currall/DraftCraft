@@ -22,6 +22,7 @@ How to write it (see AGENTS.md):
 - Small round 3D solids far from the origin, as in a drawing in site coordinates, open instead of being left out.
 - In a shaded 3D view, what is behind a solid no longer shows through it.
 - The 3D view leaves out 3D solids that are hidden or on a layer that is off or frozen, and solids in blocks keep their colour instead of showing in white.
+- Zoom In, Zoom Out, a zoom factor and Zoom All work in a 3D view, and Zoom Extents there frames what shows, where it stands.
 
 ## 3.4.0
 
