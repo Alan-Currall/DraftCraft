@@ -2,8 +2,9 @@
 //!
 //! Model space is projected orthographically along the engine's [`View3d`] and painted with
 //! egui's painter: 2D objects lie on the XY plane, solids are drawn from their look (edges and
-//! triangle mesh). Wireframe draws every edge; the other styles fill faces back to front and draw
-//! the edges and silhouettes a viewer sees, tested against the faces in front of them.
+//! triangle mesh). Wireframe draws every edge; the shaded styles draw the faces into a picture that
+//! keeps the nearest one at each pixel, and over it the edges and silhouettes a viewer sees, tested
+//! against the faces in front of them. X-Ray's see-through faces are filled back to front.
 //!
 //! Input here: the wheel zooms, the middle button pans, Shift + middle button orbits (and the
 //! left button while 3DORBIT runs); a double click of the middle button fits the model. A click picks the front-most solid (or a 2D object) for a
@@ -19,7 +20,7 @@ use draftcraft_engine::{Input, SubObject};
 use draftcraft_geom::{Mat3, Mat4, Vec2, Vec3};
 use draftcraft_render::Kind;
 use draftcraft_render::wire3d::{Placement, Wire3d};
-use egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, pos2};
+use egui::{Color32, ColorImage, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, pos2};
 
 use crate::CadApp;
 use crate::theme::Tokens;
@@ -539,12 +540,17 @@ impl Proj {
     fn ahead(&self, c: &draftcraft_engine::view3d::Camera, p: Vec3) -> f64 {
         (p.dot(self.dir) - c.depth).max(c.distance * draftcraft_engine::view3d::NEAR)
     }
-    fn screen(&self, p: Vec3) -> Pos2 {
+    /// Where `p` is from the middle of the canvas, in points to the right and up.
+    fn offset(&self, p: Vec3) -> Vec2 {
         let mut q = Vec2::new(p.dot(self.x), p.dot(self.y)) - self.center;
         if let Some(c) = &self.cam {
             q = q * (c.distance / self.ahead(c, p));
         }
-        pos2(self.mid.x + (q.x * self.scale) as f32, self.mid.y - (q.y * self.scale) as f32)
+        q * self.scale
+    }
+    fn screen(&self, p: Vec3) -> Pos2 {
+        let q = self.offset(p);
+        pos2(self.mid.x + q.x as f32, self.mid.y - q.y as f32)
     }
     /// Larger is farther. In perspective it is minus the reciprocal of the distance ahead of the
     /// eye, which is what varies evenly across a face on screen.
@@ -801,7 +807,7 @@ pub(super) fn show(app: &mut CadApp, ui: &mut egui::Ui, rect: Rect, full: Rect, 
     }
     let selected: std::collections::HashSet<Handle> = app.session.state().map(|s| s.selection.iter().copied().collect()).unwrap_or_default();
     let highlight = Color32::from_rgb(0x4d, 0xa3, 0xff);
-    let key = PaintKey { scene: scene.key, view: v, rect, selection: selection_key(&selected), bg: t.canvas };
+    let key = PaintKey { scene: scene.key, view: v, rect, density: ui.ctx().pixels_per_point(), selection: selection_key(&selected), bg: t.canvas };
     let painted = painted(ui.ctx(), &scene, &key, &pr, &selected, highlight);
     painter.extend(painted.shapes.iter().cloned());
     draw_axes(&painter, &pr, rect, t.text, &app.session.ucs_run_frame().unwrap_or_else(|| app.session.ucs()));
@@ -943,13 +949,15 @@ fn snap_at(app: &CadApp, scene: &Scene, occ: Option<&Occluders>, pr: &Proj, at: 
 }
 
 /// What a repaint of the 3D view draws, kept until the drawing, the view, the canvas or the
-/// selection changes: sorting the faces, binning them for hidden lines and cutting every edge
+/// selection changes: drawing the faces, binning them for hidden lines and cutting every edge
 /// into visible pieces is done once, not on every frame.
 #[derive(Clone, PartialEq)]
 struct PaintKey {
     scene: (u64, u64),
     view: View3d,
     rect: Rect,
+    /// Screen pixels per point: how fine the faces' picture is.
+    density: f32,
     selection: u64,
     bg: Color32,
 }
@@ -959,6 +967,8 @@ struct Painted {
     key: PaintKey,
     shapes: Arc<Vec<Shape>>,
     occ: Option<Arc<Occluders>>,
+    /// The faces' picture, which `shapes` draws: kept as long as they are.
+    faces: Option<TextureHandle>,
 }
 
 fn selection_key(selected: &std::collections::HashSet<Handle>) -> u64 {
@@ -994,8 +1004,23 @@ fn painted_in(
     if let Some(p) = ctx.data(|d| d.get_temp::<Painted>(id)).filter(|p| p.key == *key) {
         return p;
     }
-    let (shapes, occ) = paint(scene, &key.view, pr, key.rect, selected, highlight, key.bg);
-    let p = Painted { key: key.clone(), shapes: Arc::new(shapes), occ: occ.map(Arc::new) };
+    let style = key.view.style;
+    let faces = (style.fills() && style != VisualStyle::XRay).then(|| {
+        let size = picture_size(key.rect, key.density, ctx.input(|i| i.max_texture_side));
+        let picture = faces_picture(scene, &key.view, pr, key.rect, size, key.bg);
+        // An orbit makes a picture every frame: they take turns in one texture.
+        match ctx.data(|d| d.get_temp::<Painted>(id)).and_then(|p| p.faces) {
+            Some(mut t) => {
+                t.set(picture, TextureOptions::NEAREST);
+                t
+            }
+            None => ctx.load_texture("draftcraft-view3d-faces", picture, TextureOptions::NEAREST),
+        }
+    });
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let drawn = faces.as_ref().map(|t| Shape::image(t.id(), key.rect, whole, Color32::WHITE));
+    let (shapes, occ) = paint(scene, &key.view, pr, key.rect, selected, highlight, key.bg, drawn);
+    let p = Painted { key: key.clone(), shapes: Arc::new(shapes), occ: occ.map(Arc::new), faces };
     ctx.data_mut(|d| d.insert_temp(id, p.clone()));
     p
 }
@@ -1012,12 +1037,103 @@ pub(super) fn paint_tile(app: &CadApp, ui: &egui::Ui, rect: Rect, v: &View3d, in
     let Some(scene) = scene(app, ui.ctx()) else { return };
     let selected: std::collections::HashSet<Handle> = app.session.state().map(|s| s.selection.iter().copied().collect()).unwrap_or_default();
     let highlight = Color32::from_rgb(0x4d, 0xa3, 0xff);
-    let key = PaintKey { scene: scene.key, view: *v, rect, selection: selection_key(&selected), bg: t.canvas };
+    let key = PaintKey { scene: scene.key, view: *v, rect, density: ui.ctx().pixels_per_point(), selection: selection_key(&selected), bg: t.canvas };
     let id = egui::Id::unique("draftcraft-view3d-tile").with(index);
     let painted = painted_in(ui.ctx(), id, &scene, &key, &pr, &selected, highlight);
     painter.extend(painted.shapes.iter().cloned());
     draw_axes(&painter, &pr, rect, t.text, &app.session.ucs());
     super::view3d_overlay::label(&painter, rect, v);
+}
+
+/// Most pixels of the faces' picture (a 4K canvas has 8 million).
+const MAX_PICTURE: usize = 16_000_000;
+
+/// The size of the faces' picture of the canvas `rect`: the screen's own pixels, or fewer where the
+/// graphics card (`max_side`) or [`MAX_PICTURE`] takes no more.
+fn picture_size(rect: Rect, density: f32, max_side: usize) -> [usize; 2] {
+    let side = |points: f32| ((points * density).round().max(1.0) as usize).min(max_side.max(1));
+    let (w, h) = (side(rect.width()), side(rect.height()));
+    let pixels = w.saturating_mul(h);
+    if pixels <= MAX_PICTURE {
+        return [w, h];
+    }
+    let k = (MAX_PICTURE as f64 / pixels as f64).sqrt();
+    [((w as f64 * k) as usize).max(1), ((h as f64 * k) as usize).max(1)]
+}
+
+/// The faces of a shaded view as a picture: each pixel shows the face nearest the viewer there, and
+/// is see-through where there is none.
+///
+/// Filling whole faces back to front, in the order of their middles, can't give that. A wide plate
+/// and a bar just under it have no one order that is right all along: where the plate's middle is
+/// farther away than the bar, the bar was painted over it and showed through the plate.
+fn faces_picture(scene: &Scene, v: &View3d, pr: &Proj, rect: Rect, size: [usize; 2], canvas: Color32) -> ColorImage {
+    let bg = rgb(canvas);
+    let mut pixels = vec![Color32::TRANSPARENT; size[0].saturating_mul(size[1])];
+    let mut nearest = vec![f64::INFINITY; pixels.len()];
+    // Where two faces lie in one plane the first stays, rather than a speckle of both.
+    let same = pr.depth_eps(scene_size(scene) * 1e-9 + 1e-9);
+    let (width, height) = (f64::from(rect.width()), f64::from(rect.height()));
+    let (kx, ky) = (size[0] as f64 / width.max(1e-9), size[1] as f64 / height.max(1e-9));
+    for tri in &scene.tris {
+        if !pr.faces(tri.n, tri.p[0]) || !tri.p.iter().all(|p| pr.front(*p)) {
+            continue;
+        }
+        let color = if v.style.shades() {
+            let base = scene.solids.get(tri.solid as usize).map_or(Rgb(200, 200, 200), |s| display(s.color, s.aci7, bg));
+            shade(v.style, base, tri.n, pr)
+        } else {
+            Color32::from_rgb(bg.0, bg.1, bg.2)
+        };
+        // In pixels from the picture's top left corner, with the depth.
+        let corners = tri.p.map(|p| {
+            let q = pr.offset(p);
+            [(width / 2.0 + q.x) * kx, (height / 2.0 - q.y) * ky, pr.depth(p)]
+        });
+        each_pixel(&corners, size, |i, z| {
+            if let (Some(near), Some(pixel)) = (nearest.get_mut(i), pixels.get_mut(i))
+                && z < *near - same
+            {
+                *near = z;
+                *pixel = color;
+            }
+        });
+    }
+    ColorImage::new(size, pixels)
+}
+
+/// The pixels of a `w` by `h` picture whose centre lies in the triangle `t` (x, y and depth at each
+/// corner), row by row, each with the triangle's depth there.
+fn each_pixel(t: &[[f64; 3]; 3], [w, h]: [usize; 2], mut f: impl FnMut(usize, f64)) {
+    let [a, b, c] = *t;
+    let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if t.iter().flatten().any(|v| !v.is_finite()) || !area.is_finite() || area.abs() < 1e-12 {
+        return;
+    }
+    // The depth is a plane over the picture, kept within the corners' where the face is nearly edge on.
+    let (near, far) = (a[2].min(b[2]).min(c[2]), a[2].max(b[2]).max(c[2]));
+    let across = ((b[2] - a[2]) * (c[1] - a[1]) - (c[2] - a[2]) * (b[1] - a[1])) / area;
+    let down = ((c[2] - a[2]) * (b[0] - a[0]) - (b[2] - a[2]) * (c[0] - a[0])) / area;
+    let (top, bottom) = (a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]));
+    // A hair of slack, so no pixel is left out between two faces that share an edge.
+    let inside = |lo: f64, hi: f64, n: usize| {
+        let (from, to) = ((lo - 0.5 - 1e-9).ceil().max(0.0), (hi - 0.5 + 1e-9).floor().min(n as f64 - 1.0));
+        (from <= to).then_some(from as usize..=to as usize)
+    };
+    for y in inside(top, bottom, h).into_iter().flatten() {
+        let cy = (y as f64 + 0.5).clamp(top, bottom);
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            if p[1] != q[1] && cy >= p[1].min(q[1]) && cy <= p[1].max(q[1]) {
+                let x = p[0] + (cy - p[1]) / (q[1] - p[1]) * (q[0] - p[0]);
+                (left, right) = (left.min(x), right.max(x));
+            }
+        }
+        for x in inside(left, right, w).into_iter().flatten() {
+            let z = a[2] + across * (x as f64 + 0.5 - a[0]) + down * (cy - a[1]);
+            f(y * w + x, z.max(near).min(far));
+        }
+    }
 }
 
 /// Most extra pieces the faces are cut into for painting, over the whole view.
@@ -1053,8 +1169,9 @@ fn pieces(t: [Vec3; 3], pr: &Proj, budget: &mut usize, out: &mut Vec<[Vec3; 3]>)
     }
 }
 
-/// The shapes of the 3D view `v` of `scene`, and the faces binned for hidden lines and picking
-/// (styles with faces).
+/// The shapes of the 3D view `v` of `scene`, with the `faces` of a shaded style as they were drawn
+/// ([`faces_picture`]), and the faces binned for hidden lines and picking (styles with faces).
+#[allow(clippy::too_many_arguments)]
 fn paint(
     scene: &Scene,
     v: &View3d,
@@ -1063,6 +1180,7 @@ fn paint(
     selected: &std::collections::HashSet<Handle>,
     highlight: Color32,
     canvas: Color32,
+    faces: Option<Shape>,
 ) -> (Vec<Shape>, Option<Occluders>) {
     let bg = rgb(canvas);
     let mut out: Vec<Shape> = Vec::new();
@@ -1077,14 +1195,16 @@ fn paint(
     }
     out.push(Shape::mesh(mesh));
 
-    if v.style.fills() {
-        // Faces back to front, long ones in pieces so the order comes out right where a long
-        // thin face (a beam's web) lies beside others.
+    out.extend(faces);
+
+    if v.style == VisualStyle::XRay {
+        // See-through faces back to front, long ones in pieces so the order comes out right where
+        // a long thin face (a beam's web) lies beside others.
         let mut budget = MAX_PIECES;
         let mut cut = Vec::new();
         let mut order: Vec<(f64, usize, [Vec3; 3])> = Vec::new();
         for (i, t) in scene.tris.iter().enumerate() {
-            if !(v.style == VisualStyle::XRay || pr.faces(t.n, t.p[0])) || !t.p.iter().all(|p| pr.front(*p)) {
+            if !t.p.iter().all(|p| pr.front(*p)) {
                 continue;
             }
             cut.clear();
@@ -1099,9 +1219,7 @@ fn paint(
             let Some(tri) = scene.tris.get(i) else { continue };
             let info = scene.solids.get(tri.solid as usize);
             let base = info.map_or(Rgb(200, 200, 200), |s| display(s.color, s.aci7, bg));
-            let base = if v.style.shades() { base } else { bg };
-            let col = if v.style.shades() { shade(v.style, base, tri.n, pr) } else { Color32::from_rgb(bg.0, bg.1, bg.2) };
-            add_tri(&mut mesh, q.map(|p| pr.screen(p)), col);
+            add_tri(&mut mesh, q.map(|p| pr.screen(p)), shade(v.style, base, tri.n, pr));
             if mesh.vertices.len() > 60_000 {
                 out.push(Shape::mesh(std::mem::take(&mut mesh)));
             }
@@ -2200,7 +2318,11 @@ mod tests {
                 let w = v.orbited(f64::from(k) * 0.01, 0.0).unwrap();
                 let pr = Proj::new(&w, rect);
                 let t = std::time::Instant::now();
-                let (sh, _) = paint(&scene, &w, &pr, rect, &none, Color32::WHITE, Color32::BLACK);
+                if style.fills() {
+                    let picture = faces_picture(&scene, &w, &pr, rect, picture_size(rect, 1.0, 8192), Color32::BLACK);
+                    assert_eq!(picture.size, [1600, 900]);
+                }
+                let (sh, _) = paint(&scene, &w, &pr, rect, &none, Color32::WHITE, Color32::BLACK, None);
                 best = best.min(t.elapsed());
                 shapes = sh.len();
             }
@@ -2270,7 +2392,7 @@ mod tests {
         let v = View3d::new(Vec3::new(-1.0, 1.0, -1.0), Vec2::new(0.0, 5.0), 40.0, VisualStyle::Conceptual).unwrap();
         let pr = Proj::new(&v, rect);
         let none = std::collections::HashSet::new();
-        let key = PaintKey { scene: scene.key, view: v, rect, selection: selection_key(&none), bg: Color32::BLACK };
+        let key = PaintKey { scene: scene.key, view: v, rect, density: 1.0, selection: selection_key(&none), bg: Color32::BLACK };
         let ctx = egui::Context::default();
         let a = painted(&ctx, &scene, &key, &pr, &none, Color32::WHITE);
         let b = painted(&ctx, &scene, &key, &pr, &none, Color32::WHITE);
@@ -2295,7 +2417,7 @@ mod tests {
         let v = v.fitted(&st.doc, 1476.0 / 691.0);
         let pr = Proj::new(&v, rect);
         let none = std::collections::HashSet::new();
-        let key = PaintKey { scene: scene.key, view: v, rect, selection: selection_key(&none), bg: Color32::BLACK };
+        let key = PaintKey { scene: scene.key, view: v, rect, density: 1.0, selection: selection_key(&none), bg: Color32::BLACK };
         let ctx = egui::Context::default();
         let painted = painted(&ctx, &scene, &key, &pr, &none, Color32::WHITE);
         let occ = painted.occ.as_deref();
@@ -2346,7 +2468,7 @@ mod tests {
         let v = v.fitted(&st.doc, 1476.0 / 691.0);
         let pr = Proj::new(&v, rect);
         let none = std::collections::HashSet::new();
-        let key = PaintKey { scene: scene.key, view: v, rect, selection: selection_key(&none), bg: Color32::BLACK };
+        let key = PaintKey { scene: scene.key, view: v, rect, density: 1.0, selection: selection_key(&none), bg: Color32::BLACK };
         let painted = painted(&egui::Context::default(), &scene, &key, &pr, &none, Color32::WHITE);
         let occ = painted.occ.as_deref();
         let on = mode3d::DEFAULT & !mode3d::OFF;
@@ -2367,6 +2489,76 @@ mod tests {
         assert!((corner.p - Vec3::new(0.0, 60.0, 20.0)).len() < 1e-6, "{:?}", corner.p);
         let top = at(Vec3::new(75.0, 30.0, 35.0)).unwrap_or_else(|| panic!("the boss's top, of {n} snaps"));
         assert!((top.p - Vec3::new(75.0, 30.0, 35.0)).len() < 1e-6, "{:?}", top.p);
+    }
+
+    /// A wide plate with bars just under it: filled back to front by the faces' middles, the bars
+    /// came out in specks all over the plate.
+    #[test]
+    fn a_solid_behind_another_does_not_show_through_it() {
+        let mut s = draftcraft_engine::Session::new();
+        s.execute("box", &serde_json::json!({"corner1": [0, 0], "corner2": [204, 240], "height": 4})).unwrap();
+        for i in 0..12 {
+            let y = f64::from(i) * 20.0 + 8.0;
+            let bar = s.execute("box", &serde_json::json!({"corner1": [4, y], "corner2": [190, y + 4.0], "height": 6})).unwrap();
+            s.execute("3dmove", &serde_json::json!({"handles": [bar["handle"].clone()], "from": [0, 0, 0], "to": [0, 0, -7]})).unwrap();
+        }
+        let st = s.state().unwrap();
+        let mut scene = Scene::build(&st.doc, (st.uid, st.revision));
+        assert_eq!(scene.solids.len(), 13);
+        for (i, solid) in scene.solids.iter_mut().enumerate() {
+            (solid.color, solid.aci7) = (if i == 0 { Rgb(0, 255, 0) } else { Rgb(255, 0, 0) }, false);
+        }
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1400.0, 800.0));
+        // How many pixels show the plate (green) and the bars (red).
+        let count = |dir: Vec3, perspective: bool| {
+            let v = View3d::new(dir, Vec2::ZERO, 100.0, VisualStyle::Realistic).unwrap();
+            let v = View3d { perspective, ..v }.fitted(&st.doc, 1400.0 / 800.0);
+            let p = faces_picture(&scene, &v, &Proj::new(&v, rect), rect, picture_size(rect, 1.0, 8192), Color32::BLACK);
+            let of = |f: fn(&Color32) -> bool| p.pixels.iter().filter(|c| f(c)).count();
+            (of(|c| c.g() > 0), of(|c| c.r() > 0))
+        };
+        for perspective in [false, true] {
+            for (x, y) in [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-0.3, 1.0)] {
+                let (plate, bars) = count(Vec3::new(x, y, -1.0), perspective);
+                // From above, the plate covers them but for what stands out past its near edge.
+                assert!(plate > 100_000, "{plate}");
+                assert!(bars < 50 + plate / 200, "{bars} pixels of bars through {plate} of plate, from {x}, {y}");
+            }
+            // From below they are in front of it.
+            let (plate, bars) = count(Vec3::new(-1.0, 1.0, 1.0), perspective);
+            assert!(bars > 10_000 && plate > 10_000, "{bars} {plate}");
+        }
+    }
+
+    #[test]
+    fn a_triangle_covers_the_pixels_whose_centres_it_holds_once_each() {
+        // Two triangles of a square from (1, 1) to (5, 4), sharing its diagonal.
+        let (a, b, c, d) = ([1.0, 1.0, 0.0], [5.0, 1.0, 4.0], [5.0, 4.0, 4.0], [1.0, 4.0, 0.0]);
+        let mut seen = vec![None; 48];
+        for t in [[a, b, c], [a, c, d]] {
+            each_pixel(&t, [8, 6], |i, z| seen[i] = Some(z));
+        }
+        for (i, z) in seen.iter().enumerate() {
+            let (x, y) = (i % 8, i / 8);
+            let inside = (1..5).contains(&x) && (1..4).contains(&y);
+            assert_eq!(z.is_some(), inside, "{x} {y}");
+            if let Some(z) = z {
+                assert!((z - (x as f64 + 0.5 - 1.0)).abs() < 1e-9, "{x} {y}: {z}");
+            }
+        }
+        // Partly or wholly off the picture, flat, or no numbers at all: no pixel outside it.
+        for t in [
+            [[-1e9, -1e9, 0.0], [1e9, -1e9, 0.0], [0.0, 1e9, 1.0]],
+            [[20.0, 20.0, 0.0], [30.0, 20.0, 0.0], [20.0, 30.0, 0.0]],
+            [[1.0, 1.0, 0.0], [3.0, 3.0, 0.0], [5.0, 5.0, 0.0]],
+            [[f64::NAN, 1.0, 0.0], [3.0, f64::INFINITY, 0.0], [5.0, 5.0, f64::NAN]],
+        ] {
+            each_pixel(&t, [8, 6], |i, z| assert!(i < 48 && z.is_finite()));
+        }
+        assert_eq!(picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1000.0, 500.0)), 1.5, 8192), [1500, 750]);
+        assert_eq!(picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(9000.0, 10.0)), 1.0, 4096), [4096, 10]);
+        let [w, h] = picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(9000.0, 9000.0)), 2.0, 1 << 20);
+        assert!(w * h <= MAX_PICTURE && w * h > MAX_PICTURE * 9 / 10, "{w} {h}");
     }
 
     #[test]

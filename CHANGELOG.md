@@ -20,6 +20,7 @@ How to write it (see AGENTS.md):
 - Lofted 3D solids whose end circles are split in two open instead of being left out.
 - In a 3D view, blocks and dimensions on a wall or another tilted plane stand there instead of lying on the floor.
 - Small round 3D solids far from the origin, as in a drawing in site coordinates, open instead of being left out.
+- In a shaded 3D view, what is behind a solid no longer shows through it.
 
 ## 3.4.0
 
