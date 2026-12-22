@@ -25,7 +25,10 @@ pub enum Panel {
     SheetSet,
     Help,
     /// A torn-off ribbon panel, named by its ribbon tab and its panel's title.
-    Ribbon { tab: &'static str, panel: &'static str },
+    Ribbon {
+        tab: &'static str,
+        panel: &'static str,
+    },
 }
 
 /// The longest saved ribbon panel id read back (`ribbon:<tab>:<panel>`; the ribbon's names are
@@ -47,7 +50,8 @@ impl<'de> Deserialize<'de> for Panel {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        Panel::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("unknown panel id \"{}\"", s.chars().take(RIBBON_ID_LEN).collect::<String>())))
+        Panel::parse(&s)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown panel id \"{}\"", s.chars().take(RIBBON_ID_LEN).collect::<String>())))
     }
 }
 
@@ -95,7 +99,8 @@ impl Panel {
                     return Some(Self::Properties);
                 }
                 let (want_tab, want_panel) = rest.split_once(':').unwrap_or((rest, ""));
-                crate::ribbon::find_panel(want_tab, want_panel).map_or(Self::Properties, |(tab, panel)| Self::Ribbon { tab: tab.name, panel: panel.title })
+                crate::ribbon::find_panel(want_tab, want_panel)
+                    .map_or(Self::Properties, |(tab, panel)| Self::Ribbon { tab: tab.name, panel: panel.title })
             }
         })
     }
@@ -615,7 +620,8 @@ fn fitted_ribbon_rect(drawn: [f32; 4], now: [f32; 4], measured: &[crate::ribbon:
     let (right, bottom) = (dx + dw, dy + dh);
     let short = |f: &crate::ribbon::Fit| f.needed - (f.rect.bottom().min(bottom) - f.rect.top()).max(0.0);
     let taller: f32 = measured.iter().map(|f| if single { short(f) } else { short(f).max(0.0) }).sum();
-    let wider = measured.iter().map(|f| f.min_w.max(f.rect.width()) - (f.rect.right().min(right) - f.rect.left()).max(0.0)).fold(0.0, f32::max).max(0.0);
+    let wider =
+        measured.iter().map(|f| f.min_w.max(f.rect.width()) - (f.rect.right().min(right) - f.rect.left()).max(0.0)).fold(0.0, f32::max).max(0.0);
     let [x, y, w, h] = now;
     let width = (w + wider).min(area.width());
     let height = (h + taller).max(70.0).min(area.height());
@@ -719,7 +725,9 @@ fn track_ribbon_drag(ctx: &egui::Context, layout: &Layout<Panel>, area: egui::Re
             .floating
             .iter()
             .filter(|o| o.id != w.id && ribbon_only(o))
-            .find(|o| egui::Rect::from_min_size(egui::pos2(o.rect[0], o.rect[1]), egui::vec2(o.rect[2], o.rect[3])).expand(RIBBON_JOIN).contains(pointer))
+            .find(|o| {
+                egui::Rect::from_min_size(egui::pos2(o.rect[0], o.rect[1]), egui::vec2(o.rect[2], o.rect[3])).expand(RIBBON_JOIN).contains(pointer)
+            })
             .map(|o| o.id);
         let edge = if join.is_some() { None } else { ribbon_drop_edge(pointer, area) };
         found = Some(RibbonDrag { window: w.id, edge, join });
@@ -774,11 +782,13 @@ fn paint_ribbon_join_preview(ctx: &egui::Context, target: egui::Rect) {
     painter.rect_filled(band, 4.0, t.accent.gamma_multiply(0.28));
 }
 
-//// The moves that put the torn-off ribbon panels of floating window `id` under those of the
+/// The moves that put the torn-off ribbon panels of floating window `id` under those of the
 /// torn-off window `target`, so the two float as one window. Nothing when either window is gone,
 /// holds no panel or holds a palette.
 pub fn ribbon_join_actions(layout: &Layout<Panel>, id: u64, target: u64) -> Vec<Action<Panel>> {
-    let (Some(w), Some(t)) = (layout.floating.iter().find(|w| w.id == id), layout.floating.iter().find(|w| w.id == target)) else { return Vec::new() };
+    let (Some(w), Some(t)) = (layout.floating.iter().find(|w| w.id == id), layout.floating.iter().find(|w| w.id == target)) else {
+        return Vec::new();
+    };
     if id == target || !ribbon_only(w) || !ribbon_only(t) {
         return Vec::new();
     }
@@ -1062,7 +1072,7 @@ pub(crate) fn toggle_on_demand(app: &mut crate::CadApp, panel: Panel, width: f32
     }
 }
 
-//// Return every torn-off ribbon panel to the ribbon: close the open ones and forget the hidden
+/// Return every torn-off ribbon panel to the ribbon: close the open ones and forget the hidden
 /// ones' places (Window ▸ Return Ribbon Panels to Ribbon).
 pub fn close_ribbon_panels(app: &mut crate::CadApp) -> Result<Value, String> {
     let mut workspace = app.ui.docking.clone();
@@ -1154,7 +1164,8 @@ mod tests {
         let float = |ws: &mut Workspace, panel: Panel, x: f32| {
             let space = FloatSpace::new(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
             assert!(reveal_panel(ws, panel).is_ok());
-            let op: DockOperation<Panel> = serde_json::from_value(json!({ "operation": "float", "panel": panel, "rect": [x, 200.0, 260.0, 160.0] })).expect("float");
+            let op: DockOperation<Panel> =
+                serde_json::from_value(json!({ "operation": "float", "panel": panel, "rect": [x, 200.0, 260.0, 160.0] })).expect("float");
             assert!(DockCommand::UiDock(UiDock::Operation(op)).apply(ws, false, &space, permissions).is_ok());
             ws.layout.floating.iter().find(|w| w.contains(&panel)).map(|w| w.id).expect("floats")
         };

@@ -173,7 +173,11 @@ fn a_joined_pair_of_windows_grows_to_show_both_panels() {
 /// card was given a small height (the card's minimum is what its tools need).
 #[test]
 fn docked_torn_off_cards_keep_room_for_every_tool() {
-    let mut h = harness_with(&[("Draw", [500.0, 300.0, 280.0, 160.0]), ("Modify", [600.0, 300.0, 280.0, 160.0]), ("Annotation", [700.0, 300.0, 280.0, 160.0])]);
+    let mut h = harness_with(&[
+        ("Draw", [500.0, 300.0, 280.0, 160.0]),
+        ("Modify", [600.0, 300.0, 280.0, 160.0]),
+        ("Annotation", [700.0, 300.0, 280.0, 160.0]),
+    ]);
     for name in ["Draw", "Modify", "Annotation"] {
         let id = h.state().ui.docking.layout.floating.iter().find(|w| w.panels().any(|q| *q == panel(name))).expect("floats").id;
         for action in ribbon_snap_actions(&h.state().ui.docking.layout, id, RibbonEdge::Left) {

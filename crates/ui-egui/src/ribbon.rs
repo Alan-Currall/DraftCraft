@@ -2462,7 +2462,7 @@ fn layer_list(app: &CadApp, ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> Opti
     picked
 }
 
-//// What a torn-off panel last measured of itself, for the docking layer to size its window or
+/// What a torn-off panel last measured of itself, for the docking layer to size its window or
 /// card to (see [`tearoff_panel_body`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fit {
@@ -2487,9 +2487,7 @@ impl Default for Fit {
 /// The ribbon tab named `tab` that has a panel titled `title`, and that panel (any case). The 3D
 /// Modeling workspace has a Home tab of its own, so the tab's name alone does not say which.
 pub(crate) fn find_panel(tab: &str, title: &str) -> Option<(&'static RibbonTab, &'static RibbonPanel)> {
-    tabs()
-        .filter(|t| t.name.eq_ignore_ascii_case(tab))
-        .find_map(|t| t.panels.iter().find(|p| p.title.eq_ignore_ascii_case(title)).map(|p| (t, p)))
+    tabs().filter(|t| t.name.eq_ignore_ascii_case(tab)).find_map(|t| t.panels.iter().find(|p| p.title.eq_ignore_ascii_case(title)).map(|p| (t, p)))
 }
 
 /// The `ui.dock` id of a torn-off ribbon panel ([`crate::docking::Panel::Ribbon`]).
@@ -2709,7 +2707,12 @@ mod tests {
             let last = at.last().unwrap();
             assert!(size.y >= last.y + TEAROFF_ROW, "{avail}: the content is as tall as its last row");
             // The first row leaves room for the return arrow.
-            assert!(at.iter().zip(&widths).filter(|(p, _)| p.y == at[0].y).all(|(p, w)| p.x + w <= avail - TEAROFF_RETURN - TEAROFF_PAD || p.x == TEAROFF_PAD));
+            assert!(
+                at.iter()
+                    .zip(&widths)
+                    .filter(|(p, _)| p.y == at[0].y)
+                    .all(|(p, w)| p.x + w <= avail - TEAROFF_RETURN - TEAROFF_PAD || p.x == TEAROFF_PAD)
+            );
         }
         // Narrower never makes the content shorter, so growing the window flows the tools back up.
         let heights: Vec<f32> = [400.0, 300.0, 220.0, 150.0, 90.0].iter().map(|w| tearoff_flow(&widths, *w).1.y).collect();

@@ -102,7 +102,7 @@ impl Desktop {
             full.textures_delta.clear();
             shared.borrow_mut().apply(&full);
         });
-        let mut h = Harness::builder().with_size(SCREEN).build_ui_state(
+        let h = Harness::builder().with_size(SCREEN).build_ui_state(
             |ui, app: &mut CadApp| {
                 app.logic(ui.ctx());
                 app.ui(ui);
@@ -171,7 +171,10 @@ impl Desktop {
     /// The middle of the torn-off window's title bar, as drawn this frame.
     fn title_bar(&self, panel: &Panel) -> Pos2 {
         let hits = DockArea::<Panel>::hit_rects(&self.h.ctx, area_id());
-        hits.iter().find(|(h, _)| matches!(h, Hit::Title(p) if p == panel)).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("a title bar for {panel:?}: {hits:?}"))
+        hits.iter()
+            .find(|(h, _)| matches!(h, Hit::Title(p) if p == panel))
+            .map(|(_, r)| r.center())
+            .unwrap_or_else(|| panic!("a title bar for {panel:?}: {hits:?}"))
     }
 
     /// The torn-off windows that opened as OS windows.
@@ -187,8 +190,13 @@ fn a_torn_off_ribbon_panel_stays_inside_the_main_window() {
     d.frames(3);
     assert_eq!(d.os_windows(), 0, "no OS window, so the window system never takes the drag");
     // A palette floated beside it (Layers) still gets its own OS window.
-    draftcraft_ui_egui::docking::command(&mut d.h.state_mut(), false, &serde_json::json!({"operation":"open","panel":"layers"})).unwrap();
-    draftcraft_ui_egui::docking::command(&mut d.h.state_mut(), false, &serde_json::json!({"operation":"float","panel":"layers","rect":[600.0, 200.0, 280.0, 300.0]})).unwrap();
+    draftcraft_ui_egui::docking::command(d.h.state_mut(), false, &serde_json::json!({"operation":"open","panel":"layers"})).unwrap();
+    draftcraft_ui_egui::docking::command(
+        d.h.state_mut(),
+        false,
+        &serde_json::json!({"operation":"float","panel":"layers","rect":[600.0, 200.0, 280.0, 300.0]}),
+    )
+    .unwrap();
     d.frames(4);
     assert_eq!(d.os_windows(), 1, "Layers floats in an OS window as before");
 }
