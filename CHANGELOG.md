@@ -18,6 +18,7 @@ How to write it (see AGENTS.md):
 - 3D solids that touch themselves along a line, such as a round bar united with a plate it lies on, open instead of being left out.
 - Some small DWG files that DraftCraft refused with "back reference 7 bytes behind output of 0 bytes" now open.
 - Lofted 3D solids whose end circles are split in two open instead of being left out.
+- In a 3D view, blocks and dimensions on a wall or another tilted plane stand there instead of lying on the floor.
 
 ## 3.4.0
 

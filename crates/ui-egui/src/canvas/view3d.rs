@@ -95,8 +95,9 @@ fn display(c: Rgb, aci7: bool, bg: Rgb) -> Rgb {
 const MAX_INSERT_VISITS: usize = 100_000;
 
 /// A block reference's 3D transform for one cell of its array: its plan transform, with its
-/// insertion height and Z scale.
-fn insert_matrix(ins: &Insert, base: Vec3, col: u32, row: u32) -> Mat4 {
+/// insertion height and Z scale, stood up on the reference's own plane when that is tilted (a box
+/// on a wall: its position is kept in the plane's coordinates, as DXF's OCS has it).
+fn insert_matrix(ins: &Insert, normal: Vec3, base: Vec3, col: u32, row: u32) -> Mat4 {
     let (dx, dy) = (f64::from(col) * ins.col_spacing, f64::from(row) * ins.row_spacing);
     let (s, c) = ins.rotation.sin_cos();
     let at = ins.insert.xy() + Vec2::new(dx * c - dy * s, dx * s + dy * c);
@@ -107,7 +108,14 @@ fn insert_matrix(ins: &Insert, base: Vec3, col: u32, row: u32) -> Mat4 {
     let mut m = Mat4::from_mat3(&t);
     m.m[2][2] = ins.scale.z;
     m.m[2][3] = ins.insert.z - ins.scale.z * base.z;
-    m
+    if tilted(normal) { Mat4::ocs(normal).mul(&m) } else { m }
+}
+
+/// Whether a plane with this normal is neither level nor upside down (the reader has turned a
+/// reference on an upside-down plane into the geometry it draws).
+fn tilted(normal: Vec3) -> bool {
+    let n = normal.normalized();
+    n.is_finite() && n.x.hypot(n.y) > 1e-9
 }
 
 /// Whether block `name` holds 3D solids, itself or in the blocks it references.
@@ -159,7 +167,7 @@ fn collect_solids(
                         if *visits > MAX_INSERT_VISITS {
                             return;
                         }
-                        let here = insert_matrix(ins, b.base, col, row);
+                        let here = insert_matrix(ins, e.common.extrusion, b.base, col, row);
                         let m = m.as_ref().map_or(here, |outer| outer.mul(&here));
                         collect_solids(d, &b.entities, Some(m), Some(top.unwrap_or(e.handle)), depth + 1, visits, memo, out);
                     }
@@ -260,6 +268,7 @@ impl Scene {
         // Objects off the XY plane: lifted to their height, or drawn from their own edges and
         // faces (a 3D face or a mesh hides what is behind it, like a solid's faces).
         let mut heights: HashMap<Handle, f64> = HashMap::new();
+        let mut stood: HashMap<Handle, Mat4> = HashMap::new();
         let mut spatial: std::collections::HashSet<Handle> = std::collections::HashSet::new();
         if let Some(st) = d.space(&Space::Model) {
             let mut visits = 0usize;
@@ -268,7 +277,11 @@ impl Scene {
                     continue;
                 }
                 match place(d, e, 0, &mut visits) {
-                    Placement::Flat => {}
+                    Placement::Flat => {
+                        if let Some(m) = stood_up(d, e) {
+                            stood.insert(e.handle, m);
+                        }
+                    }
                     Placement::Lifted(z) => {
                         heights.insert(e.handle, z);
                     }
@@ -286,6 +299,8 @@ impl Scene {
                 continue;
             }
             let z = heights.get(&p.handle).copied().unwrap_or(0.0);
+            let plane = stood.get(&p.handle);
+            let lift = |q: Vec2| plane.map_or_else(|| q.to3(z), |m| m.apply(q.to3(0.0)));
             let start = usize::try_from(p.start).unwrap_or(usize::MAX);
             let len = usize::try_from(p.len).unwrap_or(0);
             let end = start.saturating_add(len);
@@ -296,7 +311,7 @@ impl Scene {
                         if let [a, b] = w
                             && scene.segs.len() < MAX_SEGMENTS
                         {
-                            scene.segs.push(Seg { a: a.to3(z), b: b.to3(z), color: p.color, aci7: p.aci7, solid: None, handle: p.handle });
+                            scene.segs.push(Seg { a: lift(*a), b: lift(*b), color: p.color, aci7: p.aci7, solid: None, handle: p.handle });
                         }
                     }
                 }
@@ -304,7 +319,7 @@ impl Scene {
                     let Some(pts) = list.tris.get(start..end) else { continue };
                     for [a, b, cc] in pts.as_chunks::<3>().0 {
                         if scene.fills.len() < MAX_TRIANGLES {
-                            scene.fills.push(([a.to3(z), b.to3(z), cc.to3(z)], p.color, p.aci7));
+                            scene.fills.push(([lift(*a), lift(*b), lift(*cc)], p.color, p.aci7));
                         }
                     }
                 }
@@ -381,12 +396,49 @@ impl Scene {
     }
 }
 
+/// The plane with this normal, `z` along it from the origin, as a placement of its own flat
+/// coordinates (DXF's OCS) in the drawing.
+fn on_plane(normal: Vec3, z: f64) -> Mat4 {
+    let mut lift = Mat4::IDENTITY;
+    lift.m[2][3] = if z.is_finite() { z } else { 0.0 };
+    Mat4::ocs(normal).mul(&lift)
+}
+
+/// Where the plan drawing of a dimension or a block reference on a tilted plane (one drawn on a
+/// UCS that stands upright) stands in 3D: the plan draws it in the plane's own
+/// coordinates. `None` for everything else.
+fn stood_up(d: &Drawing, e: &draftcraft_doc::Entity) -> Option<Mat4> {
+    let normal = e.common.extrusion;
+    if !tilted(normal) {
+        return None;
+    }
+    match &e.kind {
+        // Its definition points are in the drawing's coordinates, its picture in the plane's.
+        EntityKind::Dimension(dim) => Some(on_plane(normal, dim.defpt.dot(normal.normalized()))),
+        EntityKind::Insert(ins) => {
+            let text = d.block(&ins.block).into_iter().flat_map(|b| b.entities.iter()).filter_map(|c| match &c.kind {
+                EntityKind::Text(t) => Some(t.insert.z),
+                EntityKind::MText(t) => Some(t.insert.z),
+                _ => None,
+            });
+            Some(on_plane(normal, ins.insert.z + ins.scale.z * text.filter(|z| z.is_finite()).fold(0.0, f64::max)))
+        }
+        _ => None,
+    }
+}
+
 /// How an object of model space is drawn in 3D. A block reference is lifted to its height when
 /// everything in its block lies on the block's XY plane, drawn in 3D when everything in it can
 /// be, and left on the XY plane otherwise (its plan drawing keeps its text and fills).
 fn place(d: &Drawing, e: &draftcraft_doc::Entity, depth: usize, visits: &mut usize) -> Placement {
     let EntityKind::Insert(ins) = &e.kind else { return draftcraft_render::wire3d::placement(e) };
-    let Some((flat, wire)) = block_3d(d, ins, depth, visits) else { return Placement::Flat };
+    let normal = e.common.extrusion;
+    let made = block_3d(d, ins, normal, depth, visits);
+    // On a tilted plane: from its edges, or its plan drawing stood up there ([`stood_up`]).
+    if tilted(normal) {
+        return made.and_then(|(_, wire)| wire).filter(|_| ins.attribs.is_empty()).map_or(Placement::Flat, Placement::Spatial);
+    }
+    let Some((flat, wire)) = made else { return Placement::Flat };
     if flat {
         let z = ins.insert.z;
         return if z.is_finite() && z != 0.0 && ins.attribs.is_empty() { Placement::Lifted(z) } else { Placement::Flat };
@@ -399,7 +451,7 @@ fn place(d: &Drawing, e: &draftcraft_doc::Entity, depth: usize, visits: &mut usi
 
 /// A block reference's contents in 3D: whether all of it lies on its block's XY plane, and its
 /// edges and faces placed in the drawing when every object in it can be drawn that way.
-fn block_3d(d: &Drawing, ins: &Insert, depth: usize, visits: &mut usize) -> Option<(bool, Option<Wire3d>)> {
+fn block_3d(d: &Drawing, ins: &Insert, normal: Vec3, depth: usize, visits: &mut usize) -> Option<(bool, Option<Wire3d>)> {
     let b = d.block(&ins.block)?;
     if depth >= MAX_BLOCK_DEPTH || !ins.scale.z.is_finite() {
         return None;
@@ -415,8 +467,8 @@ fn block_3d(d: &Drawing, ins: &Insert, depth: usize, visits: &mut usize) -> Opti
             // Solids in blocks are drawn with the solids; attribute definitions don't show.
             EntityKind::Solid3d(_) | EntityKind::AttDef(_) => continue,
             EntityKind::Insert(inner) => {
-                let (f, w) = block_3d(d, inner, depth + 1, visits)?;
-                (f && inner.insert.z == 0.0, w)
+                let (f, w) = block_3d(d, inner, child.common.extrusion, depth + 1, visits)?;
+                (f && inner.insert.z == 0.0 && !tilted(child.common.extrusion), w)
             }
             _ => {
                 let f = matches!(draftcraft_render::wire3d::placement(child), Placement::Flat);
@@ -442,7 +494,7 @@ fn block_3d(d: &Drawing, ins: &Insert, depth: usize, visits: &mut usize) -> Opti
         let mut out = Wire3d::default();
         for row in 0..ins.rows.max(1) {
             for col in 0..ins.cols.max(1) {
-                let m = insert_matrix(ins, b.base, col, row);
+                let m = insert_matrix(ins, normal, b.base, col, row);
                 out.lines.extend(w.lines.iter().map(|l| l.iter().map(|p| m.apply(*p)).collect()));
                 out.faces.extend(w.faces.iter().map(|f| f.map(|p| m.apply(p))));
             }
@@ -1780,6 +1832,38 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A height dimensioned on a wall that faces -X: the end of its line is at (-20, 72) in the
+    /// dimension's picture and at (10, 20, 72) in the drawing.
+    #[test]
+    fn a_dimension_on_a_wall_stands_on_the_wall() {
+        let normal = Vec3::new(-1.0, 0.0, 0.0);
+        let defpt = Vec3::new(10.0, 20.0, 72.0);
+        let at = on_plane(normal, defpt.dot(normal)).apply(Vec3::new(-20.0, 72.0, 0.0));
+        assert!((at - defpt).len() < 1e-9, "{at:?}");
+    }
+
+    /// A block on a wall that faces +X: AutoCAD keeps (80, 40, 10) in the wall's own
+    /// coordinates, and shows it at (10, 80, 40) with its front to +X and its top up.
+    #[test]
+    fn a_block_on_a_wall_stands_on_the_wall() {
+        let kind: EntityKind = serde_json::from_value(serde_json::json!({
+            "type": "insert", "block": "BOX", "insert": {"x": 80.0, "y": 40.0, "z": 10.0}, "scale": {"x": 1.0, "y": 1.0, "z": 1.0},
+            "rotation": 0.0, "attribs": [], "cols": 1, "rows": 1, "colSpacing": 0.0, "rowSpacing": 0.0
+        }))
+        .unwrap();
+        let EntityKind::Insert(ins) = kind else { panic!("an insert") };
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        let at = |n: Vec3, p: Vec3| insert_matrix(&ins, n, Vec3::ZERO, 0, 0).apply(p);
+        let near = |a: Vec3, b: Vec3| (a - b).len() < 1e-9;
+        assert!(near(at(x, Vec3::ZERO), Vec3::new(10.0, 80.0, 40.0)));
+        assert!(near(at(x, Vec3::Z) - at(x, Vec3::ZERO), x), "its front faces out of the wall");
+        assert!(near(at(x, Vec3::new(0.0, 1.0, 0.0)) - at(x, Vec3::ZERO), Vec3::Z), "its top is up");
+        // On the floor nothing changes, and a normal that is no direction is the floor.
+        for level in [Vec3::Z, Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 1.0)] {
+            assert!(near(at(level, Vec3::ZERO), Vec3::new(80.0, 40.0, 10.0)));
+        }
+    }
 
     #[test]
     fn a_point_inside_a_screen_triangle_gets_its_depth() {
