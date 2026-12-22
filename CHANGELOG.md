@@ -16,6 +16,7 @@ How to write it (see AGENTS.md):
 - 3D solids in drawings in inches open where AutoCAD shows them, not 25.4 times as far from the origin.
 - 3D solids in a small DWG file that used to be a large drawing open instead of being left out.
 - 3D solids that touch themselves along a line, such as a round bar united with a plate it lies on, open instead of being left out.
+- Some small DWG files that DraftCraft refused with "back reference 7 bytes behind output of 0 bytes" now open.
 
 ## 3.4.0
 
