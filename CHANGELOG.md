@@ -11,6 +11,14 @@ How to write it (see AGENTS.md):
 
 ## Unreleased
 
+### Fixed
+- Saving a drawing as DWG keeps the spelling of built-in names the file used, such as CONTINUOUS, BYBLOCK and STANDARD in older files, instead of changing them to Continuous, ByBlock or Standard.
+- A viewport inside a block keeps the shape that clips it when the drawing is saved.
+- A block attribute set to ByLayer stays ByLayer, and on its block reference's layer, when the drawing is saved, instead of taking the colour or layer of the block's attribute definition.
+- Dimensions in drawings from older AutoCAD versions keep the geometry they were drawn with when the drawing is saved, and show their measurement.
+- A wipeout saved as DWG keeps the corners it had, instead of gaining a copy of its first corner.
+- Ellipses, leaders and multiline text drawn with their normal pointing down keep it when the drawing is saved, instead of being turned to face up.
+
 ## 3.4.0
 
 ### New
