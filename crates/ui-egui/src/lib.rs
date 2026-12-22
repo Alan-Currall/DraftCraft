@@ -1390,6 +1390,8 @@ impl CadApp {
                 chrome::start_page(self, ui);
             }
         });
+        // Answers an Attach dialog left for its command's prompts after a "Specify on screen" pick.
+        attachdialog::feed_pending(self, ui.ctx());
         // Hatch Creation bar: a compact overlay shown while HATCH/GRADIENT are picking boundaries.
         // It drives HP* vars so the interactive preview updates and the created hatch uses them.
         hatchbar::show(self, ui.ctx(), ui.max_rect());

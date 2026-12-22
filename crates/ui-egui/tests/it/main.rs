@@ -1,4 +1,5 @@
 mod animation_effects;
+mod attach_dialog;
 mod block_description_palette;
 mod blockspalette_command;
 mod chrome_geometry;
