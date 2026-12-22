@@ -24,6 +24,18 @@ How to write it (see AGENTS.md):
 - Dimensions in drawings from older AutoCAD versions keep the geometry they were drawn with when the drawing is saved, and show their measurement.
 - A wipeout saved as DWG keeps the corners it had, instead of gaining a copy of its first corner.
 - Ellipses, leaders and multiline text drawn with their normal pointing down keep it when the drawing is saved, instead of being turned to face up.
+- 3D solids made of cylinders joined at an angle open instead of being left out.
+- 3D solids in drawings in inches open where AutoCAD shows them, not 25.4 times as far from the origin.
+- 3D solids in a small DWG file that used to be a large drawing open instead of being left out.
+- 3D solids that touch themselves along a line, such as a round bar united with a plate it lies on, open instead of being left out.
+- Some small DWG files that DraftCraft refused with "back reference 7 bytes behind output of 0 bytes" now open.
+- Lofted 3D solids whose end circles are split in two open instead of being left out.
+- In a 3D view, blocks and dimensions on a wall or another tilted plane stand there instead of lying on the floor.
+- Small round 3D solids far from the origin, as in a drawing in site coordinates, open instead of being left out.
+- In a shaded 3D view, what is behind a solid no longer shows through it. While you orbit, pan or zoom, the faces are drawn with fewer pixels on a high-resolution screen and sharpen as soon as the view stops.
+- The 3D view leaves out 3D solids that are hidden or on a layer that is off or frozen, and solids in blocks keep their colour instead of showing in white.
+- Zoom In, Zoom Out, a zoom factor and Zoom All work in a 3D view, and Zoom Extents there frames what shows, where it stands.
+- Shift and the middle mouse button orbit from the plan view too, not only once the view is 3D.
 
 ## 3.4.0
 
