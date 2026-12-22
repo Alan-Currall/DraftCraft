@@ -118,7 +118,8 @@ const RIBBON_PICKS: usize = 64;
 const RIBBON_PICK_LEN: usize = 64;
 /// The most toolbar flyout picks read back (a flyout per preset on each of the 20 toolbars a user
 /// may have is far more than anyone sets up), and the longest key one may have: a toolbar's name,
-/// a slash and a preset's id.
+/// a slash and a preset's id, in characters: a toolbar's name is capped in characters, and one in
+/// Chinese, Hebrew or Arabic takes two to four bytes a character.
 const TOOLBAR_PICKS: usize = 64;
 const TOOLBAR_PICK_KEY_LEN: usize = 96;
 
@@ -1463,14 +1464,20 @@ fn is_lisp_file(name: impl AsRef<Path>) -> bool {
     name.as_ref().extension().is_some_and(|e| e.eq_ignore_ascii_case("lsp"))
 }
 
-/// Saved drop-down picks (`{button: tool}`), read as input: text values only, no key longer than
-/// `key_len` or tool longer than [`RIBBON_PICK_LEN`], and at most `most` of them.
+/// Whether a drop-down pick may be kept: its key no longer than `key_len` characters and its tool
+/// no longer than [`RIBBON_PICK_LEN`]. The session keeps only what the preferences read back.
+fn pick_fits(button: &str, tool: &str, key_len: usize) -> bool {
+    button.chars().count() <= key_len && tool.chars().count() <= RIBBON_PICK_LEN
+}
+
+/// Saved drop-down picks (`{button: tool}`), read as input: text values only, each one that
+/// [`pick_fits`], and at most `most` of them.
 fn read_picks(v: &Value, most: usize, key_len: usize) -> ribbon::Picks {
     let Some(picks) = v.as_object() else { return ribbon::Picks::new() };
     picks
         .iter()
         .filter_map(|(button, tool)| Some((button, tool.as_str()?)))
-        .filter(|(button, tool)| button.len() <= key_len && tool.len() <= RIBBON_PICK_LEN)
+        .filter(|(button, tool)| pick_fits(button, tool, key_len))
         .take(most)
         .map(|(button, tool)| (button.clone(), tool.to_string()))
         .collect()
@@ -1697,7 +1704,7 @@ mod tests {
         let mut c = app();
         c.load_prefs(&json!({ "toolbarPicks": many, "ribbonSplit": { "circle": "sideways", "nosuch": "split" } }).to_string());
         assert_eq!(c.ui.toolbar_picks.len(), TOOLBAR_PICKS);
-        assert!(c.ui.toolbar_picks.iter().all(|(k, t)| k.len() <= TOOLBAR_PICK_KEY_LEN && t.len() <= RIBBON_PICK_LEN));
+        assert!(c.ui.toolbar_picks.iter().all(|(k, t)| pick_fits(k, t, TOOLBAR_PICK_KEY_LEN)));
         assert!(!c.ui.toolbar_picks.contains_key("Draw/arc") && !c.ui.toolbar_picks.contains_key("Draw/trim"));
         assert!(c.ui.ribbon_split.is_empty(), "unknown buttons and behaviours are passed over");
     }

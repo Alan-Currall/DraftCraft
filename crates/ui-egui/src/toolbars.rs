@@ -47,7 +47,7 @@ const CORNER: f32 = 9.0;
 /// Most toolbars, and most commands on one.
 const MAX_TOOLBARS: usize = 20;
 const MAX_COMMANDS: usize = 48;
-const MAX_NAME: usize = 60;
+pub(crate) const MAX_NAME: usize = 60;
 /// A button's side, its icon's padding, a separator's thickness.
 pub const BUTTON: f32 = 24.0;
 const ICON_PAD: f32 = 4.0;
@@ -811,8 +811,12 @@ fn buttons(app: &CadApp, ui: &mut egui::Ui, b: &Toolbar, vertical: bool, out: &m
     }
 }
 
-/// Remember a flyout's pick, keeping no more than the preferences read back.
+/// Remember a flyout's pick, keeping no more than the preferences read back, and none they would
+/// pass over.
 fn remember(app: &mut CadApp, key: String, tool: String) {
+    if !crate::pick_fits(&key, &tool, crate::TOOLBAR_PICK_KEY_LEN) {
+        return;
+    }
     if !app.ui.toolbar_picks.contains_key(&key) && app.ui.toolbar_picks.len() >= crate::TOOLBAR_PICKS {
         app.ui.toolbar_picks.pop_first();
     }
@@ -1149,5 +1153,27 @@ mod tests {
             remember(&mut a, pick_key(&format!("Bar{i}"), "circle"), "circle.3p".into());
         }
         assert_eq!(a.ui.toolbar_picks.len(), crate::TOOLBAR_PICKS);
+    }
+
+    #[test]
+    fn a_pick_on_a_toolbar_with_a_long_non_latin_name_survives_a_restart() {
+        for letter in ['\u{7ed8}', '\u{05e9}', '\u{0634}'] {
+            let name = clip(&letter.to_string().repeat(MAX_NAME + 5));
+            assert_eq!(name.chars().count(), MAX_NAME);
+            let mut a = app();
+            for p in crate::presets::all() {
+                if let Some(tool) = p.first() {
+                    remember(&mut a, pick_key(&name, p.id), tool.1.to_string());
+                }
+            }
+            assert_eq!(a.ui.toolbar_picks.len(), crate::presets::all().count().min(crate::TOOLBAR_PICKS));
+            let mut b = app();
+            b.load_prefs(&a.prefs_json());
+            assert_eq!(b.ui.toolbar_picks, a.ui.toolbar_picks, "{name}");
+        }
+        // A pick the preferences would pass over is not kept in the session either.
+        let mut c = app();
+        remember(&mut c, "x".repeat(crate::TOOLBAR_PICK_KEY_LEN + 1), "circle".into());
+        assert!(c.ui.toolbar_picks.is_empty());
     }
 }

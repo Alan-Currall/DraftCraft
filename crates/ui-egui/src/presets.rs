@@ -236,6 +236,8 @@ mod tests {
             assert_eq!(p.id, p.id.to_ascii_lowercase());
             assert!(!p.id.contains(':') && !p.id.contains('/'), "{}: an id stands in `flyout:<id>` and picks' keys", p.id);
             assert!(p.first().is_some(), "{} has no tool", p.id);
+            let key = crate::toolbars::MAX_NAME + 1 + p.id.chars().count();
+            assert!(key <= crate::TOOLBAR_PICK_KEY_LEN, "{}: a pick on a toolbar with the longest name is read back", p.id);
             assert!(!p.name.is_empty());
             let cmds: Vec<&str> = p.commands().collect();
             let unique: std::collections::HashSet<&&str> = cmds.iter().collect();
