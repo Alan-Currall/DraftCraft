@@ -970,6 +970,22 @@ struct Painted {
     occ: Option<Arc<Occluders>>,
     /// The faces' picture, which `shapes` draws: kept as long as they are.
     faces: Option<TextureHandle>,
+    /// When the faces' picture was drawn with fewer pixels than the screen's because the view was
+    /// moving (seconds, the context's clock): it is drawn again in full once the view has been still
+    /// for [`SETTLE`].
+    rough_since: Option<f64>,
+}
+
+/// The buffers the faces' picture of one canvas is drawn in, kept from one picture to the next while
+/// the view moves: an orbit draws a picture every frame, and fresh buffers of a few million pixels
+/// each time cost more than filling them. A still view lets them go.
+#[derive(Clone, Default)]
+struct PictureBuffers {
+    /// The nearest depth at each pixel.
+    depth: Vec<f64>,
+    /// The last picture, shared with its texture until that has been sent to the graphics card;
+    /// its pixels are drawn over for the next one once nothing else holds it.
+    last: Option<Arc<ColorImage>>,
 }
 
 fn selection_key(selected: &std::collections::HashSet<Handle>) -> u64 {
@@ -1002,28 +1018,70 @@ fn painted_in(
     selected: &std::collections::HashSet<Handle>,
     highlight: Color32,
 ) -> Painted {
-    if let Some(p) = ctx.data(|d| d.get_temp::<Painted>(id)).filter(|p| p.key == *key) {
+    let before = ctx.data(|d| d.get_temp::<Painted>(id));
+    let now = ctx.input(|i| i.time);
+    let max_side = ctx.input(|i| i.max_texture_side);
+    if let Some(mut p) = before.clone().filter(|p| p.key == *key) {
+        let Some(since) = p.rough_since else { return p };
+        let wait = SETTLE - (now - since);
+        if wait > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::try_from_secs_f64(wait.min(SETTLE)).unwrap_or_default());
+            return p;
+        }
+        // The view has stopped: its faces again at the screen's own pixels, in the same texture.
+        if let Some(t) = &mut p.faces {
+            let picture = picture_in(ctx, id, scene, key, pr, picture_size(key.rect, key.density, max_side, MAX_PICTURE), false);
+            t.set(picture, TextureOptions::NEAREST);
+        }
+        p.rough_since = None;
+        ctx.data_mut(|d| d.insert_temp(id, p.clone()));
         return p;
     }
     let style = key.view.style;
-    let faces = (style.fills() && style != VisualStyle::XRay).then(|| {
-        let size = picture_size(key.rect, key.density, ctx.input(|i| i.max_texture_side));
-        let picture = faces_picture(scene, &key.view, pr, key.rect, size, key.bg);
+    // Only the view has changed since the last paint: it is being orbited, panned or zoomed.
+    let moving = before.as_ref().is_some_and(|p| PaintKey { view: key.view, ..p.key.clone() } == *key);
+    let mut rough_since = None;
+    let faces = (style.fills() && style != VisualStyle::XRay && !scene.tris.is_empty()).then(|| {
+        let full = picture_size(key.rect, key.density, max_side, MAX_PICTURE);
+        let size = if moving { picture_size(key.rect, key.density.min(1.0), max_side, MAX_MOVING_PICTURE) } else { full };
+        let options = if size == full {
+            TextureOptions::NEAREST
+        } else {
+            rough_since = Some(now);
+            ctx.request_repaint_after(std::time::Duration::try_from_secs_f64(SETTLE).unwrap_or_default());
+            TextureOptions::LINEAR
+        };
+        let picture = picture_in(ctx, id, scene, key, pr, size, moving);
         // An orbit makes a picture every frame: they take turns in one texture.
-        match ctx.data(|d| d.get_temp::<Painted>(id)).and_then(|p| p.faces) {
+        match before.as_ref().and_then(|p| p.faces.clone()) {
             Some(mut t) => {
-                t.set(picture, TextureOptions::NEAREST);
+                t.set(picture, options);
                 t
             }
-            None => ctx.load_texture("draftcraft-view3d-faces", picture, TextureOptions::NEAREST),
+            None => ctx.load_texture("draftcraft-view3d-faces", picture, options),
         }
     });
+    if faces.is_none() {
+        ctx.data_mut(|d| d.remove::<PictureBuffers>(id.with("faces")));
+    }
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let drawn = faces.as_ref().map(|t| Shape::image(t.id(), key.rect, whole, Color32::WHITE));
     let (shapes, occ) = paint(scene, &key.view, pr, key.rect, selected, highlight, key.bg, drawn);
-    let p = Painted { key: key.clone(), shapes: Arc::new(shapes), occ: occ.map(Arc::new), faces };
+    let p = Painted { key: key.clone(), shapes: Arc::new(shapes), occ: occ.map(Arc::new), faces, rough_since };
     ctx.data_mut(|d| d.insert_temp(id, p.clone()));
     p
+}
+
+/// [`faces_picture`] of `size` pixels for the canvas kept under `id`, drawn in its buffers; they are
+/// kept for the next picture when the view is `moving`.
+fn picture_in(ctx: &egui::Context, id: egui::Id, scene: &Scene, key: &PaintKey, pr: &Proj, size: [usize; 2], moving: bool) -> Arc<ColorImage> {
+    let at = id.with("faces");
+    let mut buffers = ctx.data_mut(|d| d.remove_temp::<PictureBuffers>(at)).unwrap_or_default();
+    let picture = faces_picture(scene, &key.view, pr, key.rect, size, key.bg, &mut buffers);
+    if moving {
+        ctx.data_mut(|d| d.insert_temp(at, buffers));
+    }
+    picture
 }
 
 /// A 3D viewport other than the current one (VPORTS, tile `index`): the model in its view `v`,
@@ -1046,20 +1104,38 @@ pub(super) fn paint_tile(app: &CadApp, ui: &egui::Ui, rect: Rect, v: &View3d, in
     super::view3d_overlay::label(&painter, rect, v);
 }
 
-/// Most pixels of the faces' picture (a 4K canvas has 8 million).
-const MAX_PICTURE: usize = 16_000_000;
+/// Most pixels of the faces' picture of a still view. It is drawn on the CPU: a canvas of 2560 by
+/// 1440 pixels has 3.7 million; a larger one, or one on a screen of more pixels per point, gets
+/// a picture a little coarser than the screen.
+const MAX_PICTURE: usize = 4_000_000;
+/// Most pixels of the faces' picture while the view moves (an orbit, a pan, a zoom), when one is
+/// drawn every frame: at most one pixel per point too, so a screen of two pixels per point draws a
+/// quarter of its pixels.
+const MAX_MOVING_PICTURE: usize = 2_000_000;
+/// How long the view stays still, in seconds, before a picture drawn while it moved is drawn
+/// again in full.
+const SETTLE: f64 = 0.2;
 
 /// The size of the faces' picture of the canvas `rect`: the screen's own pixels, or fewer where the
-/// graphics card (`max_side`) or [`MAX_PICTURE`] takes no more.
-fn picture_size(rect: Rect, density: f32, max_side: usize) -> [usize; 2] {
+/// graphics card (`max_side`) or `cap` pixels take no more.
+fn picture_size(rect: Rect, density: f32, max_side: usize, cap: usize) -> [usize; 2] {
     let side = |points: f32| ((points * density).round().max(1.0) as usize).min(max_side.max(1));
     let (w, h) = (side(rect.width()), side(rect.height()));
     let pixels = w.saturating_mul(h);
-    if pixels <= MAX_PICTURE {
+    if pixels <= cap {
         return [w, h];
     }
-    let k = (MAX_PICTURE as f64 / pixels as f64).sqrt();
+    let k = (cap as f64 / pixels as f64).sqrt();
     [((w as f64 * k) as usize).max(1), ((h as f64 * k) as usize).max(1)]
+}
+
+/// `buf` made `n` copies of `value`, keeping its memory unless that holds far more.
+fn refill<T: Copy>(buf: &mut Vec<T>, n: usize, value: T) {
+    buf.clear();
+    if buf.capacity() > n.saturating_mul(4) {
+        buf.shrink_to(n);
+    }
+    buf.resize(n, value);
 }
 
 /// The faces of a shaded view as a picture: each pixel shows the face nearest the viewer there, and
@@ -1068,10 +1144,24 @@ fn picture_size(rect: Rect, density: f32, max_side: usize) -> [usize; 2] {
 /// Filling whole faces back to front, in the order of their middles, can't give that. A wide plate
 /// and a bar just under it have no one order that is right all along: where the plate's middle is
 /// farther away than the bar, the bar was painted over it and showed through the plate.
-fn faces_picture(scene: &Scene, v: &View3d, pr: &Proj, rect: Rect, size: [usize; 2], canvas: Color32) -> ColorImage {
+///
+/// Drawn in `buffers`, which keep their memory for the next picture.
+fn faces_picture(
+    scene: &Scene,
+    v: &View3d,
+    pr: &Proj,
+    rect: Rect,
+    size: [usize; 2],
+    canvas: Color32,
+    buffers: &mut PictureBuffers,
+) -> Arc<ColorImage> {
     let bg = rgb(canvas);
-    let mut pixels = vec![Color32::TRANSPARENT; size[0].saturating_mul(size[1])];
-    let mut nearest = vec![f64::INFINITY; pixels.len()];
+    let count = size[0].saturating_mul(size[1]);
+    // The last picture's pixels once its texture has let go of them, else new ones.
+    let mut pixels = buffers.last.take().and_then(|last| Arc::try_unwrap(last).ok()).map(|last| last.pixels).unwrap_or_default();
+    refill(&mut pixels, count, Color32::TRANSPARENT);
+    let nearest = &mut buffers.depth;
+    refill(nearest, count, f64::INFINITY);
     // Where two faces lie in one plane the first stays, rather than a speckle of both.
     let same = pr.depth_eps(scene_size(scene) * 1e-9 + 1e-9);
     let (width, height) = (f64::from(rect.width()), f64::from(rect.height()));
@@ -1100,7 +1190,9 @@ fn faces_picture(scene: &Scene, v: &View3d, pr: &Proj, rect: Rect, size: [usize;
             }
         });
     }
-    ColorImage::new(size, pixels)
+    let picture = Arc::new(ColorImage::new(size, pixels));
+    buffers.last = Some(picture.clone());
+    picture
 }
 
 /// The pixels of a `w` by `h` picture whose centre lies in the triangle `t` (x, y and depth at each
@@ -2385,7 +2477,9 @@ mod tests {
 
     /// The CPU painter against the 3D view's target (3D-roadmap.md, G5: 10,000 faces drawn
     /// smoothly): a grid of boxes, 6 faces each, painted in every visual style at a desktop
-    /// size, as an orbit repaints it every frame. Timings only; run it in release:
+    /// size, as an orbit repaints it every frame, then the faces' picture alone on a screen of one
+    /// and of two pixels per point, for the boxes and for spheres up to [`MAX_TRIANGLES`].
+    /// Timings only; run it in release:
     /// `cargo test --release -p draftcraft-ui-egui --features solids --lib paint_10k_faces -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -2408,13 +2502,15 @@ mod tests {
             let v = View3d::new(Vec3::new(-1.0, 1.0, -1.0), Vec2::new(300.0, 300.0), 900.0, style).unwrap().fitted(&st.doc, 16.0 / 9.0);
             let mut best = std::time::Duration::MAX;
             let mut shapes = 0;
+            let mut buffers = PictureBuffers::default();
             for k in 0..5 {
                 // A slightly different view each time, as an orbit paints.
                 let w = v.orbited(f64::from(k) * 0.01, 0.0).unwrap();
                 let pr = Proj::new(&w, rect);
                 let t = std::time::Instant::now();
                 if style.fills() {
-                    let picture = faces_picture(&scene, &w, &pr, rect, picture_size(rect, 1.0, 8192), Color32::BLACK);
+                    let size = picture_size(rect, 1.0, 8192, MAX_MOVING_PICTURE);
+                    let picture = faces_picture(&scene, &w, &pr, rect, size, Color32::BLACK, &mut buffers);
                     assert_eq!(picture.size, [1600, 900]);
                 }
                 let (sh, _) = paint(&scene, &w, &pr, rect, &none, Color32::WHITE, Color32::BLACK, None);
@@ -2422,6 +2518,47 @@ mod tests {
                 shapes = sh.len();
             }
             println!("{style:?}: {shapes} shapes, {best:?} a frame (best of 5)");
+        }
+        let mut balls = draftcraft_engine::Session::new();
+        for i in 0..20 {
+            for j in 0..20 {
+                let (x, y) = (f64::from(i) * 15.0, f64::from(j) * 15.0);
+                balls.execute("sphere", &serde_json::json!({"center": [x, y, 5], "radius": 6})).unwrap();
+            }
+        }
+        let st_balls = balls.state().unwrap();
+        let spheres = Scene::build(&st_balls.doc, (st_balls.uid, st_balls.revision));
+        for (name, scene, doc) in [("boxes", &scene, &st.doc), ("spheres", &spheres, &st_balls.doc)] {
+            println!("{name}: {} triangles", scene.tris.len());
+            let v = View3d::new(Vec3::new(-1.0, 1.0, -1.0), Vec2::ZERO, 900.0, VisualStyle::Realistic).unwrap().fitted(doc, 16.0 / 9.0);
+            // Best of 5 pictures of `size` in an orbit, with fresh buffers each time or the same ones.
+            let time = |size: [usize; 2], keep: bool| {
+                let mut buffers = PictureBuffers::default();
+                let mut best = std::time::Duration::MAX;
+                for k in 0..5 {
+                    if !keep {
+                        buffers = PictureBuffers::default();
+                    }
+                    let w = v.orbited(f64::from(k) * 0.01, 0.0).unwrap();
+                    let pr = Proj::new(&w, rect);
+                    let t = std::time::Instant::now();
+                    let picture = faces_picture(scene, &w, &pr, rect, size, Color32::BLACK, &mut buffers);
+                    best = best.min(t.elapsed());
+                    drop(picture);
+                }
+                best
+            };
+            for density in [1.0f32, 2.0] {
+                let before = picture_size(rect, density, 16_384, 16_000_000);
+                let still = picture_size(rect, density, 16_384, MAX_PICTURE);
+                let moving = picture_size(rect, density.min(1.0), 16_384, MAX_MOVING_PICTURE);
+                println!(
+                    "  {density} px/pt: before {before:?} fresh buffers {:?}; still {still:?} {:?}; moving {moving:?} {:?}",
+                    time(before, false),
+                    time(still, true),
+                    time(moving, true)
+                );
+            }
         }
     }
 
@@ -2608,7 +2745,8 @@ mod tests {
         let count = |dir: Vec3, perspective: bool| {
             let v = View3d::new(dir, Vec2::ZERO, 100.0, VisualStyle::Realistic).unwrap();
             let v = View3d { perspective, ..v }.fitted(&st.doc, 1400.0 / 800.0);
-            let p = faces_picture(&scene, &v, &Proj::new(&v, rect), rect, picture_size(rect, 1.0, 8192), Color32::BLACK);
+            let size = picture_size(rect, 1.0, 8192, MAX_PICTURE);
+            let p = faces_picture(&scene, &v, &Proj::new(&v, rect), rect, size, Color32::BLACK, &mut PictureBuffers::default());
             let of = |f: fn(&Color32) -> bool| p.pixels.iter().filter(|c| f(c)).count();
             (of(|c| c.g() > 0), of(|c| c.r() > 0))
         };
@@ -2650,10 +2788,62 @@ mod tests {
         ] {
             each_pixel(&t, [8, 6], |i, z| assert!(i < 48 && z.is_finite()));
         }
-        assert_eq!(picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1000.0, 500.0)), 1.5, 8192), [1500, 750]);
-        assert_eq!(picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(9000.0, 10.0)), 1.0, 4096), [4096, 10]);
-        let [w, h] = picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(9000.0, 9000.0)), 2.0, 1 << 20);
-        assert!(w * h <= MAX_PICTURE && w * h > MAX_PICTURE * 9 / 10, "{w} {h}");
+        assert_eq!(picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1000.0, 500.0)), 1.5, 8192, MAX_PICTURE), [1500, 750]);
+        assert_eq!(picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(9000.0, 10.0)), 1.0, 4096, MAX_PICTURE), [4096, 10]);
+        for cap in [MAX_PICTURE, MAX_MOVING_PICTURE] {
+            let [w, h] = picture_size(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(9000.0, 9000.0)), 2.0, 1 << 20, cap);
+            assert!(w * h <= cap && w * h > cap * 9 / 10, "{w} {h}");
+        }
+    }
+
+    /// The faces' picture was drawn on the CPU at the screen's own pixels on every frame of an
+    /// orbit, in fresh buffers each time. While the view moves it now has at most one pixel per
+    /// point, drawn over the pixels of the one before; once the view has been still for a moment
+    /// it is drawn again at the screen's pixels and the buffers go. A drawing without faces draws
+    /// no picture.
+    #[test]
+    fn a_moving_view_draws_its_faces_coarser_until_it_stops() {
+        let mut s = draftcraft_engine::Session::new();
+        s.execute("box", &serde_json::json!({"corner1": [0, 0], "corner2": [10, 10], "height": 10})).unwrap();
+        let st = s.state().unwrap();
+        let scene = Scene::build(&st.doc, (st.uid, st.revision));
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let v = View3d::new(Vec3::new(-1.0, 1.0, -1.0), Vec2::new(0.0, 5.0), 40.0, VisualStyle::Conceptual).unwrap();
+        let none = std::collections::HashSet::new();
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("a moving view");
+        // One frame at `time` seconds, on a screen of two pixels per point: the size of the faces'
+        // picture and where its pixels are.
+        let frame = |scene: &Scene, time: f64, v: View3d| {
+            let key = PaintKey { scene: scene.key, view: v, rect, density: 2.0, selection: selection_key(&none), bg: Color32::BLACK };
+            let mut size = None;
+            ctx.run_pass(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                let p = painted_in(ctx, id, scene, &key, &Proj::new(&v, rect), &none, Color32::WHITE);
+                size = p.faces.as_ref().map(TextureHandle::size);
+            })
+            .drop_without_applying_deltas();
+            let pixels =
+                ctx.data_mut(|d| d.get_temp_mut_or_default::<PictureBuffers>(id.with("faces")).last.as_ref().map(|l| l.pixels.as_ptr() as usize));
+            (size, pixels)
+        };
+        let (full, rough) = (Some([1600, 1200]), Some([800, 600]));
+        assert_eq!(frame(&scene, 0.0, v), (full, None), "a still view keeps no buffers");
+        let (o1, o2) = (v.orbited(5.0, 0.0).unwrap(), v.orbited(10.0, 0.0).unwrap());
+        let (size, first) = frame(&scene, 0.02, o1);
+        assert_eq!(size, rough, "orbiting");
+        let (size, second) = frame(&scene, 0.04, o2);
+        assert_eq!(size, rough, "orbiting on");
+        assert!(first.is_some() && first == second, "the picture before's pixels are drawn over");
+        assert_eq!(frame(&scene, 0.1, o2), (rough, second), "just stopped");
+        assert_eq!(frame(&scene, 0.04 + SETTLE + 0.01, o2), (full, None), "stopped a moment");
+        assert_eq!(frame(&scene, 1.0, o2), (full, None));
+        // Nothing with faces: no picture, and its buffers go.
+        let mut s = draftcraft_engine::Session::new();
+        s.execute("line", &serde_json::json!({"points": [[0, 0], [10, 10]]})).unwrap();
+        let st = s.state().unwrap();
+        let flat = Scene::build(&st.doc, (st.uid, st.revision));
+        assert!(flat.tris.is_empty());
+        assert_eq!(frame(&flat, 2.0, o2), (None, None));
     }
 
     #[test]
