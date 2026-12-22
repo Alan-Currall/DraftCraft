@@ -2208,3 +2208,18 @@
 	Enter page number	הזן מספר עמוד
 	Specify scale (drawing units per inch)	ציין קנה מידה (יחידות שרטוט לאינץ')
 	PDF Underlay Pages	עמודי תשתית PDF
+	Split Follow	פיצול ומעקב
+	Split	פיצול
+	Drop Down	רשימה נפתחת
+	Ribbon Split Buttons	לחצני פיצול ברצועת הכלים
+	Reset Split Buttons	איפוס לחצני פיצול
+	Clear Remembered Picks	ניקוי הבחירות שנשמרו
+	Split buttons and flyouts show their own tool again.	לחצני הפיצול וסרגלי הכלים הנשלפים מציגים שוב את הכלי שלהם.
+	Flyouts	סרגלי כלים נשלפים
+	Use Own Button	שימוש בלחצן עצמי
+	The button always shows the list's first tool instead of the one picked last.	הלחצן מציג תמיד את הכלי הראשון ברשימה במקום את הכלי שנבחר אחרון.
+	Add Flyout	הוספת סרגל כלים נשלף
+	{tool} flyout	סרגל כלים נשלף {tool}
+	Copies objects in rows and columns	מעתיק אובייקטים בשורות ובעמודות
+	Copies objects along a path	מעתיק אובייקטים לאורך מסלול
+	Copies objects around a center point	מעתיק אובייקטים סביב נקודת מרכז

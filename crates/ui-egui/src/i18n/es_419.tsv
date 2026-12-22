@@ -2208,3 +2208,18 @@
 	Enter page number	Ingrese el número de página
 	Specify scale (drawing units per inch)	Especifique la escala (unidades del dibujo por pulgada)
 	PDF Underlay Pages	Páginas del calco subyacente PDF
+	Split Follow	Dividir y seguir
+	Split	Dividir
+	Drop Down	Lista desplegable
+	Ribbon Split Buttons	Botones divididos de la cinta
+	Reset Split Buttons	Restablecer botones divididos
+	Clear Remembered Picks	Borrar selecciones recordadas
+	Split buttons and flyouts show their own tool again.	Los botones divididos y las barras desplegables vuelven a mostrar su propia herramienta.
+	Flyouts	Barras desplegables
+	Use Own Button	Usar botón propio
+	The button always shows the list's first tool instead of the one picked last.	El botón siempre muestra la primera herramienta de la lista en lugar de la última elegida.
+	Add Flyout	Agregar barra desplegable
+	{tool} flyout	Barra desplegable de {tool}
+	Copies objects in rows and columns	Copia objetos en filas y columnas
+	Copies objects along a path	Copia objetos a lo largo de una trayectoria
+	Copies objects around a center point	Copia objetos alrededor de un punto central

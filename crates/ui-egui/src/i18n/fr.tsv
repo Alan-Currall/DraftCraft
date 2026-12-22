@@ -1972,3 +1972,18 @@
 	Enter page number	Entrez le numéro de page
 	Specify scale (drawing units per inch)	Spécifiez l'échelle (unités de dessin par pouce)
 	PDF Underlay Pages	Pages du calque sous-jacent PDF
+	Split Follow	Fractionner et suivre
+	Split	Fractionner
+	Drop Down	Liste déroulante
+	Ribbon Split Buttons	Boutons fractionnés du ruban
+	Reset Split Buttons	Réinitialiser les boutons fractionnés
+	Clear Remembered Picks	Effacer les choix mémorisés
+	Split buttons and flyouts show their own tool again.	Les boutons fractionnés et les barres d'outils déroulantes affichent de nouveau leur propre outil.
+	Flyouts	Barres d'outils déroulantes
+	Use Own Button	Utiliser son propre bouton
+	The button always shows the list's first tool instead of the one picked last.	Le bouton affiche toujours le premier outil de la liste au lieu du dernier choisi.
+	Add Flyout	Ajouter une barre d'outils déroulante
+	{tool} flyout	Barre d'outils déroulante {tool}
+	Copies objects in rows and columns	Copie des objets en lignes et en colonnes
+	Copies objects along a path	Copie des objets le long d'une trajectoire
+	Copies objects around a center point	Copie des objets autour d'un point central

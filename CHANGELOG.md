@@ -16,9 +16,12 @@ How to write it (see AGENTS.md):
 - "Specify on screen" in the Attach Image and Attach PDF Underlay dialogs: turn off Fit to view and pick the insertion point, the size and the rotation in the drawing after OK, each one on its own; the dialog fills in the rest.
 - The Attach PDF Underlay dialog shows the file's pages as thumbnails: click one to choose that page.
 - -IMAGEATTACH and -PDFATTACH at the command line, and IMAGEATTACH and PDFATTACH in scripts, ask for the file, the path type, the page of a PDF, the insertion point, the size and the rotation; Esc before the last answer attaches nothing, and Undo takes the whole attachment back in one step.
+- Classic toolbars have flyouts: a button with a small triangle in its corner holds related tools, such as Circle's eight ways of drawing a circle, Rectangle and Polygon, Ellipse and Elliptical Arc, or Trim and Extend. Click the triangle, or press and hold the button, to open the list; the tool you pick runs and the button shows it from then on, also after DraftCraft restarts. A flyout offers the same tools as the ribbon's button for that tool.
+- In Customize User Interface you can add a flyout to a toolbar, remove it, or turn on Use Own Button so it always shows its first tool.
+- In Customize User Interface you can choose how each ribbon button with a drop-down list behaves: Split Follow shows the tool you last picked, Split always shows its own tool, and Drop Down opens the list wherever you click it. Reset to Default brings a button's usual behaviour back.
+- Clear Remembered Picks in Customize User Interface makes every ribbon button and toolbar flyout show its own tool again.
 
 ### Improved
-- A ribbon button with a drop-down list, such as Circle, Arc, Rectangle, Trim, Fillet or Array, now shows the tool you last picked from its list, and clicking the button runs that tool again; each button keeps its pick when DraftCraft restarts. Dimension, Measure and Visual Styles still show and run their own command.
 - A file the Attach Image or Attach PDF Underlay dialog can't attach keeps the dialog open and says why, so you can choose another; Esc closes the dialogs.
 
 ### Fixed
@@ -28,9 +31,17 @@ How to write it (see AGENTS.md):
 
 ### Improved
 - Double-click a ribbon tab, or the empty part of the tab row, to collapse the ribbon to its tabs, and double-click again to bring it back; a single click on a tab now only selects it.
+- A ribbon button with a drop-down list, such as Circle, Arc, Rectangle, Trim, Fillet or Array, now shows the tool you last picked from its list, and clicking the button runs that tool again; each button keeps its pick when DraftCraft restarts. Dimension, Measure and Visual Styles still show and run their own command.
+- The box that opens when you double-click a text or an attribute definition now covers the text as drawn, whatever its justification, and opens with all of its text selected, so typing replaces it.
+- A click on the drawing outside the text box now keeps what you typed, as Enter does; Esc still cancels.
+- Closing the text box with the text unchanged no longer changes the object or adds an undo step, so a dimension from a DWG or DXF file keeps the look it was saved with.
+- Text too long for the text box is now asked for at the command line instead of being opened cut short.
+- The text box of annotative text and dimensions is now the size the text is drawn at the current annotation scale.
+- Undo in a newly opened text box no longer brings back what was typed in the last one, and text typed for one object never shows up in another drawing's box.
 
 ### Fixed
 - The grid and the command line now stay visible after you orbit into a 3D view: the grid lies on the current UCS, behind your model, follows the snap base, snap angle and isometric grid, and turns on and off with F7 as in the plan view.
+- Double-clicking a dimension now opens its text for editing, in a box over the text as drawn: `<>` stands for the measured value, which is shown under the box, and emptying the box gives the dimension its measured value back.
 
 ### New
 - Workspace modes: the workspace list on the Quick Access Toolbar and the status bar now offers 2D Drafting (the ribbon, as before, and still the default), Classic (a menu bar in the style of the early-2000s AutoCAD layout with docked toolbars: Standard and Layers and Properties across the top, Draw and Object Snap down the left, Modify and a palette launcher down the right beside the Properties palette, every button with a tooltip giving its name, what it does and its command, a command window docked at the bottom with three lines of history, in a pitch-black look with a white grid), 3D Modeling, and Command Line (only the drawing, the command line and the status bar: no menus, toolbars, file tabs, ViewCube or navigation bar, and choosing it in the interface asks you to confirm first, telling you how to get back). "Make This My Default" starts DraftCraft in the chosen mode, WORKSPACE (or WSCURRENT) typed at the command line switches by name or by the start of a name, and never asks, and a saved workspace remembers the mode it came from.

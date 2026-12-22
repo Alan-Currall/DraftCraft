@@ -1972,3 +1972,18 @@
 	Enter page number	Введите номер страницы
 	Specify scale (drawing units per inch)	Укажите масштаб (единиц чертежа на дюйм)
 	PDF Underlay Pages	Страницы PDF-подложки
+	Split Follow	Разделить с отслеживанием
+	Split	Разделить
+	Drop Down	Раскрывающийся список
+	Ribbon Split Buttons	Разделённые кнопки ленты
+	Reset Split Buttons	Сбросить разделённые кнопки
+	Clear Remembered Picks	Очистить запомненный выбор
+	Split buttons and flyouts show their own tool again.	Разделённые кнопки и выпадающие панели снова показывают собственный инструмент.
+	Flyouts	Выпадающие панели
+	Use Own Button	Использовать собственную кнопку
+	The button always shows the list's first tool instead of the one picked last.	Кнопка всегда показывает первый инструмент списка, а не последний выбранный.
+	Add Flyout	Добавить выпадающую панель
+	{tool} flyout	Выпадающая панель «{tool}»
+	Copies objects in rows and columns	Копирует объекты по строкам и столбцам
+	Copies objects along a path	Копирует объекты вдоль траектории
+	Copies objects around a center point	Копирует объекты вокруг центральной точки

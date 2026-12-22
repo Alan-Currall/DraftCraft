@@ -2169,3 +2169,18 @@ menu	CAD Standards	CAD 標準
 	Enter page number	輸入頁碼
 	Specify scale (drawing units per inch)	指定比例（每英吋圖形單位數）
 	PDF Underlay Pages	PDF 參考底圖頁面
+	Split Follow	分割跟隨
+	Split	分割
+	Drop Down	下拉
+	Ribbon Split Buttons	功能區分割按鈕
+	Reset Split Buttons	重設分割按鈕
+	Clear Remembered Picks	清除記住的選擇
+	Split buttons and flyouts show their own tool again.	分割按鈕和展開式工具列將重新顯示其本身的工具。
+	Flyouts	展開式工具列
+	Use Own Button	使用本身按鈕
+	The button always shows the list's first tool instead of the one picked last.	按鈕一律顯示清單中的第一個工具，而非上次選擇的工具。
+	Add Flyout	加入展開式工具列
+	{tool} flyout	{tool}展開式工具列
+	Copies objects in rows and columns	以列和欄複製物件
+	Copies objects along a path	沿路徑複製物件
+	Copies objects around a center point	繞中心點複製物件

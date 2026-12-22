@@ -2022,3 +2022,18 @@ menu	View	عرض
 	Enter page number	أدخل رقم الصفحة
 	Specify scale (drawing units per inch)	حدد المقياس (وحدات الرسم لكل بوصة)
 	PDF Underlay Pages	صفحات مرجع PDF السفلي
+	Split Follow	تقسيم مع المتابعة
+	Split	تقسيم
+	Drop Down	قائمة منسدلة
+	Ribbon Split Buttons	أزرار الشريط المقسّمة
+	Reset Split Buttons	إعادة تعيين الأزرار المقسّمة
+	Clear Remembered Picks	مسح الاختيارات المحفوظة
+	Split buttons and flyouts show their own tool again.	تعرض الأزرار المقسّمة والقوائم المنبثقة أداتها الخاصة مرة أخرى.
+	Flyouts	القوائم المنبثقة
+	Use Own Button	استخدام الزر الخاص
+	The button always shows the list's first tool instead of the one picked last.	يعرض الزر دائمًا الأداة الأولى في القائمة بدلًا من آخر أداة تم اختيارها.
+	Add Flyout	إضافة قائمة منبثقة
+	{tool} flyout	القائمة المنبثقة {tool}
+	Copies objects in rows and columns	ينسخ الكائنات في صفوف وأعمدة
+	Copies objects along a path	ينسخ الكائنات على طول مسار
+	Copies objects around a center point	ينسخ الكائنات حول نقطة مركزية

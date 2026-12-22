@@ -2193,3 +2193,18 @@ menu	CAD Standards	CAD 标准
 	Specify width	指定宽度
 	Enter page number	输入页码
 	Specify scale (drawing units per inch)	指定比例（每英寸图形单位数）
+	Split Follow	拆分跟随
+	Split	拆分
+	Drop Down	下拉
+	Ribbon Split Buttons	功能区拆分按钮
+	Reset Split Buttons	重置拆分按钮
+	Clear Remembered Picks	清除记住的选择
+	Split buttons and flyouts show their own tool again.	拆分按钮和弹出工具栏将重新显示其自身的工具。
+	Flyouts	弹出工具栏
+	Use Own Button	使用自身按钮
+	The button always shows the list's first tool instead of the one picked last.	按钮始终显示列表中的第一个工具，而不是上次选择的工具。
+	Add Flyout	添加弹出工具栏
+	{tool} flyout	{tool}弹出工具栏
+	Copies objects in rows and columns	按行和列复制对象
+	Copies objects along a path	沿路径复制对象
+	Copies objects around a center point	绕中心点复制对象
