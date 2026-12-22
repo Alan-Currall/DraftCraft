@@ -276,6 +276,33 @@ fn a_moved_solid_in_inches_stays_where_it_was_put() {
 }
 
 #[test]
+/// A small round solid a long way out, turned in plan (as in a drawing in site coordinates).
+/// The corner points of its two end circles are rounded apart out there, and the kernel refused it
+/// at some turns: it is read in its own coordinates then, and put in place after.
+fn a_small_round_solid_far_from_the_origin_reads_back() {
+    let solid = cone(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 2.0, 1.5, 0.5).expect("frustum");
+    let want = solid.mass().expect("mass").volume;
+    let sab = write_sab(&solid).expect("SAB");
+    // Laid on its side, then turned 7.5 degrees more each time.
+    let side = Mat4::rotation_about(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), std::f64::consts::FRAC_PI_2).expect("on its side");
+    for step in 0..48 {
+        let turn = Mat4::rotation_about(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), f64::from(step) * 7.5f64.to_radians()).expect("turned");
+        let place = Vec3::new(50000.0 + 3.17 * f64::from(step), 30000.0 - 2.39 * f64::from(step), 1000.0);
+        let m = Mat4::translation(place).mul(&turn).mul(&side);
+        let data = retransform_sab(&sab, &m).expect("SAB moved");
+        let back = read(&data).unwrap_or_else(|e| panic!("turned {step} x 7.5 degrees: {}", e.0));
+        let [b] = back.as_slice() else { panic!("turned {step} x 7.5 degrees: {} bodies", back.len()) };
+        let mass = b.mass().expect("mass");
+        assert!(close(mass.volume, want, 1e-6), "turned {step} x 7.5 degrees: volume {want} → {}", mass.volume);
+        let middle = solid.transformed(&m).and_then(|b| b.mass()).expect("moved").centroid;
+        assert!((mass.centroid - middle).len() < 1e-6, "turned {step} x 7.5 degrees: at {:?}, not {middle:?}", mass.centroid);
+        // And its saved form opens again.
+        let again = b.encode().and_then(|bytes| Body::decode(&bytes)).and_then(|b| b.mass()).expect("saved and opened").volume;
+        assert!(close(again, want, 1e-6), "turned {step} x 7.5 degrees: saved as {again}");
+    }
+}
+
+#[test]
 fn a_sphere_cut_by_planes_reads_back_wherever_its_seam_falls() {
     // A ball cut by two or three box sides, the cuts on every side of its seam (the +x meridian)
     // and over its poles: each sphere face has several holes, or a seam the writer leaves out

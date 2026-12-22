@@ -259,11 +259,14 @@ pub(super) struct Geometry {
     linear: [[f64; 3]; 3],
     shift: P3,
     scale: f64,
+    /// Leave every body in its own coordinates and give its transform to the kernel instead
+    /// ([`Geometry::placed`]).
+    own_place: bool,
 }
 
 impl Geometry {
     pub(super) fn new(mm: f64) -> Geometry {
-        Geometry { mm, linear: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], shift: [0.0; 3], scale: 1.0 }
+        Geometry { mm, linear: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], shift: [0.0; 3], scale: 1.0, own_place: false }
     }
 
     /// The body's transform, from the decoded body's rows (row-major, applied to column points;
@@ -279,7 +282,8 @@ impl Geometry {
     /// The body's transform as [`Geometry::transformed`], but a mirroring one (determinant below
     /// 0, MIRROR and MIRROR3D in AutoCAD) is not applied to the geometry: it comes back as the
     /// kernel's matrix (rows the images of the axes, row 3 the shift), for the kernel to mirror
-    /// the body once it is made, which turns its faces and loops the right way round.
+    /// the body once it is made, which turns its faces and loops the right way round. With
+    /// `own_place` every transform comes back that way.
     pub(super) fn placed(&self, rows: Option<&Value>) -> Result<(Geometry, Option<[[f64; 4]; 4]>)> {
         let Some(rows) = rows.and_then(Value::as_array) else { return Ok((Geometry::new(self.mm), None)) };
         let mut m = [[0.0; 4]; 3];
@@ -296,7 +300,7 @@ impl Geometry {
             - linear[0][1] * (linear[1][0] * linear[2][2] - linear[1][2] * linear[2][0])
             + linear[0][2] * (linear[1][0] * linear[2][1] - linear[1][1] * linear[2][0]);
         let shift = [m[0][3] / self.mm, m[1][3] / self.mm, m[2][3] / self.mm];
-        if det.is_finite() && det < -1e-300 {
+        if det.is_finite() && (det < -1e-300 || (self.own_place && det > 1e-300)) {
             // Rows of the kernel's matrix: the images of the axes (the columns of `linear`).
             let l = &linear;
             let mirror = [
@@ -310,7 +314,7 @@ impl Geometry {
         if !(det.is_finite() && det > 1e-300) {
             return Err(err("a flattened body (its transform has no volume)"));
         }
-        Ok((Geometry { mm: self.mm, linear, shift, scale: det.cbrt() }, None))
+        Ok((Geometry { mm: self.mm, linear, shift, scale: det.cbrt(), own_place: false }, None))
     }
 
     fn len(&self, v: f64) -> f64 {
@@ -1036,9 +1040,10 @@ fn bounding_loops<'a>(face: &Value, loops: &HashMap<&str, &'a Value>, coedges: &
 }
 
 /// The decoded B-rep's solids as STEP text.
-/// `turn` picks the parameterization of a sphere face with several loops ([`turned_sphere`]).
-fn step(v: &Value, mm: f64, turn: usize) -> Result<(String, Vec<Owner>, Vec<FacePcurves>)> {
-    let unplaced = Geometry::new(mm);
+/// `turn` picks the parameterization of a sphere face with several loops ([`turned_sphere`]);
+/// `own_place` leaves the bodies in their own coordinates, their transforms to the kernel.
+fn step(v: &Value, mm: f64, turn: usize, own_place: bool) -> Result<(String, Vec<Owner>, Vec<FacePcurves>)> {
+    let unplaced = Geometry { own_place, ..Geometry::new(mm) };
     let faces = by_id(v, "faces");
     if faces.len() > MAX_FACES {
         return Err(err("the solid has too many faces"));
@@ -1527,8 +1532,8 @@ fn traced_from(
     Some(Curve2::Spline { knots, points: pts.into_iter().map(|(_, uv)| uv).collect() })
 }
 
-/// Which body of the data a STEP solid (one lump) comes from, and the mirror its body's
-/// transform leaves for the kernel.
+/// Which body of the data a STEP solid (one lump) comes from, and the mirror (or, read in its
+/// own place, the whole transform) its body leaves for the kernel.
 struct Owner {
     body: usize,
     mirror: Option<[[f64; 4]; 4]>,
@@ -1567,9 +1572,19 @@ fn to_bodies(v: &Value, mm: f64) -> Result<Vec<Body>> {
     let spheres =
         by_id(v, "surfaces").values().any(|s| solved(s.get("geometry")).and_then(|g| g.get("kind")).and_then(Value::as_str) == Some("sphere"));
     let turns = if spheres { SPHERE_TURNS } else { 1 };
+    // Far from the origin (50,000 units, as in a drawing in site coordinates) the corner points of
+    // a round face's two end circles are each rounded on their own, so they no longer lie at one
+    // angle about its axis. The kernel puts both circles on the face's frame, one of them starts a
+    // rounding off a quarter line, and with that sliver of arc in it the kernel can't prove that the
+    // circle runs round once: it refuses the solid. In the solid's own coordinates the numbers
+    // are small and the corners line up, so a refused solid is read there and then put in place by
+    // the kernel, as a mirrored one always is. Where it sits is tried first: a solid that is read
+    // that way is not touched.
+    let moved = v.get("bodies").and_then(Value::as_array).into_iter().flatten().any(|b| b.get("transform").is_some_and(Value::is_array));
+    let places: &[bool] = if moved { &[false, true] } else { &[false] };
     let mut first = None;
-    for turn in 0..turns {
-        match bodies_of(v, mm, turn) {
+    for (own_place, turn) in places.iter().flat_map(|p| (0..turns).map(move |t| (*p, t))) {
+        match bodies_of(v, mm, turn, own_place) {
             Ok(b) if !spheres || b.iter().all(|b| b.mass().is_ok_and(|m| m.volume > 0.0)) => return Ok(b),
             Ok(_) => {
                 first.get_or_insert_with(|| err("the solid can't be read (its faces don't enclose a volume)"));
@@ -1582,8 +1597,8 @@ fn to_bodies(v: &Value, mm: f64) -> Result<Vec<Body>> {
     Err(first.unwrap_or_else(|| err("the ACIS data holds no solid")))
 }
 
-fn bodies_of(v: &Value, mm: f64, turn: usize) -> Result<Vec<Body>> {
-    let (text, owners, faces) = step(v, mm, turn)?;
+fn bodies_of(v: &Value, mm: f64, turn: usize, own_place: bool) -> Result<Vec<Body>> {
+    let (text, owners, faces) = step(v, mm, turn, own_place)?;
     if owners.is_empty() {
         return Err(err("the ACIS data holds no solid"));
     }
