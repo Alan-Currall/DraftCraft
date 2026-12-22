@@ -3,6 +3,7 @@
 
 mod change;
 mod chprop;
+mod dash_dimstyle;
 mod dash_units;
 mod matchprop;
 mod rename;
@@ -10,7 +11,7 @@ mod rename;
 pub use matchprop::MatchProps;
 
 use draftcraft_color::Color;
-use draftcraft_doc::{EntityKind, Lineweight, Transparency};
+use draftcraft_doc::{EntityKind, Handle, Lineweight, Transparency};
 use draftcraft_geom::Vec3;
 use serde_json::{Value, json};
 
@@ -21,8 +22,8 @@ use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("properties", "Properties", run_get).menu(&["Modify", "Properties"]).alias(&["pr", "props", "ch"]).params("{handles?} → properties of the selection").noundo(),
-        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, thickness?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides); conic splines: rho (0 < rho < 1: under 0.5 an ellipse, 0.5 a parabola, over 0.5 a hyperbola)}"),
-        CommandSpec::new("chprop", "Change Properties", chprop::run_chprop)
+        CommandSpec::new("properties.set", "Set Properties", run_set).params("{handles?, layer?, color?, linetype?, lineweight?, ltscale?, thickness?, transparency?: \"ByLayer\" | \"ByBlock\" | 0..90, visible?, <geometry fields: radius, center, start, end, text, height, rotation…>; text: backwards?, upsideDown?; dimensions: textOverride, dimStyle, textHeight, arrowSize, dimScale, precision (per-dimension overrides); conic splines: rho (0 < rho < 1: under 0.5 an ellipse, 0.5 a parabola, over 0.5 a hyperbola)}"),
+        CommandSpec::new("chprop", "Change Properties", run_set)
             .params("as properties.set, leaving out objects on locked layers → {changed, locked} (the command line asks Color, LAyer, LType, ltScale, LWeight, Thickness and TRansparency in turn)")
             .interactive(|_| Ok(Box::new(chprop::ChpropM::new()))),
         CommandSpec::new("change", "Change", change::run_change)
@@ -68,6 +69,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("dimstyle.rename", "Rename Dimension Style", run_dimstyle_rename).params("{from, to}"),
         CommandSpec::new("dimstyle.delete", "Delete Dimension Style", run_dimstyle_delete).params("{name} (not Standard, the current style or one in use)"),
         CommandSpec::new("dimstyle.current", "Set Current Dimension Style", run_dimstyle_current).params("{name}"),
+        CommandSpec::new("-dimstyle", "Dimension Style", dash_dimstyle::run)
+            .params("{option: save|restore|status|apply|list (default restore), name? (save, restore), handles? (apply; default the selection)}")
+            .interactive(|_| Ok(Box::new(dash_dimstyle::DashDimStyle::default()))),
         CommandSpec::new("dimstyle.override", "Dimension Style Override", dim_override)
             .params("{handles?, <style fields or DIM* variables: values>, clear?: bool} (per-dimension overrides)"),
         CommandSpec::new("tablestyle", "Table Style...", run_tablestyle)
@@ -137,6 +141,11 @@ pub(super) fn entity_props(d: &draftcraft_doc::Drawing, e: &draftcraft_doc::Enti
                     o.insert("area".into(), json!(pl.area().abs()));
                 }
             }
+            EntityKind::Solid3d(so) => {
+                o.insert("faces".into(), json!(so.faces));
+                o.insert("edges".into(), json!(so.edges));
+                o.insert("volume".into(), json!(so.volume));
+            }
             EntityKind::Spline(sp) => {
                 // A conic arc (CONIC's rational quadratic spline) shows its shape.
                 if let Some(rho) = sp.conic_rho() {
@@ -202,11 +211,56 @@ fn set_xy(p: &mut Vec3, v: &Value) {
     }
 }
 
+/// The objects `properties.set` leaves alone, as CHPROP, MATCHPROP and MOVE do: those on locked
+/// layers. (During an in-place reference edit the session refuses the edit instead.)
+#[derive(Default)]
+struct LeftOut {
+    locked: usize,
+}
+
+impl LeftOut {
+    /// `hs` without the objects on locked layers, and how many those were.
+    fn split(s: &Session, hs: Vec<Handle>) -> (Vec<Handle>, LeftOut) {
+        let mut out = LeftOut::default();
+        let hs = hs
+            .into_iter()
+            .filter(|h| {
+                let locked = super::curves::is_locked(s, *h);
+                if locked {
+                    out.locked += 1;
+                }
+                !locked
+            })
+            .collect();
+        (hs, out)
+    }
+
+    /// `{changed, locked}`, and a message saying how many were left out when any were.
+    fn result(&self, changed: usize) -> Value {
+        let mut note = match self.locked {
+            0 => String::new(),
+            1 => "1 object was on a locked layer.".to_string(),
+            n => format!("{n} objects were on a locked layer."),
+        };
+        if changed == 0 && !note.is_empty() {
+            note.push_str(" Nothing was changed.");
+        }
+        let mut r = json!({ "changed": changed, "locked": self.locked });
+        if !note.is_empty()
+            && let Some(o) = r.as_object_mut()
+        {
+            o.insert("message".into(), json!(note));
+        }
+        r
+    }
+}
+
 fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     if hs.is_empty() {
         return Err(bad("properties.set", "nothing selected"));
     }
+    let (hs, left_out) = LeftOut::split(s, hs);
     let color = p.get("color").map(|c| parse_color(c).ok_or_else(|| bad("properties.set", "bad colour"))).transpose()?;
     let transparency = p
         .get("transparency")
@@ -217,6 +271,10 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|v| v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad("properties.set", "thickness must be a finite number")))
         .transpose()?;
     let lw = p.get("lineweight").map(|v| super::layer::parse_lw(v).ok_or_else(|| bad("properties.set", "bad lineweight"))).transpose()?;
+    if hs.is_empty() {
+        // Every object was on a locked layer: the drawing stays as it was, with no undo step.
+        return Ok(left_out.result(0));
+    }
     if let Some(r) = p.get("rho").filter(|v| !v.is_null()) {
         check_rho(s, &hs, r)?;
     }
@@ -235,7 +293,23 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         d.ensure_layer(l);
     }
     let dim_style = str_param(p, "dimStyle")
-        .map(|n| d.dim_style(n).map(|st| st.name.clone()).ok_or_else(|| bad("properties.set", format!("dimension style `{n}` not found"))))
+        .map(|n| {
+            d.dim_style(n).map(|st| (st.name.clone(), st.annotative)).ok_or_else(|| bad("properties.set", format!("dimension style `{n}` not found")))
+        })
+        .transpose()?;
+    let text_style = str_param(p, "textStyle")
+        .map(|n| {
+            d.text_style(n).map(|st| (st.name.clone(), st.annotative)).ok_or_else(|| bad("properties.set", format!("text style `{n}` not found")))
+        })
+        .transpose()?;
+    let mleader_style = str_param(p, "mleaderStyle")
+        .map(|n| {
+            d.mleader_styles
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(n))
+                .map(|st| (st.name.clone(), st.annotative))
+                .ok_or_else(|| bad("properties.set", format!("multileader style `{n}` not found")))
+        })
         .transpose()?;
     let dim_over = dim_overrides(p)?;
     let anno_scale = d.current_anno_scale();
@@ -243,10 +317,10 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     for h in &hs {
         d.modify_entity(*h, |e| {
             set_common_properties(e, p, &common);
-            apply_kind_properties(e, p, dim_style.as_ref(), &dim_over);
+            apply_kind_properties(e, p, dim_style.as_ref(), text_style.as_ref(), mleader_style.as_ref(), &dim_over, common.anno_scale);
         })?;
     }
-    Ok(json!({ "changed": hs.len() }))
+    Ok(left_out.result(hs.len()))
 }
 
 /// A conic's new rho must be a number strictly between 0 and 1, and the selection must hold a
@@ -263,13 +337,74 @@ fn check_rho(s: &Session, hs: &[draftcraft_doc::Handle], r: &Value) -> Result<()
     Ok(())
 }
 
+/// A finite number parameter.
+fn finite_num(params: &Value, key: &str) -> Option<f64> {
+    params.get(key).and_then(Value::as_f64).filter(|value| value.is_finite())
+}
+
+fn set_circle_properties(c: &mut draftcraft_doc::Circle, params: &Value) {
+    let num = |key: &str| finite_num(params, key);
+    if let Some(v) = params.get("center") {
+        set_xy(&mut c.center, v);
+    }
+    if let Some(r) = num("radius").filter(|r| *r > 0.0) {
+        c.radius = r;
+    }
+    if let Some(dm) = num("diameter").filter(|r| *r > 0.0) {
+        c.radius = dm / 2.0;
+    }
+    if let Some(cf) = num("circumference").filter(|x| *x > 0.0) {
+        c.radius = cf / draftcraft_geom::TAU;
+    }
+    if let Some(a) = num("area").filter(|x| *x > 0.0) {
+        c.radius = (a / draftcraft_geom::PI).sqrt();
+    }
+}
+
+fn set_text_properties(t: &mut draftcraft_doc::Text, params: &Value, text_style: Option<&(String, bool)>) {
+    let num = |key: &str| finite_num(params, key);
+    if let Some((name, _)) = text_style {
+        t.style.clone_from(name);
+    }
+    if let Some(v) = str_param(params, "text") {
+        t.value = v.to_string();
+    }
+    if let Some(x) = num("height").filter(|x| *x > 0.0) {
+        t.height = x;
+    }
+    if let Some(x) = num("rotation") {
+        t.rotation = x.to_radians();
+    }
+    if let Some(x) = num("widthFactor").filter(|x| *x > 0.0) {
+        t.width_factor = x;
+    }
+    // The text's own Backwards and Upside down (DXF 71), whatever its style says.
+    if let Some(b) = params.get("backwards").and_then(Value::as_bool) {
+        t.backwards = b;
+    }
+    if let Some(b) = params.get("upsideDown").and_then(Value::as_bool) {
+        t.upside_down = b;
+    }
+    // The position is the point the text is placed by: moving it moves the text.
+    if let Some(to) = params.get("position").and_then(point_value) {
+        let d = to - t.justify_point();
+        for q in std::iter::once(&mut t.insert).chain(t.align_pt.as_mut()) {
+            q.x += d.x;
+            q.y += d.y;
+        }
+    }
+}
+
 fn apply_kind_properties(
     entity: &mut draftcraft_doc::Entity,
     params: &Value,
-    dim_style: Option<&String>,
+    dim_style: Option<&(String, bool)>,
+    text_style: Option<&(String, bool)>,
+    mleader_style: Option<&(String, bool)>,
     dim_overrides: &serde_json::Map<String, Value>,
+    anno_scale: &draftcraft_doc::AnnoScale,
 ) {
-    let num = |key: &str| params.get(key).and_then(Value::as_f64).filter(|value| value.is_finite());
+    let num = |key: &str| finite_num(params, key);
     match &mut entity.kind {
         EntityKind::Line(l) => {
             if let Some(v) = params.get("start") {
@@ -290,23 +425,7 @@ fn apply_kind_properties(
                 }
             }
         }
-        EntityKind::Circle(c) => {
-            if let Some(v) = params.get("center") {
-                set_xy(&mut c.center, v);
-            }
-            if let Some(r) = num("radius").filter(|r| *r > 0.0) {
-                c.radius = r;
-            }
-            if let Some(dm) = num("diameter").filter(|r| *r > 0.0) {
-                c.radius = dm / 2.0;
-            }
-            if let Some(cf) = num("circumference").filter(|x| *x > 0.0) {
-                c.radius = cf / draftcraft_geom::TAU;
-            }
-            if let Some(a) = num("area").filter(|x| *x > 0.0) {
-                c.radius = (a / draftcraft_geom::PI).sqrt();
-            }
-        }
+        EntityKind::Circle(c) => set_circle_properties(c, params),
         EntityKind::Arc(a) => {
             if let Some(v) = params.get("center") {
                 set_xy(&mut a.center, v);
@@ -321,41 +440,12 @@ fn apply_kind_properties(
                 a.end = draftcraft_geom::norm_angle(x.to_radians());
             }
         }
-        EntityKind::Text(t) => {
-            if let Some(v) = str_param(params, "text") {
-                t.value = v.to_string();
-            }
-            if let Some(x) = num("height").filter(|x| *x > 0.0) {
-                t.height = x;
-            }
-            if let Some(x) = num("rotation") {
-                t.rotation = x.to_radians();
-            }
-            if let Some(x) = num("widthFactor").filter(|x| *x > 0.0) {
-                t.width_factor = x;
-            }
-            // The position is the point the text is placed by: moving it moves the text.
-            if let Some(to) = params.get("position").and_then(point_value) {
-                let d = to - t.justify_point();
-                for q in std::iter::once(&mut t.insert).chain(t.align_pt.as_mut()) {
-                    q.x += d.x;
-                    q.y += d.y;
-                }
-            }
-        }
+        EntityKind::Text(t) => set_text_properties(t, params, text_style),
         EntityKind::MText(t) => {
-            if let Some(v) = str_param(params, "text") {
-                t.contents = v.replace('\n', "\\P");
+            if let Some((name, _)) = text_style {
+                t.style.clone_from(name);
             }
-            if let Some(x) = num("height").filter(|x| *x > 0.0) {
-                t.height = x;
-            }
-            if let Some(x) = num("width").filter(|x| *x >= 0.0) {
-                t.width = x;
-            }
-            if let Some(x) = num("rotation") {
-                t.rotation = x.to_radians();
-            }
+            set_mtext_properties(t, params);
         }
         EntityKind::LwPolyline(pl) => {
             if let Some(x) = num("width").filter(|x| *x >= 0.0) {
@@ -371,9 +461,52 @@ fn apply_kind_properties(
             }
         }
         EntityKind::Insert(insert) => set_insert_properties(insert, params),
-        EntityKind::Dimension(dimension) => set_dimension_properties(dimension, params, dim_style, dim_overrides),
+        EntityKind::Dimension(_) => {}
         EntityKind::Hatch(hatch) => set_hatch_properties(hatch, params),
+        EntityKind::MLeader(m) => {
+            if let Some((name, _)) = mleader_style {
+                m.style.clone_from(name);
+            }
+            // Paper text height of a multileader's text content.
+            if let Some(x) = num("height").filter(|x| *x > 0.0)
+                && let Some(t) = &mut m.text
+            {
+                t.height = x;
+            }
+        }
         _ => {}
+    }
+    // After the kind match, so we can borrow the whole entity (Dim style also updates annotative).
+    if matches!(entity.kind, EntityKind::Dimension(_)) && set_dimension_properties(entity, params, dim_style, dim_overrides, anno_scale) {
+        entity.common.anno_contexts.clear();
+    }
+    // Text and multileader style changes follow the style's annotative flag, unless the same
+    // request also sets annotative (set_common_properties already applied that).
+    if params.get("annotative").is_none() {
+        let want = match &entity.kind {
+            EntityKind::Text(_) | EntityKind::MText(_) => text_style.map(|(_, a)| *a),
+            EntityKind::MLeader(_) => mleader_style.map(|(_, a)| *a),
+            _ => None,
+        };
+        if let Some(want) = want {
+            draftcraft_doc::set_annotative(entity, want, anno_scale);
+        }
+    }
+}
+
+fn set_mtext_properties(t: &mut draftcraft_doc::MText, params: &Value) {
+    let num = |k: &str| params.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+    if let Some(v) = str_param(params, "text") {
+        t.contents = v.replace('\n', "\\P");
+    }
+    if let Some(x) = num("height").filter(|x| *x > 0.0) {
+        t.height = x;
+    }
+    if let Some(x) = num("width").filter(|x| *x >= 0.0) {
+        t.width = x;
+    }
+    if let Some(x) = num("rotation") {
+        t.rotation = x.to_radians();
     }
 }
 
@@ -419,23 +552,41 @@ fn set_insert_properties(insert: &mut draftcraft_doc::Insert, params: &Value) {
 }
 
 fn set_dimension_properties(
-    dimension: &mut draftcraft_doc::Dimension,
+    entity: &mut draftcraft_doc::Entity,
     params: &Value,
-    style: Option<&String>,
+    style: Option<&(String, bool)>,
     overrides: &serde_json::Map<String, Value>,
-) {
-    if let Some(v) = str_param(params, "textOverride") {
-        dimension.text = v.to_string();
-        dimension.block = None;
+    anno_scale: &draftcraft_doc::AnnoScale,
+) -> bool {
+    let mut changed = false;
+    let style_annotative = style.map(|(name, annotative)| {
+        if let EntityKind::Dimension(dimension) = &mut entity.kind {
+            dimension.style.clone_from(name);
+            dimension.block = None;
+        }
+        changed = true;
+        *annotative
+    });
+    if let EntityKind::Dimension(dimension) = &mut entity.kind {
+        if let Some(v) = str_param(params, "textOverride") {
+            dimension.text = v.to_string();
+            dimension.block = None;
+            changed = true;
+        }
+        if !overrides.is_empty() {
+            dimension.overrides.extend(overrides.clone());
+            dimension.block = None;
+            changed = true;
+        }
     }
-    if let Some(st) = style {
-        dimension.style.clone_from(st);
-        dimension.block = None;
+    // A Dim style change takes the style's annotative flag and scales, unless the same
+    // request also set annotative (ANNOUPDATE / Drawing::annotative_by_style).
+    if let Some(annotative) = style_annotative
+        && params.get("annotative").is_none()
+    {
+        draftcraft_doc::set_annotative(entity, annotative, anno_scale);
     }
-    if !overrides.is_empty() {
-        dimension.overrides.extend(overrides.clone());
-        dimension.block = None;
-    }
+    changed
 }
 
 fn set_hatch_properties(hatch: &mut draftcraft_doc::Hatch, params: &Value) {
@@ -842,8 +993,12 @@ fn run_style_rename(s: &mut Session, p: &Value) -> Result<Value> {
             *n = to.clone();
         }
     };
-    if d.header.str("TEXTSTYLE", "Standard").eq_ignore_ascii_case(&from) {
-        d.header.set_str("TEXTSTYLE", &to);
+    // The current text style, and the current dimension text style (a header left naming the
+    // old style would be saved as an override to a style the drawing no longer has).
+    for var in ["TEXTSTYLE", "DIMTXSTY"] {
+        if d.header.str(var, "").eq_ignore_ascii_case(&from) {
+            d.header.set_str(var, &to);
+        }
     }
     d.dim_styles.iter_mut().for_each(|x| fix(&mut x.text_style));
     d.mleader_styles.iter_mut().for_each(|x| fix(&mut x.text_style));
@@ -920,10 +1075,18 @@ fn run_dimstyle(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let mut rejected = Vec::new();
+    let before = d.dim_styles.get(idx).cloned();
     if let (Some(st), Some(src)) = (d.dim_styles.get_mut(idx), p.as_object()) {
         let fields: serde_json::Map<String, Value> =
             src.iter().filter(|(k, _)| !matches!(k.as_str(), "name" | "current")).map(|(k, v)| (k.clone(), v.clone())).collect();
         rejected = st.apply_fields(&fields);
+    }
+    // The style's dimensions show the change, those read from a file included.
+    if let Some(st) = d.dim_styles.get(idx)
+        && before.as_ref() != Some(st)
+    {
+        let name = st.name.clone();
+        d.regenerate_dims(&[name]);
     }
     if bool_or(p, "current", true) {
         d.header.set_str("DIMSTYLE", &name);

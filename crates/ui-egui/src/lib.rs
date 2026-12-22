@@ -12,16 +12,19 @@
 /// newest release [`updates_ui`] offers, with its 128 px icon and accent colour.
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/dev.skryx.draftcraft.png")),
+    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/dev.draftcraft.draftcraft.png")),
     accent: Some([0x3e, 0xa6, 0xe8]),
-    developer: "SkryxDev",
+    developer: "DraftCraft Engineering Ventures",
     ..craft_update::app::App::new("draftcraft", "DraftCraft", "Computer-aided design and drafting", "DraftCraft-DEV/DraftCraft")
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agents;
 pub mod aliasdlg;
 pub mod animation;
 pub mod autosave;
 pub mod bedit;
+pub mod blockdlg;
 pub mod brand;
 pub mod canvas;
 pub mod capture;
@@ -36,8 +39,11 @@ pub mod dialogs;
 pub mod docking;
 pub mod fault;
 // The Find and Replace window behind the FIND command.
+pub mod fielddlg;
 pub mod finddlg;
+pub mod hatchbar;
 pub mod hatchdlg;
+pub mod help;
 mod mtext_editor;
 mod panel_state;
 pub mod spacemouse;
@@ -45,6 +51,7 @@ pub mod switch;
 // The External References palette.
 pub mod xrefs;
 
+pub mod attachdialog;
 pub mod dyngrips;
 pub mod dyninput;
 pub mod gpu;
@@ -55,18 +62,24 @@ pub mod layers;
 pub mod managers;
 pub mod menus;
 pub mod modal;
+pub mod objscale;
 pub mod opening;
 pub mod options;
 pub mod palettes;
 pub mod parametric;
 pub mod plotstyles;
+pub mod presets;
 pub mod quick;
 pub mod ribbon;
+pub mod rtl;
 pub mod save_loss;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod self_update;
 pub mod shortcut_menus;
+pub mod start_recent;
 pub mod theme;
+pub mod toolbars;
+pub mod ui_kit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
 pub mod viewcube;
@@ -77,6 +90,7 @@ pub mod window_frame;
 pub mod workspaces;
 
 pub mod exchange;
+pub mod web_fonts;
 
 use std::path::Path;
 use std::sync::mpsc::Receiver;
@@ -90,8 +104,24 @@ pub use control::{ControlRequest, ControlResponse, PendingReply};
 /// The host storage key for [`CadApp::prefs_json`].
 pub const PREFS_KEY: &str = "draftcraft.prefs";
 
+/// Marks stored settings whose `saveFormat` is the user's own. Settings without it come from builds
+/// that stored the old DXF default for everyone, and get DWG once ([`CadApp::load_prefs`]).
+const SAVE_FORMAT_SET: u64 = 2;
+
 /// How many recently opened drawings are kept (AutoCAD's default for its file history).
 pub const RECENT_FILES: usize = 9;
+
+/// The most ribbon split-button picks read back from the preferences (the ribbon has a few dozen
+/// split buttons).
+const RIBBON_PICKS: usize = 64;
+/// The longest command name either side of a saved pick may have.
+const RIBBON_PICK_LEN: usize = 64;
+/// The most toolbar flyout picks read back (a flyout per preset on each of the 20 toolbars a user
+/// may have is far more than anyone sets up), and the longest key one may have: a toolbar's name,
+/// a slash and a preset's id, in characters: a toolbar's name is capped in characters, and one in
+/// Chinese, Hebrew or Arabic takes two to four bytes a character.
+const TOOLBAR_PICKS: usize = 64;
+const TOOLBAR_PICK_KEY_LEN: usize = 96;
 
 /// Persisted UI state (serde, so automation can read and set it).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +130,9 @@ pub struct UiState {
     pub docking: docking::Workspace,
 
     pub interface_language: i18n::Preference,
+    /// For a close-call language ([`i18n::close_call`]), the user's answer: the related language's
+    /// code or "en". A language not in the map was not asked yet and falls back to English.
+    pub interface_fallback: std::collections::BTreeMap<String, String>,
     pub show_toolsets: bool,
     pub show_palettes: bool,
     pub show_toolbar: bool,
@@ -111,7 +144,6 @@ pub struct UiState {
     pub show_status_bar: bool,
     pub show_command_line: bool,
     pub show_viewcube: bool,
-    pub show_ucs_icon: bool,
     pub show_layer_list: bool,
     /// Keep the system cursor visible over the drawing area (a small crosshair at the centre of the
     /// drawn one) instead of hiding it. Screen magnifiers (Windows Magnifier "follow the mouse
@@ -129,6 +161,9 @@ pub struct UiState {
     pub in_window_menu: bool,
     pub start_tab: bool,
     pub dialog: Option<String>,
+    /// The Help panel's question and topic (not saved).
+    #[serde(skip)]
+    pub help: help::State,
     pub history_lines: usize,
     /// Interface theme: "system" (follow the OS light/dark appearance), "light" or "dark".
     pub theme: theme::ThemePref,
@@ -137,21 +172,54 @@ pub struct UiState {
     pub animations: animation::AnimationPref,
     /// The format Save As suggests: "dxf" or "dwg", for new drawings and opened files alike.
     pub save_format: SaveFormat,
+    /// Connect AI (MCP): AI apps may reach DraftCraft (its control channel opens at every start).
+    pub agents: bool,
     /// The version Save As writes for a drawing that has no file yet ("2000" … "2018"); a
     /// drawing opened from a file keeps that file's version.
     pub save_version: String,
     /// Drawings opened from a path, newest first (File ▸ Open Recent and the Start page).
     pub recent_files: Vec<String>,
+    /// Drawings pinned to the top of the Start page's list; they stay when newer files push
+    /// them off the recent ones.
+    pub pinned_files: Vec<String>,
+    /// The Start page lists recent drawings as rows instead of preview cards.
+    pub start_list_view: bool,
     /// The folder the last APPLOAD file came from: the next pick starts there.
     pub last_lisp_dir: Option<String>,
     /// The Quick Access Toolbar's commands (CUI); `None`: the standard ones.
     pub qat: Option<Vec<String>>,
     /// Ribbon tabs the user hid (CUI).
     pub hidden_tabs: Vec<String>,
-    /// Saved workspaces (WORKSPACE); the built-in "2D Drafting" isn't among them.
+    /// The tool each ribbon split button last ran from its list: the button's own command to the
+    /// picked command. The button shows (and runs) that tool; saved with the preferences.
+    pub ribbon_picks: ribbon::Picks,
+    /// How ribbon split buttons behave, by the button's own command, where the user changed it in
+    /// CUI (AutoCAD's Behavior: Split Follow, Split or Drop Down); the others keep their default.
+    pub ribbon_split: ribbon::SplitModes,
+    /// The tool each Classic toolbar flyout last ran from its list, by `toolbar/preset`; saved
+    /// with the preferences like [`Self::ribbon_picks`].
+    pub toolbar_picks: ribbon::Picks,
+    /// Saved workspaces (WORKSPACE); the built-in ones (2D Drafting, Classic, 3D Modeling,
+    /// Command Line) aren't among them.
     pub workspaces: Vec<workspaces::SavedWorkspace>,
     /// The current workspace's name; empty: the built-in one.
     pub current_workspace: String,
+    /// A switch into Command Line waiting for the user to confirm it ([`workspaces::request_switch`]).
+    pub pending_workspace: Option<String>,
+    /// A typed WORKSPACE waiting for the name at the command line.
+    pub workspace_prompt: bool,
+    /// The workspace DraftCraft starts in; empty: 2D Drafting.
+    pub default_workspace: String,
+    /// The theme the user had before the Classic workspace put the black one on; leaving it
+    /// gives it back.
+    pub theme_before: Option<theme::ThemePref>,
+    /// The Classic toolbars (CUI); `None`: the standard ones.
+    pub toolbars: Option<Vec<toolbars::Toolbar>>,
+    /// The user's colours per workspace mode: mode name → colour key ([`theme::COLOR_KEYS`]) →
+    /// `"#rrggbb"` or `"#rrggbbaa"`. A colour not set is the mode's default.
+    pub mode_colors: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// INSERT exploded from the Blocks palette.
+    pub blocks_explode: bool,
 }
 
 /// A DXF/DWG file version (2000 … 2018).
@@ -162,9 +230,10 @@ pub use draftcraft_engine::cmd::file::Version as SaveVersion;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SaveFormat {
-    /// DraftCraft's native format, and the default.
-    #[default]
     Dxf,
+    /// The default: AutoCAD's own format, which DraftCraft reads and writes with as little loss
+    /// as DXF (see `docs/dwg-fidelity.md`).
+    #[default]
     Dwg,
 }
 
@@ -206,6 +275,7 @@ impl Default for UiState {
             docking: docking::default_workspace(),
 
             interface_language: i18n::Preference::default(),
+            interface_fallback: std::collections::BTreeMap::new(),
             // The Windows layout: the ribbon on top, no Tool Sets or docked palettes (they open
             // from the ribbon's View tab).
             show_toolsets: false,
@@ -217,7 +287,6 @@ impl Default for UiState {
             show_status_bar: true,
             show_command_line: true,
             show_viewcube: true,
-            show_ucs_icon: true,
             show_layer_list: false,
             system_cursor: false,
             toolset_tab: "Drafting".into(),
@@ -227,17 +296,31 @@ impl Default for UiState {
             in_window_menu: !cfg!(target_os = "macos"),
             start_tab: false,
             dialog: None,
+            help: help::State::default(),
             history_lines: 3,
             theme: theme::ThemePref::default(),
             animations: animation::AnimationPref::default(),
             save_format: SaveFormat::default(),
+            agents: false,
             save_version: SaveVersion::default().year().to_string(),
             recent_files: Vec::new(),
+            pinned_files: Vec::new(),
+            start_list_view: false,
             last_lisp_dir: None,
             qat: None,
             hidden_tabs: Vec::new(),
+            ribbon_picks: ribbon::Picks::new(),
+            ribbon_split: ribbon::SplitModes::new(),
+            toolbar_picks: ribbon::Picks::new(),
             workspaces: Vec::new(),
             current_workspace: String::new(),
+            pending_workspace: None,
+            workspace_prompt: false,
+            default_workspace: String::new(),
+            theme_before: None,
+            toolbars: None,
+            mode_colors: std::collections::BTreeMap::new(),
+            blocks_explode: false,
         }
     }
 }
@@ -247,6 +330,11 @@ impl Default for UiState {
 pub struct Services {
     pub pick_open: Option<Box<dyn Fn() -> Option<String>>>,
     pub pick_save: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    /// Save As's file dialog: the suggested name and the file types to offer, as (label,
+    /// extension) (`draftcraft_engine::cmd::file::save_as_types`). `None` falls back to
+    /// [`Self::pick_save`].
+    #[allow(clippy::type_complexity)]
+    pub pick_save_as: Option<Box<dyn Fn(&str, &[(&'static str, &'static str)]) -> Option<String>>>,
     /// Pick a `.lsp` file for APPLOAD, starting in the given folder (empty for the default one).
     /// `None` where there is no native file dialog: the desktop without one asks for the name,
     /// and the web (no file system) says to drop the file (`no_file_system`).
@@ -257,6 +345,11 @@ pub struct Services {
     /// The host has no file system to read a path from (the browser): a dropped file's contents
     /// are what it loads, and APPLOAD says so instead of asking for a name it cannot read.
     pub no_file_system: bool,
+    /// Download a file the page names (a path relative to it), then call back with its bytes or
+    /// why it failed. The web build gets the interface fonts this way ([`web_fonts`]); `None`
+    /// on the desktop, which reads installed fonts instead.
+    #[allow(clippy::type_complexity)]
+    pub fetch: Option<Box<dyn Fn(&str, Box<dyn FnOnce(Result<Vec<u8>, String>)>)>>,
 }
 
 pub struct CadApp {
@@ -280,12 +373,22 @@ pub struct CadApp {
     pub(crate) side_palettes: palettes::SidePalettes,
     pub cmd: cmdline::CmdLine,
     pub status: Option<(String, f64)>,
+    /// The status message is information (a workspace switched), shown in the accent colour,
+    /// rather than a warning; [`Self::set_status`] clears it, [`Self::set_info`] sets it.
+    pub status_is_info: bool,
+    /// Annotation Object Scale dialog state.
+    pub objscale_dlg: Option<crate::objscale::State>,
     /// Drawings being read on worker threads ([`opening`]).
     pub opening: opening::Opening,
+    /// The Start page's previews of recent drawings and its Properties window ([`start_recent`]).
+    pub start_recent: start_recent::Recent,
     pub integrated_titlebar: bool,
     /// DraftCraft draws the window's title bar, with the menu bar in it ([`window_frame`]): Windows.
     pub own_window_frame: bool,
     control_rx: Option<Receiver<ControlRequest>>,
+    /// Connect AI (MCP): the control channel opened from the app ([`agents`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub agents: agents::State,
     /// Fresh surface and identity snapshot (see [`capture`]).
     pub(crate) capture_geometry: Option<capture::CaptureGeometry>,
     /// Monotonic surface epoch, bumped whenever the window/viewport geometry changes.
@@ -296,6 +399,10 @@ pub struct CadApp {
     /// Admitted `ui.screenshot` requests, including completed-but-undrained ones.
     pub(crate) shots: capture::Shots,
     pub synthetic: Vec<egui::Event>,
+    /// The number of open drawings and the current one at the last frame: a drawing opened or
+    /// made by any route (NEW typed at the command line, the control channel, a script) brings
+    /// the drawing area back from the Start page.
+    seen_docs: (usize, usize),
     /// Keys, text and clipboard events a floating panel's own OS window left over, with the
     /// modifiers held there, for the main window's next input ([`Self::forward_native_input`]).
     forwarded: Vec<egui::Event>,
@@ -307,6 +414,11 @@ pub struct CadApp {
     pub raise_panel: Option<docking::Panel>,
     /// What each torn-off ribbon panel measured of itself last frame (see [`ribbon::Fit`]).
     pub(crate) ribbon_fit: std::collections::BTreeMap<(&'static str, &'static str), ribbon::Fit>,
+    /// The on-demand palettes opened this session; one saved over the ViewCube is moved aside
+    /// only the first time (`docking::open_on_demand`).
+    pub(crate) palettes_placed: Vec<docking::Panel>,
+    /// An on-demand palette whose tab/title × was clicked this frame, closed after the dock is drawn.
+    pub(crate) pending_palette_close: Option<docking::Panel>,
     /// One synthetic batch has been put into `RawInput` and is waiting for a real `App::ui` call.
     synthetic_injected: bool,
     /// Modifiers the control channel holds down (`ui.modifiers`): a synthetic move goes back to
@@ -320,12 +432,19 @@ pub struct CadApp {
     pub frame_cap: Option<gpu::FrameCap>,
     /// Language whose interface fonts are installed (`None` until the first frame).
     fonts_language: Option<&'static str>,
+    /// The set of downloaded web fonts those interface fonts were installed with ([`web_fonts`]).
+    fonts_generation: u64,
+    /// A language whose web font was asked for, to say once it has come whether it shows the
+    /// language ([`web_fonts`]).
+    pub(crate) web_font_wait: Option<&'static str>,
     /// Language last given to egui (and so to the AccessKit root; `None` until the first frame).
     shown_language: Option<&'static str>,
     /// The theme last installed into egui (`None` until the first frame).
     shown_theme: Option<egui::Theme>,
     /// Whether the last applied theme was handed to egui as the System preference.
     shown_follows_system: bool,
+    /// The black palette and mode colours last installed into egui's visuals.
+    shown_mode_style: Option<(bool, theme::ModeColors)>,
     /// Whether egui was last told to animate (`None` until the first frame).
     shown_animations: Option<bool>,
     /// The interface scale last handed to egui (`None` until the first frame).
@@ -339,6 +458,8 @@ pub struct CadApp {
     pub closing: Option<closing::Closing>,
     /// A save waiting for an answer about the content the file can't keep ([`save_loss`]).
     pub save_loss: Option<save_loss::Pending>,
+    /// Why the last Save As from a dialog wrote nothing, shown until dismissed ([`save_loss::refused`]).
+    pub save_refused: Option<String>,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
     pub save_loss_accepted: Option<save_loss::Accepted>,
     /// Autosave (desktop; `None` until [`Self::enable_autosave`]).
@@ -357,6 +478,14 @@ pub struct CadApp {
     pub alias_dlg: Option<aliasdlg::AliasDlgState>,
     /// The Hatch and Gradient dialog while open or picking ([`hatchdlg`]).
     pub hatch_dlg: Option<hatchdlg::HatchDlgState>,
+    /// The Field dialog while open or picking ([`fielddlg`]).
+    pub field_dlg: Option<fielddlg::FieldDlgState>,
+    /// A field code the Field dialog hands the in-place text editor, which puts it at its caret.
+    pub field_insert: Option<String>,
+    /// The Block Definition dialog's choices while it is open (or picking in the drawing).
+    pub block_dlg: Option<blockdlg::BlockDlgState>,
+    /// The Write Block dialog's choices while it is open (or picking in the drawing).
+    pub wblock_dlg: Option<blockdlg::WblockDlgState>,
     /// The Edit Block Definition dialog ([`bedit`]).
     pub bedit: bedit::State,
     /// The contextual ribbon tab shown and the tab before it ([`ribbon::context`]).
@@ -385,29 +514,40 @@ impl CadApp {
             side_palettes: palettes::SidePalettes::default(),
             cmd: cmdline::CmdLine::default(),
             status: None,
+            status_is_info: false,
+            objscale_dlg: None,
             opening: opening::Opening::default(),
+            start_recent: start_recent::Recent::default(),
             integrated_titlebar: false,
             own_window_frame: false,
             control_rx: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: agents::State::default(),
             capture_geometry: None,
             capture_epoch: 0,
             capture_identity_epoch: 0,
             shots: capture::Shots::default(),
             synthetic: Vec::new(),
+            seen_docs: (0, 0),
             forwarded: Vec::new(),
             forwarded_modifiers: None,
             restore_modifiers: None,
             raise_panel: None,
             ribbon_fit: Default::default(),
+            palettes_placed: Vec::new(),
+            pending_palette_close: None,
             synthetic_injected: false,
             synthetic_held: egui::Modifiers::NONE,
             ui_frames: 0,
             #[cfg(not(target_arch = "wasm32"))]
             frame_cap: None,
             fonts_language: None,
+            fonts_generation: 0,
+            web_font_wait: None,
             shown_language: None,
             shown_theme: None,
             shown_follows_system: false,
+            shown_mode_style: None,
             shown_animations: None,
             shown_interface_scale: None,
             frame_ms: 0.0,
@@ -415,6 +555,7 @@ impl CadApp {
             quit_confirmed: false,
             closing: None,
             save_loss: None,
+            save_refused: None,
             save_loss_accepted: None,
             autosave: None,
             recovery: autosave::Recovery::default(),
@@ -424,6 +565,10 @@ impl CadApp {
             autosave_notice: None,
             alias_dlg: None,
             hatch_dlg: None,
+            field_dlg: None,
+            block_dlg: None,
+            wblock_dlg: None,
+            field_insert: None,
             bedit: bedit::State::default(),
             ribbon_context: ribbon::context::State::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -434,6 +579,14 @@ impl CadApp {
 
     /// The interface language shown: the chosen one, or English when this computer has no font
     /// for it (Chinese or Korean without a suitable font would be boxes).
+    /// Whether the user chose the related language over English for the shown language's missing
+    /// strings ([`i18n::close_call`]).
+    pub fn fallback_related(&self) -> bool {
+        let l = self.language();
+        // Only where its letters can be drawn (Somali's related language is written in Arabic script).
+        i18n::close_call(l).is_some_and(|r| self.ui.interface_fallback.get(l).is_some_and(|c| c == r) && theme::can_show(r))
+    }
+
     pub fn language(&self) -> &'static str {
         let l = self.ui.interface_language.resolve(&self.system_languages);
         if theme::can_show(l) { l } else { "en" }
@@ -450,6 +603,11 @@ impl CadApp {
 
     pub fn with_control(mut self, rx: Receiver<ControlRequest>) -> Self {
         self.control_rx = Some(rx);
+        // Opened by the host (`--control`): it answers whatever the Connect AI switch says.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.agents.from_flag = true;
+        }
         self
     }
 
@@ -498,12 +656,38 @@ impl CadApp {
     /// [`Self::cmdline_or`], telling what ran: `Ok(true)` when `text` was unknown and `fallback`
     /// ran instead, `Ok(false)` when `text` ran, `Err` when it failed (the error is echoed).
     pub fn cmdline_or_ran(&mut self, text: &str, fallback: Option<&str>) -> Result<bool, String> {
+        // The name a typed WORKSPACE asked for.
+        if self.ui.workspace_prompt && !self.session.prompting() {
+            self.session.echo(text.to_string());
+            return workspaces::answer(self, text).map(|()| false);
+        }
         if !self.session.prompting() {
+            // A plain-English question opens Help instead of trying to run a command.
+            if help::is_question(text) {
+                help::ask(self, text);
+                return Ok(false);
+            }
             let first = text.split_whitespace().next().unwrap_or("");
             // `cmd {json}` is a programmatic call: the engine runs it with those parameters.
             let json_form = text.trim_start().get(first.len()..).is_some_and(|rest| rest.trim_start().starts_with('{'));
-            if !first.is_empty() && !json_form && menus::run_ui_command(self, &first.to_ascii_lowercase(), &Value::Null).is_some() {
-                return Ok(false);
+            if !json_form && matches!(first.to_ascii_lowercase().as_str(), "workspace" | "-workspace" | "wscurrent") {
+                let rest = text.trim_start().get(first.len()..).unwrap_or("");
+                return workspaces::typed(self, first.trim_start_matches('-'), rest).map(|()| false);
+            }
+            if !first.is_empty()
+                && !json_form
+                && let Some(r) = menus::run_ui_command(self, &first.to_ascii_lowercase(), &Value::Null)
+            {
+                // Engine commands echo "Command: NAME"; UI commands must too, and a docking
+                // error must not be swallowed (BLOCKSPALETTE used to fail silently).
+                self.session.echo(format!("Command: {}", first.to_ascii_uppercase()));
+                return match r {
+                    Ok(_) => Ok(false),
+                    Err(e) => {
+                        self.session.echo(e.clone());
+                        Err(e)
+                    }
+                };
             }
         }
         let e = match (self.session.cmdline(text), fallback) {
@@ -537,10 +721,15 @@ impl CadApp {
             "theme": self.ui.theme.as_str(),
             "animations": self.ui.animations.as_str(),
             "interfaceLanguage": self.ui.interface_language.code(),
+            "interfaceFallback": self.ui.interface_fallback,
             "saveFormat": self.ui.save_format.as_str(),
+            "saveFormatSet": SAVE_FORMAT_SET,
             "saveVersion": self.ui.save_version,
             "quickcalc": self.quickcalc.prefs(),
             "toolPalettes": self.side_palettes.tool_palettes.prefs(),
+            "blocksPalette": self.side_palettes.blocks.prefs(),
+            "blocksExplode": self.ui.blocks_explode,
+            "agents": self.ui.agents,
         });
         if self.spacemouse.settings != spacemouse::Settings::default() {
             prefs["spacemouse"] = json!(self.spacemouse.settings);
@@ -548,8 +737,45 @@ impl CadApp {
         if !self.ui.recent_files.is_empty() {
             prefs["recentFiles"] = json!(self.ui.recent_files);
         }
+        prefs["defaultWorkspace"] = json!(workspaces::default_name(self));
+        prefs["currentWorkspace"] = json!(workspaces::current(self));
+        // The theme Classic's black one stands in for: leaving the mode after a restart
+        // gives it back.
+        if let Some(t) = self.ui.theme_before {
+            prefs["themeBeforeWorkspace"] = json!(t.as_str());
+        }
+        if !self.ui.mode_colors.is_empty() {
+            prefs["colors"] = json!(self.ui.mode_colors);
+        }
+        if !self.ui.workspaces.is_empty() {
+            prefs["workspaces"] = workspaces::prefs(self);
+        }
+        if let Some(t) = &self.ui.toolbars {
+            prefs["toolbars"] = json!(t);
+        }
+        if let Some(q) = &self.ui.qat {
+            prefs["qat"] = json!(q);
+        }
+        if !self.ui.hidden_tabs.is_empty() {
+            prefs["hiddenTabs"] = json!(self.ui.hidden_tabs);
+        }
+        if !self.ui.pinned_files.is_empty() {
+            prefs["pinnedFiles"] = json!(self.ui.pinned_files);
+        }
+        if self.ui.start_list_view {
+            prefs["startListView"] = json!(true);
+        }
         if let Some(dir) = &self.ui.last_lisp_dir {
             prefs["lispDir"] = json!(dir);
+        }
+        if !self.ui.ribbon_picks.is_empty() {
+            prefs["ribbonPicks"] = json!(self.ui.ribbon_picks);
+        }
+        if !self.ui.ribbon_split.is_empty() {
+            prefs["ribbonSplit"] = json!(self.ui.ribbon_split);
+        }
+        if !self.ui.toolbar_picks.is_empty() {
+            prefs["toolbarPicks"] = json!(self.ui.toolbar_picks);
         }
         if !self.cmd.usage.is_empty() {
             prefs["cmdlineUsage"] = self.cmd.usage.to_json();
@@ -566,6 +792,15 @@ impl CadApp {
         if let Some(tp) = v.get("toolPalettes") {
             self.side_palettes.tool_palettes.load_prefs(tp);
         }
+        if let Some(bp) = v.get("blocksPalette") {
+            self.side_palettes.blocks.load_prefs(bp);
+        }
+        if let Some(on) = v.get("agents").and_then(Value::as_bool) {
+            self.ui.agents = on;
+        }
+        if let Some(be) = v.get("blocksExplode").and_then(Value::as_bool) {
+            self.ui.blocks_explode = be;
+        }
         if let Some(prefs) = v.get("spacemouse") {
             let _ = self.spacemouse.load_settings(prefs);
         }
@@ -578,7 +813,21 @@ impl CadApp {
         if let Some(l) = v.get("interfaceLanguage").and_then(Value::as_str).and_then(i18n::Preference::parse) {
             self.ui.interface_language = l;
         }
-        if let Some(f) = v.get("saveFormat").and_then(Value::as_str).and_then(SaveFormat::parse) {
+        if let Some(m) = v.get("interfaceFallback").and_then(Value::as_object) {
+            // Only answers that are still valid: a close-call language and its related one or English.
+            for (lang, choice) in m.iter().take(64) {
+                if let Some(c) = choice.as_str()
+                    && i18n::close_call(lang).is_some_and(|r| c == r || c == "en")
+                {
+                    self.ui.interface_fallback.insert(lang.clone(), c.to_string());
+                }
+            }
+        }
+        // Settings written before DWG became the default stored DXF for everyone, chosen or not, so
+        // they switch to DWG once; from then on the stored format is the user's own.
+        if let Some(f) = v.get("saveFormat").and_then(Value::as_str).and_then(SaveFormat::parse)
+            && v.get("saveFormatSet").and_then(Value::as_u64).is_some_and(|n| n >= SAVE_FORMAT_SET)
+        {
             self.ui.save_format = f;
         }
         if let Some(v) = v.get("saveVersion").and_then(Value::as_str).and_then(SaveVersion::parse) {
@@ -587,12 +836,65 @@ impl CadApp {
         if let Some(files) = v.get("recentFiles").and_then(Value::as_array) {
             self.ui.recent_files = files.iter().filter_map(Value::as_str).filter(|p| !p.is_empty()).take(RECENT_FILES).map(str::to_string).collect();
         }
+        if let Some(files) = v.get("pinnedFiles").and_then(Value::as_array) {
+            self.ui.pinned_files =
+                files.iter().filter_map(Value::as_str).filter(|p| !p.is_empty()).take(start_recent::MAX_PINNED).map(str::to_string).collect();
+        }
+        if let Some(list) = v.get("startListView").and_then(Value::as_bool) {
+            self.ui.start_list_view = list;
+        }
+        // Command names only, and no more than the ribbon or the toolbars could have made: the
+        // file is input.
+        if let Some(picks) = v.get("ribbonPicks") {
+            self.ui.ribbon_picks = read_picks(picks, RIBBON_PICKS, RIBBON_PICK_LEN);
+        }
+        if let Some(picks) = v.get("toolbarPicks") {
+            self.ui.toolbar_picks = read_picks(picks, TOOLBAR_PICKS, TOOLBAR_PICK_KEY_LEN);
+        }
+        if let Some(modes) = v.get("ribbonSplit") {
+            self.ui.ribbon_split = ribbon::read_split_modes(modes);
+        }
         if let Some(dir) = v.get("lispDir").and_then(Value::as_str).filter(|d| !d.is_empty()) {
             self.ui.last_lisp_dir = Some(dir.to_string());
         }
         if let Some(usage) = v.get("cmdlineUsage") {
             self.cmd.usage = cmd_usage::Usage::from_json(usage);
         }
+        if let Some(c) = v.get("colors") {
+            options::load_mode_colors_json(self, c);
+        }
+        self.load_workspace_prefs(&v);
+    }
+
+    /// The workspace part of [`Self::load_prefs`]: the customizations first (each checked alone,
+    /// so one bad value drops only itself), then the old names moved on, then the default
+    /// workspace started.
+    fn load_workspace_prefs(&mut self, v: &Value) {
+        if let Some(t) = v.get("themeBeforeWorkspace").and_then(Value::as_str).and_then(theme::ThemePref::parse).filter(|t| !t.is_black()) {
+            self.ui.theme_before = Some(t);
+        }
+        for key in ["qat", "hiddenTabs", "toolbars"] {
+            if let Some(x) = v.get(key) {
+                let _ = workspaces::cui_command(self, &json!({ key: x }));
+            }
+        }
+        if let Some(w) = v.get("workspaces") {
+            workspaces::load_prefs(self, w);
+        }
+        let name = |k: &str| v.get(k).and_then(Value::as_str).map(|s| s.chars().filter(|c| !c.is_control()).take(100).collect::<String>());
+        if let Some(c) = name("currentWorkspace") {
+            self.ui.current_workspace = c;
+        }
+        if let Some(d) = name("defaultWorkspace") {
+            self.ui.default_workspace = d;
+        }
+        // A current workspace that no longer exists is 2D Drafting.
+        if workspaces::built_in(&self.ui.current_workspace).is_none()
+            && !workspaces::names(self).iter().any(|n| n.eq_ignore_ascii_case(&self.ui.current_workspace))
+        {
+            self.ui.current_workspace.clear();
+        }
+        workspaces::start_in_default(self);
     }
 
     /// Make the system cursor the interface default (`on`) and turn it on; saved preferences and
@@ -620,6 +922,13 @@ impl CadApp {
 
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = Some((s.into(), now_ms()));
+        self.status_is_info = false;
+    }
+
+    /// Show `s` in the status bar as information, not a warning.
+    pub fn set_info(&mut self, s: impl Into<String>) {
+        self.status = Some((s.into(), now_ms()));
+        self.status_is_info = true;
     }
 
     /// Cancel queued/in-flight screenshots (host exit). Late callbacks write nothing.
@@ -653,6 +962,23 @@ impl CadApp {
         }
     }
 
+    /// Open `path` read-only: it is never saved over (Open Read-Only on the Start page).
+    pub fn open_path_read_only(&mut self, path: &Path) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.start_recent.mark_read_only(path);
+            self.opening.start(path);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let r = match path.to_str() {
+                Some(text) => self.run("open", json!({ "path": text, "readOnly": true })),
+                None => Err(format!("open: {}: the path is not valid Unicode", path.display())),
+            };
+            self.opened(r);
+        }
+    }
+
     /// Add the files whose background read has finished; report the ones that failed as a failed
     /// OPEN is reported. Called every frame.
     pub fn finish_opening(&mut self) {
@@ -663,10 +989,22 @@ impl CadApp {
                 let path = path.to_string_lossy();
                 self.ui.recent_files.retain(|p| *p != path);
             }
+            let read_only = self.start_recent.take_read_only(&path);
             let r = match outcome {
                 Ok(f) => self.session.finish_open(f).map_err(|e| e.to_string()),
                 Err(e) => Err(e),
             };
+            // Open Read-Only on the Start page: the drawing is never saved over its file.
+            if read_only
+                && let Some(st) = r
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v.get("index"))
+                    .and_then(Value::as_u64)
+                    .and_then(|i| self.session.docs.get_mut(usize::try_from(i).ok()?))
+            {
+                st.read_only = true;
+            }
             if let Err(e) = &r {
                 self.session.echo(e.clone());
             }
@@ -771,6 +1109,8 @@ impl CadApp {
         self.gpu_fault_tick(ctx);
         managers::plot_window_resume(self, ctx);
         hatchdlg::resume(self);
+        fielddlg::resume(self);
+        blockdlg::resume(self);
         options::config_imported(self);
         // What follows is frame work, once per layout frame or hidden tick.
         if ctx.current_pass_index() != 0 {
@@ -822,7 +1162,7 @@ impl CadApp {
     /// floating panels' own OS windows take no input meanwhile (egui's `Modal` blocks only the
     /// main window). The app's other dialogs are ordinary windows that leave the drawing usable.
     pub fn shows_modal(&self) -> bool {
-        self.close_prompt().is_some() || self.save_loss.is_some() || !self.recovery.items.is_empty()
+        self.close_prompt().is_some() || self.ui.pending_workspace.is_some() || self.save_loss.is_some() || !self.recovery.items.is_empty()
     }
 
     /// Input hook: refresh the raw surface snapshot, put in keys forwarded from floating panels'
@@ -889,7 +1229,7 @@ impl CadApp {
         // The settled geometry and ppp of this pass, before drawing and after the frame's saved
         // interface zoom was applied (egui applies a new zoom at the start of a pass).
         capture::note_pass_geometry(self, &ctx);
-        i18n::with_language(self.language(), || self.draw(ui));
+        i18n::with_language_and_fallback(self.language(), self.fallback_related(), || self.draw(ui));
         if first_pass {
             // The batch reached an actual Ui callback; a discarded pass still consumed it.
             self.synthetic_injected = false;
@@ -902,14 +1242,57 @@ impl CadApp {
         }
     }
 
+    /// On the web: download the face the chosen language (and a chosen related fallback language)
+    /// needs, if the site serves one and it isn't here yet ([`web_fonts`]). The interface switches
+    /// on the frame after it arrives. Failed downloads and a face that lacks some of the
+    /// language's letters are said on the status line, once.
+    fn request_web_fonts(&mut self, ctx: &egui::Context) {
+        let Some(fetch) = self.services.fetch.as_ref() else { return };
+        let chosen = self.ui.interface_language.resolve(&self.system_languages);
+        let mut languages = vec![chosen];
+        if let Some(related) = i18n::close_call(chosen)
+            && self.ui.interface_fallback.get(chosen).is_some_and(|c| c == related)
+        {
+            languages.push(related);
+        }
+        for language in languages {
+            for path in web_fonts::wanted(language) {
+                let ctx = ctx.clone();
+                let delivered = path.clone();
+                fetch(
+                    &path,
+                    Box::new(move |result| {
+                        web_fonts::deliver(&delivered, result);
+                        ctx.request_repaint();
+                    }),
+                );
+            }
+        }
+        for (path, error) in web_fonts::take_failures() {
+            self.web_font_wait = None;
+            self.set_status(format!("The font {path} could not be downloaded ({error}), so the interface stays in English."));
+        }
+        if let Some(language) = self.web_font_wait
+            && !web_fonts::loading(language)
+        {
+            self.web_font_wait = None;
+            if !theme::can_show(language) {
+                self.set_status("The web version's font for this script lacks some of this language's letters, so the interface stays in English.");
+            }
+        }
+    }
+
     /// Frame-only work, run from the first real UI pass (never from a hidden logic tick).
     fn ui_frame_begin(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        self.request_web_fonts(ctx);
         let language = self.language();
-        if self.fonts_language != Some(language) {
+        let generation = web_fonts::generation();
+        if self.fonts_language != Some(language) || self.fonts_generation != generation {
             theme::install_fonts(ctx, language);
             self.fonts_language = Some(language);
+            self.fonts_generation = generation;
         }
         // The AccessKit root carries the language the interface is actually shown in; egui copies
         // it onto the root node at the end of the pass.
@@ -917,13 +1300,23 @@ impl CadApp {
             ctx.set_language(Some(language.to_string()));
             self.shown_language = Some(language);
         }
+        // Right-to-left languages mirror egui's own chrome and line dialog contents up on the
+        // right ([`rtl`]); set every frame, as the theme's styles may have been installed after.
+        let rtl = rtl::is_rtl(language);
+        if ctx.global_style().right_to_left != rtl {
+            ctx.all_styles_mut(|s| s.right_to_left = rtl);
+        }
         // Resolved every frame, so a System choice follows the OS appearance live (winit and the
         // browser report changes as input); the saved choice itself never changes here.
         let shown = self.ui.theme.resolve(ctx.system_theme());
         theme::set_active(shown);
         theme::set_canvas(self.options.canvas());
+        let style = (self.ui.theme.is_black(), options::mode_colors(self, workspaces::mode(self)));
+        theme::set_black(style.0);
+        theme::set_mode_colors(style.1);
         let follows_system = self.ui.theme == theme::ThemePref::System;
-        if self.shown_theme != Some(shown) || self.shown_follows_system != follows_system {
+        if self.shown_theme != Some(shown) || self.shown_follows_system != follows_system || self.shown_mode_style != Some(style) {
+            self.shown_mode_style = Some(style);
             theme::apply(ctx, shown, follows_system);
             self.shown_theme = Some(shown);
             self.shown_follows_system = follows_system;
@@ -982,19 +1375,29 @@ impl CadApp {
         }
         // The web build: the menus are the top row, as in DraftCraft's own title bar on Windows.
         #[cfg(target_arch = "wasm32")]
-        if self.ui.in_window_menu {
+        if workspaces::shows_menu_bar(self) {
             menus::web_top_row(self, ui);
         }
         ribbon::title_and_ribbon(self, ui);
+        // The menu bar: the user's choice in 2D Drafting and 3D Modeling, always in Classic, never
+        // in Command Line (in the window, unless the title bar already shows the menus).
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ui.in_window_menu && !self.own_window_frame {
+        if workspaces::shows_menu_bar(self) && !self.own_window_frame {
             menus::menu_bar(self, ui);
         }
-        if self.ui.show_status_bar {
+        toolbars::show(self, ui);
+        if workspaces::shows_status_bar(self) {
             chrome::status_bar(self, ui);
         }
-        if self.ui.show_file_tabs {
+        if workspaces::shows_file_tabs(self) {
             chrome::file_tabs(self, ui);
+        }
+        let docs = (self.session.docs.len(), self.session.active);
+        if docs != self.seen_docs {
+            if docs.0 > self.seen_docs.0 || (docs.0 > 0 && docs.0 == self.seen_docs.0 && docs.1 != self.seen_docs.1) {
+                self.ui.start_tab = false;
+            }
+            self.seen_docs = docs;
         }
         let has_doc = !self.session.docs.is_empty() && !self.ui.start_tab;
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
@@ -1004,6 +1407,11 @@ impl CadApp {
                 chrome::start_page(self, ui);
             }
         });
+        // Answers an Attach dialog left for its command's prompts after a "Specify on screen" pick.
+        attachdialog::feed_pending(self, ui.ctx());
+        // Hatch Creation bar: a compact overlay shown while HATCH/GRADIENT are picking boundaries.
+        // It drives HP* vars so the interactive preview updates and the created hatch uses them.
+        hatchbar::show(self, ui.ctx(), ui.max_rect());
         self.opening.show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, ui.ctx());
@@ -1011,7 +1419,9 @@ impl CadApp {
         dialogs::show(self, ui.ctx());
         palettes::patterns::prompt_picker(self, ui.ctx());
         closing::prompt(self, ui.ctx());
+        workspaces::confirm_prompt(self, ui.ctx());
         save_loss::prompt(self, ui.ctx());
+        save_loss::refused(self, ui.ctx());
         autosave::show(self, ui.ctx());
         autosave::gpu_notice(self, ui.ctx());
         autosave::failure_notice(self, ui.ctx());
@@ -1031,6 +1441,12 @@ impl CadApp {
                 continue;
             }
             let reply = req.reply.clone();
+            // Opened from Connect AI and switched off since: AI apps are told so.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !agents::answering(self) {
+                let _ = reply.send(json!({"ok": false, "error": agents::OFF}));
+                continue;
+            }
             match control::handle(self, ctx, &req) {
                 control::Outcome::Done(v) => {
                     let _ = reply.send(v);
@@ -1065,6 +1481,25 @@ pub fn now_ms() -> f64 {
 /// A LISP source file, by its name.
 fn is_lisp_file(name: impl AsRef<Path>) -> bool {
     name.as_ref().extension().is_some_and(|e| e.eq_ignore_ascii_case("lsp"))
+}
+
+/// Whether a drop-down pick may be kept: its key no longer than `key_len` characters and its tool
+/// no longer than [`RIBBON_PICK_LEN`]. The session keeps only what the preferences read back.
+fn pick_fits(button: &str, tool: &str, key_len: usize) -> bool {
+    button.chars().count() <= key_len && tool.chars().count() <= RIBBON_PICK_LEN
+}
+
+/// Saved drop-down picks (`{button: tool}`), read as input: text values only, each one that
+/// [`pick_fits`], and at most `most` of them.
+fn read_picks(v: &Value, most: usize, key_len: usize) -> ribbon::Picks {
+    let Some(picks) = v.as_object() else { return ribbon::Picks::new() };
+    picks
+        .iter()
+        .filter_map(|(button, tool)| Some((button, tool.as_str()?)))
+        .filter(|(button, tool)| pick_fits(button, tool, key_len))
+        .take(most)
+        .map(|(button, tool)| (button.clone(), tool.to_string()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1238,6 +1673,61 @@ mod tests {
         assert_eq!(ui.theme, ThemePref::System);
     }
 
+    /// The saved split-button picks are input: a file with thousands of them, or a name thousands
+    /// of characters long, keeps no more than the ribbon could have made.
+    #[test]
+    fn saved_ribbon_picks_are_capped() {
+        let mut many = serde_json::Map::new();
+        // Too long on either side: passed over, not kept. They come first, sorted or as written.
+        many.insert("a".repeat(5000), json!("circle.2p"));
+        many.insert("arc".into(), json!("x".repeat(5000)));
+        for i in 0..5000 {
+            many.insert(format!("button{i}"), json!("circle.2p"));
+        }
+        let mut a = app();
+        a.load_prefs(&json!({ "ribbonPicks": many }).to_string());
+        assert_eq!(a.ui.ribbon_picks.len(), RIBBON_PICKS);
+        assert!(!a.ui.ribbon_picks.contains_key("arc"));
+        assert!(a.ui.ribbon_picks.iter().all(|(b, t)| b.len() <= RIBBON_PICK_LEN && t.len() <= RIBBON_PICK_LEN));
+        // Ordinary picks read back as they were saved.
+        let mut b = app();
+        b.ui.ribbon_picks.insert("circle".into(), "circle.ttr".into());
+        let mut c = app();
+        c.load_prefs(&b.prefs_json());
+        assert_eq!(c.ui.ribbon_picks, b.ui.ribbon_picks);
+    }
+
+    /// The toolbar flyouts' picks and the split buttons' behaviours are saved, read back as they
+    /// were, and capped like the ribbon's picks: the file is input.
+    #[test]
+    fn saved_flyout_picks_and_split_behaviours_round_trip_and_are_capped() {
+        let mut a = app();
+        a.ui.toolbar_picks.insert("Draw/circle".into(), "circle.2p".into());
+        a.ui.ribbon_split.insert("circle".into(), ribbon::SplitMode::DropDown);
+        a.ui.ribbon_split.insert("dim".into(), ribbon::SplitMode::Follow);
+        let mut b = app();
+        b.load_prefs(&a.prefs_json());
+        assert_eq!(b.ui.toolbar_picks, a.ui.toolbar_picks);
+        assert_eq!(b.ui.ribbon_split, a.ui.ribbon_split);
+        // Nothing chosen: nothing saved.
+        let fresh = app().prefs_json();
+        assert!(!fresh.contains("toolbarPicks") && !fresh.contains("ribbonSplit"));
+
+        let mut many = serde_json::Map::new();
+        many.insert(format!("{}/circle", "D".repeat(500)), json!("circle.2p"));
+        many.insert("Draw/arc".into(), json!("x".repeat(5000)));
+        many.insert("Draw/trim".into(), json!(7));
+        for i in 0..5000 {
+            many.insert(format!("Bar{i}/circle"), json!("circle.2p"));
+        }
+        let mut c = app();
+        c.load_prefs(&json!({ "toolbarPicks": many, "ribbonSplit": { "circle": "sideways", "nosuch": "split" } }).to_string());
+        assert_eq!(c.ui.toolbar_picks.len(), TOOLBAR_PICKS);
+        assert!(c.ui.toolbar_picks.iter().all(|(k, t)| pick_fits(k, t, TOOLBAR_PICK_KEY_LEN)));
+        assert!(!c.ui.toolbar_picks.contains_key("Draw/arc") && !c.ui.toolbar_picks.contains_key("Draw/trim"));
+        assert!(c.ui.ribbon_split.is_empty(), "unknown buttons and behaviours are passed over");
+    }
+
     #[test]
     fn system_theme_follows_the_os_live_and_stays_saved_as_system() {
         let mut a = app();
@@ -1275,22 +1765,38 @@ mod tests {
     #[test]
     fn default_save_format_persists_and_names_new_drawings() {
         let mut a = app();
-        assert_eq!(a.ui.save_format, SaveFormat::Dxf, "default keeps DXF, DraftCraft's native format");
-        assert!(a.run("ui.saveformat", json!({ "format": "pdf" })).is_err());
-        assert_eq!(a.run("ui.saveformat", json!({ "format": "DWG" })).ok(), Some(json!({ "saveFormat": "dwg" })));
+        assert_eq!(a.ui.save_format, SaveFormat::Dwg, "new drawings save as DWG by default");
         assert_eq!(a.run("ui.saveformat", json!({})).ok(), Some(json!({ "saveFormat": "dwg" })), "no format: report it");
-        // Saved and restored by the host; bad values are ignored.
+        assert!(a.run("ui.saveformat", json!({ "format": "pdf" })).is_err());
+        assert_eq!(a.run("ui.saveformat", json!({ "format": "DXF" })).ok(), Some(json!({ "saveFormat": "dxf" })));
+        // Saved and restored by the host; bad values are ignored. A user who chose DXF keeps it.
         let mut b = app();
         b.load_prefs(&a.prefs_json());
-        assert_eq!(b.ui.save_format, SaveFormat::Dwg);
-        b.load_prefs(r#"{"saveFormat": "svg"}"#);
-        assert_eq!(b.ui.save_format, SaveFormat::Dwg);
-        // The menu items reach the same setting, and resetting the palettes keeps it.
-        b.start("ui.saveformat.dxf");
         assert_eq!(b.ui.save_format, SaveFormat::Dxf);
+        b.load_prefs(r#"{"saveFormat": "svg"}"#);
+        assert_eq!(b.ui.save_format, SaveFormat::Dxf);
+        // The menu items reach the same setting, and resetting the palettes keeps it.
         b.start("ui.saveformat.dwg");
-        b.start("ui.resetpalettes");
         assert_eq!(b.ui.save_format, SaveFormat::Dwg);
+        b.start("ui.saveformat.dxf");
+        b.start("ui.resetpalettes");
+        assert_eq!(b.ui.save_format, SaveFormat::Dxf);
+        // Settings with no save format (older or fresh) get the default.
+        let mut c = app();
+        c.load_prefs("{}");
+        assert_eq!(c.ui.save_format, SaveFormat::Dwg);
+        // Settings from before DWG was the default stored DXF for everyone: they switch to DWG once,
+        // and a later choice of DXF is kept from then on.
+        let mut d = app();
+        d.load_prefs(r#"{"saveFormat": "dxf", "saveVersion": "2018"}"#);
+        assert_eq!(d.ui.save_format, SaveFormat::Dwg, "an upgrade switches to DWG once");
+        d.start("ui.saveformat.dxf");
+        let mut e = app();
+        e.load_prefs(&d.prefs_json());
+        assert_eq!(e.ui.save_format, SaveFormat::Dxf, "the user's own choice after the switch is kept");
+        let mut f = app();
+        f.load_prefs(&e.prefs_json());
+        assert_eq!(f.ui.save_format, SaveFormat::Dxf, "and on every start after that");
         // Untitled drawings get the format's extension, and so do opened drawings (#2199).
         assert_eq!(SaveFormat::Dwg.suggested_name(Some("Drawing1")), "Drawing1.dwg");
         assert_eq!(SaveFormat::Dxf.suggested_name(Some("Drawing1")), "Drawing1.dxf");

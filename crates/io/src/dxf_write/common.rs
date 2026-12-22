@@ -16,7 +16,16 @@ pub(super) fn annotative_xdata(w: &mut W) {
 
 /// Override (`ACAD` DSTYLE) and associativity (`DRAFTCRAFT` ASSOC) xdata of a dimension.
 pub(super) fn dim_xdata(w: &mut W, dm: &Dimension, cx: &Ctx) {
-    let mut ov = W { t: Vec::new(), next: 0, pstyles: HashMap::new(), layers: HashMap::new(), reactors: HashMap::new(), taken: Default::default() };
+    let mut ov = W {
+        t: Vec::new(),
+        next: 0,
+        pstyles: HashMap::new(),
+        layers: HashMap::new(),
+        ucss: HashMap::new(),
+        vport_ucs: Vec::new(),
+        reactors: HashMap::new(),
+        taken: Default::default(),
+    };
     let mut sah = false;
     for (k, v) in &dm.overrides {
         let Some(field) = DimStyle::field_name(k) else { continue };
@@ -78,41 +87,56 @@ pub(super) fn common(w: &mut W, e: &Entity, owner: &str, paper: bool, subclass: 
 
 /// Common entity groups; `assoc` adds the reactor and extension dictionary of a DIMASSOC.
 pub(super) fn common_x(w: &mut W, e: &Entity, owner: &str, paper: bool, subclass: &str, assoc: Option<&AssocObj>) {
+    common_full(w, e, owner, paper, subclass, assoc.map(|a| a.handle.as_str()), assoc.map(|a| a.xdict.as_str()));
+}
+
+/// Common entity groups with an extension dictionary of our own (a solid's record, `solid_file`).
+pub(super) fn common_xd(w: &mut W, e: &Entity, owner: &str, paper: bool, subclass: &str, xdict: Option<&str>) {
+    common_full(w, e, owner, paper, subclass, None, xdict);
+}
+
+fn common_full(w: &mut W, e: &Entity, owner: &str, paper: bool, subclass: &str, reactor: Option<&str>, xdict: Option<&str>) {
     w.s(5, e.handle.hex());
-    let mut reactors: Vec<String> = assoc.map(|a| a.handle.clone()).into_iter().collect();
+    let mut reactors: Vec<String> = reactor.map(str::to_string).into_iter().collect();
     reactors.extend(w.reactors.get(&e.handle).into_iter().flatten().cloned());
     if !reactors.is_empty() {
         let rs: Vec<&str> = reactors.iter().map(String::as_str).collect();
         w.group("ACAD_REACTORS", 330, &rs);
     }
-    if let Some(a) = assoc {
-        w.group("ACAD_XDICTIONARY", 360, &[&a.xdict]);
+    if let Some(x) = xdict {
+        w.group("ACAD_XDICTIONARY", 360, &[x]);
     }
     w.s(330, owner);
     w.s(100, "AcDbEntity");
     if paper {
         w.i(67, 1);
     }
-    layer_and_props(w, &e.common, None);
-    if (e.common.ltscale - 1.0).abs() > 1e-12 {
-        w.f(48, e.common.ltscale);
+    entity_props(w, &e.common);
+    if !subclass.is_empty() {
+        w.s(100, subclass);
     }
-    if !e.common.visible {
+}
+
+/// An entity's property groups after its `AcDbEntity` marker: layer, linetype, colour,
+/// lineweight, linetype scale, visibility, transparency and plot style.
+pub(super) fn entity_props(w: &mut W, c: &Common) {
+    layer_and_props(w, c, None);
+    if (c.ltscale - 1.0).abs() > 1e-12 {
+        w.f(48, c.ltscale);
+    }
+    if !c.visible {
         w.i(60, 1);
     }
-    if let Some(v) = transparency_440(e.common.transparency) {
+    if let Some(v) = transparency_440(c.transparency) {
         w.i(440, v);
     }
     // ByBlock is the plot style name type 1 (ByLayer, 0, is the default and left out).
-    if e.common.plot_style.trim().eq_ignore_ascii_case("byblock") {
+    if c.plot_style.trim().eq_ignore_ascii_case("byblock") {
         w.i(380, 1);
     }
     // A named plot style (not ByLayer/ByBlock): its placeholder object.
-    if let Some(h) = w.pstyles.get(&e.common.plot_style.trim().to_ascii_uppercase()).cloned() {
+    if let Some(h) = w.pstyles.get(&c.plot_style.trim().to_ascii_uppercase()).cloned() {
         w.s(390, h);
-    }
-    if !subclass.is_empty() {
-        w.s(100, subclass);
     }
 }
 
@@ -140,14 +164,15 @@ pub(super) fn layer_and_props(w: &mut W, c: &Common, base: Option<&Common>) {
 
 /// The properties attribute `a` of block reference `e` (of `ins`) is drawn with: its own, else its
 /// definition's; an attribute defined on layer 0 is on the reference's layer. Also the
-/// definition's properties.
+/// definition's properties. An attribute read on layer 0 itself (`props.layer` is "0": the file
+/// had it there, on a reference on another layer) stays there.
 pub(super) fn attrib_common(d: &Drawing, e: &Entity, ins: &Insert, a: &Attrib) -> (Common, Common) {
     let def = d
         .block(&ins.block)
         .and_then(|b| b.entities.iter().find(|be| matches!(&be.kind, EntityKind::AttDef(ad) if ad.tag.eq_ignore_ascii_case(&a.tag))));
     let base = def.map(|de| de.common.clone()).unwrap_or_default();
     let mut c = a.props.over(&base);
-    if c.layer == "0" {
+    if c.layer == "0" && a.props.layer.is_none() {
         c.layer.clone_from(&e.common.layer);
     }
     (c, base)
@@ -239,8 +264,8 @@ fn computed_text_insert(d: &Drawing, t: &Text) -> Vec3 {
         oblique: t.oblique,
         h,
         v,
-        backwards: ts.backwards,
-        upside_down: ts.upside_down,
+        backwards: t.backwards,
+        upside_down: t.upside_down,
     };
     let q = draftcraft_fonts::baseline_start(&draftcraft_fonts::TextFont::resolve(&ts.font), &t.value, &p);
     // Justification recalculates the baseline in XY; group 10 keeps its own elevation.
@@ -248,14 +273,17 @@ fn computed_text_insert(d: &Drawing, t: &Text) -> Vec3 {
 }
 
 /// `attdef_prompt` is `Some` for an ATTDEF (its prompt, which may be empty) and `None` for an ATTRIB.
-pub(super) fn text_tags(w: &mut W, d: &Drawing, t: &Text, attrib: Option<(&Attrib, Version)>, attdef_prompt: Option<&str>) {
+/// `as_read`: the text's entity is unchanged since it was read (`text_marks`), and its stored
+/// baseline start is written as it is.
+pub(super) fn text_tags(w: &mut W, d: &Drawing, t: &Text, attrib: Option<(&Attrib, Version)>, attdef_prompt: Option<&str>, as_read: bool) {
     let attdef = attdef_prompt.is_some();
     // An attribute definition with no default value is drawn as its tag, whatever its prompt: the
     // baseline start AutoCAD stored is judged against the tag's width too. A stored point that is
     // close to the empty text's own start is kept as it is, so the font's width of the tag never
     // moves it.
-    let own = text_insert(d, t);
+    let own = if as_read { t.insert } else { text_insert(d, t) };
     let insert = match attrib {
+        _ if as_read => own,
         Some((a, _)) if attdef && t.value.is_empty() && own != t.insert => text_insert(d, &Text { value: a.tag.clone(), ..t.clone() }),
         _ => own,
     };
@@ -272,6 +300,11 @@ pub(super) fn text_tags(w: &mut W, d: &Drawing, t: &Text, attrib: Option<(&Attri
         w.f(51, t.oblique.to_degrees());
     }
     w.s(7, &t.style);
+    // Text generation flags: 2 backwards, 4 upside down.
+    let generation = if t.backwards { 2 } else { 0 } | if t.upside_down { 4 } else { 0 };
+    if generation != 0 {
+        w.i(71, generation);
+    }
     let h = match t.halign {
         HAlign::Left => 0,
         HAlign::Center => 1,

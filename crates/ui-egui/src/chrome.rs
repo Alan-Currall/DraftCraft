@@ -15,15 +15,18 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     egui::Panel::top("cc_file_tabs").exact_size(26.0).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
         let r = ui.max_rect();
+        // Right to left, the tabs run from the right edge: each rect is laid out left to right and
+        // reflected (`ribbon::flip`).
+        let rtl = ui.style().right_to_left;
         let mut x = r.left() + 4.0;
-        let ib = Rect::from_min_size(pos2(x, r.top() + 4.0), vec2(18.0, 18.0));
+        let ib = crate::ribbon::flip(rtl, r, Rect::from_min_size(pos2(x, r.top() + 4.0), vec2(18.0, 18.0)));
         icons::paint(ui.painter(), ib.shrink(1.0), Icon::Switcher, false);
         x += 24.0;
         // `label` is the drawing's name; `dirty` adds the unsaved-changes mark, kept visible when a
         // long name is cut short.
         let mut tab =
             |ui: &mut egui::Ui, label: &str, dirty: bool, active: bool, closable: bool, w: f32, id: egui::Id| -> (bool, bool, egui::Response) {
-                let tr = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+                let tr = crate::ribbon::flip(rtl, r, Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height())));
                 let resp = ui.interact(tr, id, Sense::click());
                 // The close button takes the tab's hover, so `resp.hovered()` would make the tab and
                 // its X flicker while the pointer is on the X.
@@ -45,7 +48,8 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
                 let text_w = (w - 8.0 - if closable { 24.0 } else { 8.0 }).max(0.0);
                 let mark_w = ui.painter().layout_no_wrap(mark.to_string(), crate::theme::body(), color).size().x;
                 let (galley, cut) = elided(ui.painter(), label, crate::theme::body(), color, text_w - mark_w);
-                let pos = pos2(tr.left() + 8.0, tr.center().y - galley.size().y / 2.0);
+                let left = if rtl && closable { tr.left() + 24.0 } else { tr.left() + 8.0 };
+                let pos = pos2(left, tr.center().y - galley.size().y / 2.0);
                 let name_w = galley.size().x;
                 ui.painter().galley(pos, galley, color);
                 if dirty {
@@ -54,14 +58,15 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
                 let resp = if cut { resp.on_hover_text(format!("{label}{mark}")) } else { resp };
                 let mut close = false;
                 if closable && (active || hovered) {
-                    let cr = Rect::from_center_size(pos2(tr.right() - 11.0, tr.center().y), vec2(12.0, 12.0));
+                    let cx = if rtl { tr.left() + 11.0 } else { tr.right() - 11.0 };
+                    let cr = Rect::from_center_size(pos2(cx, tr.center().y), vec2(12.0, 12.0));
                     let cresp = ui.interact(cr, id.with("x"), Sense::click());
                     icons::paint(ui.painter(), cr, Icon::Close, false);
                     icons::describe_control(ui, &cresp, &format!("Close {label}"), None, false);
                     close = cresp.clicked();
                 }
                 icons::describe_control(ui, &resp, label, Some(active), true);
-                ui.painter().vline(tr.right(), tr.y_range(), Stroke::new(1.0, t.border));
+                ui.painter().vline(if rtl { tr.left() } else { tr.right() }, tr.y_range(), Stroke::new(1.0, t.border));
                 x += w;
                 (resp.clicked(), close, resp)
             };
@@ -72,8 +77,17 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         let mut switch_to = None;
         let mut close = None;
-        let titles: Vec<(usize, String, bool, bool)> =
-            app.session.docs.iter().enumerate().map(|(i, d)| (i, d.title.clone(), d.is_dirty(), i == app.session.active)).collect();
+        // A drawing opened read-only says so on its tab.
+        let read_only = crate::tl!("Read-only");
+        let titles: Vec<(usize, String, bool, bool)> = app
+            .session
+            .docs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                (i, if d.read_only { format!("{} [{read_only}]", d.title) } else { d.title.clone() }, d.is_dirty(), i == app.session.active)
+            })
+            .collect();
         for (i, title, dirty, active) in titles {
             let (c, x, resp) = tab(ui, &title, dirty, active && !app.ui.start_tab, true, 170.0, ui.scope_id().with(("tab", i)));
             crate::shortcut_menus::attach(app, &resp, |app| crate::shortcut_menus::drawing_tab_entries(app, i));
@@ -85,7 +99,7 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         }
         // "+" after the last drawing, as the Windows file tabs have it.
-        if new_tab_button(ui, Rect::from_min_size(pos2(x + 6.0, r.top() + 4.0), vec2(18.0, 18.0))) {
+        if new_tab_button(ui, crate::ribbon::flip(rtl, r, Rect::from_min_size(pos2(x + 6.0, r.top() + 4.0), vec2(18.0, 18.0)))) {
             app.start("new");
             app.ui.start_tab = false;
         }
@@ -121,6 +135,10 @@ fn elided(p: &egui::Painter, text: &str, font: egui::FontId, color: egui::Color3
     (galley, cut)
 }
 
+/// The status bar's Workspace Switching button: it opens the workspace menu instead of running a
+/// command.
+const WORKSPACE_MENU: &str = "ui.workspace.menu";
+
 /// Widest layout tab name before it is cut with "…".
 const LAYOUT_TAB_TEXT: f32 = 150.0;
 /// Room the layout tabs leave for the coordinates and messages.
@@ -152,8 +170,9 @@ fn draw_status_toggles(
 ) {
     let (rect, mut rx, size) = layout;
     let mut toggle_cmd = None;
+    let mut menu_cmd = None;
     for &(icon, on, cmd, tip) in toggles {
-        let br = Rect::from_min_size(pos2(rx, rect.center().y - size / 2.0), vec2(size, size));
+        let br = crate::rtl::place(ui, Rect::from_min_size(pos2(rx, rect.center().y - size / 2.0), vec2(size, size)));
         let resp = ui.interact(br, ui.scope_id().with(("tg", tip)), Sense::click());
         if on {
             painter.rect_filled(br, 3.0, t.toggle_on.gamma_multiply(0.35));
@@ -165,6 +184,14 @@ fn draw_status_toggles(
             // Re-tint the icon blue-ish by an underline.
             painter.hline(br.x_range().shrink(4.0), br.bottom() - 1.0, Stroke::new(1.5, t.toggle_on));
         }
+        if cmd == WORKSPACE_MENU {
+            // Workspace Switching opens the same menu as the Quick Access Toolbar's list.
+            icons::describe_control(ui, &resp, tip, None, false);
+            let resp = resp.on_hover_text(crate::i18n::t(tip));
+            menu_cmd = crate::workspaces::switch_menu(app, &resp).or(menu_cmd);
+            rx += size + 4.0;
+            continue;
+        }
         icons::describe_control(ui, &resp, tip, Some(on), false);
         if resp.on_hover_text(crate::i18n::t(tip)).clicked() {
             toggle_cmd = Some(cmd);
@@ -172,6 +199,10 @@ fn draw_status_toggles(
         rx += size + 4.0;
     }
     // The toggles don't cancel the active command (#1108); the dialog buttons start theirs.
+    // A workspace menu entry opens its dialog, as chosen from the Quick Access Toolbar.
+    if let Some(c) = menu_cmd {
+        app.start(c);
+    }
     match toggle_cmd {
         Some(c) if c.starts_with("ui.") => app.start(c),
         Some(c) => crate::menus::run_transparent(app, c),
@@ -201,7 +232,8 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         let s = app.session.settings.clone();
         let anno_all = app.session.doc().is_ok_and(|d| d.anno_all_visible());
         use draftcraft_engine::snap::mode;
-        let toggles: Vec<(Icon, bool, &str, &str)> = vec![
+        #[cfg_attr(not(feature = "solids"), allow(unused_mut))]
+        let mut toggles: Vec<(Icon, bool, &str, &str)> = vec![
             (Icon::Grid, s.gridmode, "grid", "Grid (F7)"),
             (Icon::Snap, s.snapmode, "snap", "Snap Mode (F9)"),
             (Icon::Ortho, s.orthomode, "ortho", "Ortho Mode (F8)"),
@@ -214,13 +246,21 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             (Icon::DynInput, s.dynmode, "dynmode", "Dynamic Input (F12)"),
             (Icon::QuickProps, s.qpmode, "qpmode", "Quick Properties"),
             (Icon::Annotation, anno_all, "annovisible.toggle", "Annotation Visibility"),
-            (Icon::Workspace, false, "ui.noop", "Workspace Switching"),
+            (Icon::Workspace, false, WORKSPACE_MENU, "Workspace Switching"),
             (Icon::Gear, false, "ui.dialog.dsettings", "Drafting Settings"),
         ];
+        // 3D Object Snap (F4), beside Object Snap, when the app has 3D solids.
+        #[cfg(feature = "solids")]
+        if let Some(i) = toggles.iter().position(|t| t.2 == "osnap") {
+            let on = draftcraft_engine::snap::mode3d::active(s.osmode3d);
+            toggles.insert(i + 1, (Icon::Osnap3d, on, "3dosnap", "3D Object Snap (F4)"));
+            toggles.insert(i + 2, (Icon::Ducs, s.ducs, "ducs", "Dynamic UCS (F6)"));
+        }
         let size = 20.0;
         let rx = r.right() - 8.0 - toggles.len() as f32 * (size + 4.0);
-        // Coordinates.
+        // Coordinates, in the current UCS.
         let coord = app.canvas.cursor.map(|c| {
+            let c = app.session.ucs_point(c);
             let (lu, lp) = app.session.doc().map(|d| (d.header.i64("LUNITS", 2), d.header.i64("LUPREC", 4))).unwrap_or((2, 4));
             format!(
                 "{}, {}, {}",
@@ -237,13 +277,15 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         if matches!(app.session.layout_space(), draftcraft_doc::Space::Model) {
             // Windows shows MODEL on the status bar in the Model tab too.
             let br = Rect::from_min_max(pos2(coord_right - 56.0, r.center().y - 9.0), pos2(coord_right - 4.0, r.center().y + 9.0));
-            p.text(br.center(), egui::Align2::CENTER_CENTER, crate::tl!("MODEL"), crate::theme::small(), t.text);
+            p.text(crate::rtl::place(ui, br).center(), egui::Align2::CENTER_CENTER, crate::tl!("MODEL"), crate::theme::small(), t.text);
             coord_right = br.left() - 6.0;
         }
         if matches!(app.session.layout_space(), draftcraft_doc::Space::Paper(_)) {
             let model = app.session.state().is_ok_and(|st| st.mspace.is_some());
             let label = if model { "MODEL" } else { "PAPER" };
             let br = Rect::from_min_max(pos2(coord_right - 52.0, r.center().y - 9.0), pos2(coord_right + 2.0, r.center().y + 9.0));
+            let br_ltr = br;
+            let br = crate::rtl::place(ui, br);
             let resp = ui.interact(br, ui.scope_id().with("mspace_toggle"), Sense::click());
             p.rect_filled(br, 3.0, if resp.hovered() { t.control_hover } else { t.toggle_on.gamma_multiply(0.25) });
             p.text(br.center(), egui::Align2::CENTER_CENTER, crate::i18n::t(label), crate::theme::small(), t.text);
@@ -252,7 +294,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
                 let _ = app.run(if model { "pspace" } else { "mspace" }, json!({}));
                 app.canvas.list = None;
             }
-            coord_right = br.left() - 10.0;
+            coord_right = br_ltr.left() - 10.0;
             // Scale and lock of the active or selected viewport.
             coord_right = crate::vpscale::status(app, ui, coord_right + 4.0, r.center().y) - 10.0;
         }
@@ -283,7 +325,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         if hidden {
             shown = visible_tabs(layouts, active_layout, room - 22.0);
         }
-        let clip = Rect::from_min_max(r.min, pos2(limit.max(r.left()), r.bottom()));
+        let clip = crate::rtl::place(ui, Rect::from_min_max(r.min, pos2(limit.max(r.left()), r.bottom())));
         let tp = p.with_clip_rect(clip);
         let mut switch = None;
         // "+" follows the last tab shown.
@@ -293,7 +335,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
                 continue;
             }
             let w = g.size().x + 26.0;
-            let tr = Rect::from_min_size(pos2(x, r.top() + 1.0), vec2(w, r.height() - 2.0)).intersect(clip);
+            let tr = crate::rtl::place(ui, Rect::from_min_size(pos2(x, r.top() + 1.0), vec2(w, r.height() - 2.0))).intersect(clip);
             let active = active_tab == Some(i);
             let resp = ui.interact(tr, ui.scope_id().with(("lt", i)), Sense::click());
             if active {
@@ -310,7 +352,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             crate::shortcut_menus::attach(app, &resp, |app| crate::shortcut_menus::layout_tab_entries(app, name));
             x += w + 2.0;
             if i == last_shown {
-                let pr = Rect::from_min_size(pos2(x, r.top() + 5.0), vec2(16.0, 16.0));
+                let pr = crate::rtl::place(ui, Rect::from_min_size(pos2(x, r.top() + 5.0), vec2(16.0, 16.0)));
                 let presp = ui.interact(pr, ui.scope_id().with("layout_plus"), Sense::click());
                 icons::paint(&p, pr.shrink(2.0), Icon::Plus, false);
                 icons::describe_control(ui, &presp, "New layout", None, false);
@@ -325,7 +367,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         // The layouts that didn't fit, behind a button after the last tab shown.
         let more = hidden.then(|| {
-            let mr = Rect::from_min_size(pos2(x + 2.0, r.top() + 5.0), vec2(16.0, 16.0));
+            let mr = crate::rtl::place(ui, Rect::from_min_size(pos2(x + 2.0, r.top() + 5.0), vec2(16.0, 16.0)));
             let resp = ui.interact(mr, ui.scope_id().with("layout_more"), Sense::click());
             if resp.hovered() {
                 p.rect_filled(mr, 3.0, t.control_hover.gamma_multiply(0.5));
@@ -358,14 +400,20 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             let left = x + 8.0;
             let width = (coord_right - left).max(0.0);
             if width > 4.0 {
-                let color = if message.is_some() { t.warn } else { t.text };
+                let color = match message {
+                    Some(_) if app.status_is_info => t.accent,
+                    Some(_) => t.warn,
+                    None => t.text,
+                };
                 let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), crate::theme::body(), color);
                 job.wrap.max_width = width;
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 let galley = p.layout_job(job);
-                let rect = Rect::from_min_max(pos2(left, r.top()), pos2(coord_right, r.bottom()));
-                let text_x = if message.is_some() { left } else { coord_right - galley.size().x };
+                let rect = crate::rtl::place(ui, Rect::from_min_max(pos2(left, r.top()), pos2(coord_right, r.bottom())));
+                // Coordinates sit beside the controls; a message starts at the tabs.
+                let rtl = ui.style().right_to_left;
+                let text_x = if message.is_some() != rtl { rect.left() } else { rect.right() - galley.size().x };
                 p.with_clip_rect(rect).galley(pos2(text_x, r.center().y - galley.size().y / 2.0), galley, color);
                 ui.interact(rect, ui.scope_id().with("status_readout"), Sense::hover()).on_hover_text(text);
             }
@@ -380,7 +428,10 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
 pub fn window_title(app: &CadApp) -> String {
     let product = format!("DraftCraft {}", env!("CARGO_PKG_VERSION"));
     match app.session.state() {
-        Ok(st) if !app.ui.start_tab => format!("{product}   {}{}", st.title, if st.title.contains('.') { "" } else { ".dwg" }),
+        Ok(st) if !app.ui.start_tab => {
+            let read_only = if st.read_only { format!(" [{}]", crate::tl!("Read-only")) } else { String::new() };
+            format!("{product}   {}{}{read_only}", st.title, if st.title.contains('.') { "" } else { ".dwg" })
+        }
         _ => format!("{product}   {}", crate::tl!("Start")),
     }
 }
@@ -414,19 +465,25 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     let heading = |y: f32, text: &str| {
         p.text(pos2(x, y), egui::Align2::LEFT_TOP, text, crate::theme::small(), t.text_faint);
     };
-    // New drawing: metric or imperial, as AutoCAD's two starting templates (acadiso, acad). The
-    // one picked is remembered (MEASUREINIT) for a plain New, and is outlined here.
+    // New drawing: metric (millimetres, centimetres or metres) or imperial (inches or feet), as AutoCAD's two starting
+    // templates (acadiso, acad). The one picked is remembered (MEASUREINIT, MEASUREINITUNITS) for
+    // a plain New, and is outlined here.
     let mut y = left.top() + 128.0;
     heading(y, crate::tl!("NEW DRAWING"));
     y += 20.0;
-    let metric_default = app.session.settings.measureinit;
-    for (metric, title, sub, cmd) in [(true, "Metric", "Millimeters", "new.metric"), (false, "Imperial", "Inches", "new.imperial")] {
-        let br = Rect::from_min_size(pos2(x, y), vec2(232.0, 48.0));
-        let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
-        let current = metric == metric_default;
-        if resp.hovered() {
-            p.rect_filled(br, 4.0, t.control_hover.gamma_multiply(0.5));
+    let units_default = default_new_units(app);
+    // Two columns, metric and imperial, each unit a row: no taller than three buttons.
+    let mut rows = [0.0_f32; 2];
+    for (units, system, unit, cmd) in START_NEW {
+        let col = usize::from(matches!(units, 1 | 2));
+        let row_y = rows.get(col).copied().unwrap_or(0.0);
+        if let Some(r) = rows.get_mut(col) {
+            *r += 56.0;
         }
+        let br = Rect::from_min_size(pos2(x + 118.0 * col as f32, y + row_y), vec2(114.0, 48.0));
+        let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
+        let current = units == units_default;
+        p.rect_filled(br, 8.0, if resp.hovered() { t.control_hover.gamma_multiply(0.6) } else { t.chrome.gamma_multiply(0.6) });
         let edge = if current {
             t.accent
         } else if resp.hovered() {
@@ -434,25 +491,29 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
         } else {
             t.text_dim
         };
-        p.rect_stroke(br, 4.0, Stroke::new(if current { 1.5 } else { 1.0 }, edge), egui::StrokeKind::Inside);
-        p.text(pos2(br.left() + 16.0, br.top() + 16.0), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::body(), t.text);
-        p.text(pos2(br.left() + 16.0, br.top() + 34.0), egui::Align2::LEFT_CENTER, crate::i18n::t(sub), crate::theme::small(), t.text_dim);
-        let tip = if metric { crate::tl!("A new drawing in millimeters") } else { crate::tl!("A new drawing in inches") };
+        p.rect_stroke(br, 8.0, Stroke::new(if current { 1.5 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+        p.text(pos2(br.left() + 12.0, br.top() + 16.0), egui::Align2::LEFT_CENTER, crate::i18n::t(unit), crate::theme::body(), t.text);
+        p.text(pos2(br.left() + 12.0, br.top() + 34.0), egui::Align2::LEFT_CENTER, crate::i18n::t(system), crate::theme::small(), t.text_dim);
+        let tip = match units {
+            4 => crate::tl!("A new drawing in millimeters"),
+            5 => crate::tl!("A new drawing in centimeters"),
+            6 => crate::tl!("A new drawing in meters"),
+            2 => crate::tl!("A new drawing in feet"),
+            _ => crate::tl!("A new drawing in inches"),
+        };
         if resp.on_hover_text(tip).clicked() {
             action = Some(cmd);
         }
-        y += 56.0;
     }
+    y += rows.iter().copied().fold(0.0, f32::max);
     y += 12.0;
     heading(y, crate::tl!("OPEN"));
     y += 20.0;
     for (label, cmd) in [("Open...", "open"), ("Open sample drawing", "sample")] {
         let br = Rect::from_min_size(pos2(x, y), vec2(232.0, 34.0));
         let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
-        if resp.hovered() {
-            p.rect_filled(br, 4.0, t.control_hover.gamma_multiply(0.5));
-        }
-        p.rect_stroke(br, 4.0, Stroke::new(1.0, if resp.hovered() { t.text } else { t.text_dim }), egui::StrokeKind::Inside);
+        p.rect_filled(br, 8.0, if resp.hovered() { t.control_hover.gamma_multiply(0.6) } else { t.chrome.gamma_multiply(0.6) });
+        p.rect_stroke(br, 8.0, Stroke::new(1.0, if resp.hovered() { t.accent } else { t.border }), egui::StrokeKind::Inside);
         p.text(pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), crate::theme::body(), t.text);
         if resp.clicked() {
             action = Some(cmd);
@@ -478,68 +539,51 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
         let name = crate::i18n::t("Workspace").to_string();
         combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
     });
-    if let Some(name) = chosen
-        && let Err(e) = crate::workspaces::set_current(app, &name)
-    {
-        app.status = Some((e, crate::now_ms()));
+    if let Some(name) = chosen {
+        crate::workspaces::request_switch(app, &name);
     }
-    let main = Rect::from_min_max(pos2(left.right() + 36.0, r.top() + 40.0), r.max);
-    p.text(main.min, egui::Align2::LEFT_TOP, crate::tl!("Recent"), egui::FontId::proportional(22.0), t.text);
-    let mut recent = None;
-    let mut y = main.top() + 44.0;
-    for (i, path) in app.ui.recent_files.iter().enumerate() {
-        let row = Rect::from_min_size(pos2(main.left(), y), vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0), 42.0));
-        let resp = ui.interact(row, ui.scope_id().with(("recent", i)), Sense::click());
-        if resp.hovered() {
-            p.rect_filled(row, 2.0, t.control_hover.gamma_multiply(0.5));
-        }
-        let dir = std::path::Path::new(path).parent().map(|d| d.display().to_string()).unwrap_or_default();
-        let clip = p.with_clip_rect(row.shrink(2.0));
-        clip.text(pos2(row.left() + 10.0, row.top() + 13.0), egui::Align2::LEFT_CENTER, crate::menus::file_name(path), crate::theme::body(), t.text);
-        clip.text(pos2(row.left() + 10.0, row.top() + 30.0), egui::Align2::LEFT_CENTER, dir, crate::theme::small(), t.text_faint);
-        if resp.on_hover_text(path).clicked() {
-            recent = Some(path.clone());
-        }
-        y += 46.0;
-    }
-    if let Some(path) = recent {
-        app.open_path(std::path::Path::new(&path));
-    } else if app.ui.recent_files.is_empty() {
-        p.text(
-            pos2(main.center().x, main.center().y),
-            egui::Align2::CENTER_CENTER,
-            crate::tl!("There is nothing here yet."),
-            egui::FontId::proportional(18.0),
-            t.text,
-        );
-        p.text(
-            pos2(main.center().x, main.center().y + 26.0),
-            egui::Align2::CENTER_CENTER,
-            crate::tl!("To get started, create or open a drawing."),
-            crate::theme::body(),
-            t.text_dim,
-        );
-    }
+    let main = Rect::from_min_max(pos2(left.right() + 36.0, r.top() + 32.0), r.max);
+    crate::start_recent::show(app, ui, main);
     match action {
         Some("open") => app.start("ui.open"),
-        Some(cmd @ ("new.metric" | "new.imperial")) => {
-            if let Err(e) = start_new(app, cmd == "new.metric") {
-                app.status = Some((e, crate::now_ms()));
-            }
-        }
         Some("sample") => {
             app.start("ui.sample");
         }
-        _ => {}
+        Some(cmd) => {
+            if let Some(&(units, ..)) = START_NEW.iter().find(|n| n.3 == cmd)
+                && let Err(e) = start_new(app, units)
+            {
+                app.set_status(e);
+            }
+        }
+        None => {}
     }
 }
 
-/// The Start page's New: remember metric or imperial for later plain News (MEASUREINIT, as
-/// AutoCAD keeps the last template), then open a new drawing in it.
-pub(crate) fn start_new(app: &mut CadApp, metric: bool) -> Result<(), String> {
+/// The Start page's New buttons: INSUNITS (4 millimetres, 5 centimetres, 6 metres, 1 inches, 2
+/// feet), the system (shown under the unit), the unit and the button's id.
+const START_NEW: [(i64, &str, &str, &str); 5] = [
+    (4, "Metric", "Millimeters", "new.metric"),
+    (5, "Metric", "Centimeters", "new.metric.cm"),
+    (6, "Metric", "Meters", "new.metric.m"),
+    (1, "Imperial", "Inches", "new.imperial"),
+    (2, "Imperial", "Feet", "new.imperial.ft"),
+];
+
+/// The INSUNITS a plain New gives (MEASUREINIT's system, in MEASUREINITUNITS when it is one of
+/// its units).
+fn default_new_units(app: &CadApp) -> i64 {
+    app.session.settings.new_drawing_units()
+}
+
+/// The Start page's New: remember the units for later plain News (MEASUREINIT and
+/// MEASUREINITUNITS, as AutoCAD keeps the last template), then open a new drawing in them.
+pub(crate) fn start_new(app: &mut CadApp, insunits: i64) -> Result<(), String> {
+    let metric = !matches!(insunits, 1 | 2);
     // New first: SETVAR needs a drawing open, and the Start page may have none.
-    app.run("new", json!({ "metric": metric }))?;
+    app.run("new", json!({ "units": insunits }))?;
     app.run("setvar", json!({ "name": "MEASUREINIT", "value": i32::from(metric) }))?;
+    app.run("setvar", json!({ "name": "MEASUREINITUNITS", "value": insunits }))?;
     app.ui.start_tab = false;
     Ok(())
 }
@@ -565,12 +609,41 @@ mod tests {
         // As the desktop app starts: on the Start page, with no drawing open.
         let mut app = CadApp::new(draftcraft_engine::Session::empty(), crate::Services::default());
         app.ui.start_tab = true;
-        start_new(&mut app, false).unwrap();
+        start_new(&mut app, 1).unwrap();
         assert_eq!(app.session.doc().unwrap().header.i64("INSUNITS", -1), 1, "imperial is inches");
         assert!(!app.session.settings.measureinit);
-        start_new(&mut app, true).unwrap();
+        assert_eq!(default_new_units(&app), 1);
+        start_new(&mut app, 4).unwrap();
         assert_eq!(app.session.doc().unwrap().header.i64("INSUNITS", -1), 4, "metric is millimeters");
         assert!(app.session.settings.measureinit, "a later plain New stays metric");
+        assert_eq!(default_new_units(&app), 4);
+    }
+
+    #[test]
+    fn the_start_page_offers_centimeters_and_a_plain_new_remembers_them() {
+        // #34: millimeters, centimeters, meters, inches and feet, each outlined when it is what
+        // New gives.
+        assert_eq!(START_NEW.map(|n| n.0), [4, 5, 6, 1, 2]);
+        let mut app = CadApp::new(draftcraft_engine::Session::empty(), crate::Services::default());
+        app.ui.start_tab = true;
+        start_new(&mut app, 5).unwrap();
+        let d = app.session.doc().unwrap();
+        assert_eq!((d.header.i64("INSUNITS", -1), d.header.i64("MEASUREMENT", -1)), (5, 1), "centimeters are metric");
+        assert_eq!(default_new_units(&app), 5);
+        app.run("new", json!({})).unwrap();
+        assert_eq!(app.session.doc().unwrap().header.i64("INSUNITS", -1), 5, "a plain New stays in centimeters");
+        start_new(&mut app, 1).unwrap();
+        start_new(&mut app, 4).unwrap();
+        assert_eq!(default_new_units(&app), 4, "back to millimeters");
+        app.run("new", json!({})).unwrap();
+        assert_eq!(app.session.doc().unwrap().header.i64("INSUNITS", -1), 4);
+        // Feet and meters are remembered the same way.
+        for units in [2, 6, 1] {
+            start_new(&mut app, units).unwrap();
+            assert_eq!(default_new_units(&app), units);
+            app.run("new", json!({})).unwrap();
+            assert_eq!(app.session.doc().unwrap().header.i64("INSUNITS", -1), units);
+        }
     }
 
     #[test]

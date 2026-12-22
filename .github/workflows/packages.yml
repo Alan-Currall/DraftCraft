@@ -34,7 +34,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Open-licensed (SIL OFL 1.1) interface fonts embedded in the build; their licences ship in the packages.
-  CRAFT_FONTS_REF: b076417b5880bd4154bd22f00695b1d28c6bea83
+  CRAFT_FONTS_REF: baf0f2ccd1745893aa6337a35141ec12a23d4fc1
 
 jobs:
   linux:
@@ -52,11 +52,11 @@ jobs:
       ARCH: ${{ matrix.arch }}
       NFPM_VERSION: 2.48.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.ref }}
       - name: Check out craft-fonts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: storytold/craft-fonts
           ref: ${{ env.CRAFT_FONTS_REF }}
@@ -87,10 +87,10 @@ jobs:
           set -euo pipefail
           export CRAFT_FONTS_DIR="$GITHUB_WORKSPACE/craft-fonts"
           export DRAFTCRAFT_BUILD_SHA="$(git rev-parse HEAD)"
-          cargo build --release --locked --target "$TARGET" -p draftcraft -p draftcraft-cli
+          cargo build --release --locked --target "$TARGET" -p draftcraft -p draftcraft-cli --features draftcraft/solids,draftcraft-cli/solids
           # draftcraft-cli's man pages and shell completions for the .deb, in a separate run so the
           # example's dev-dependencies don't change the binaries (packaging/linux/package.sh).
-          cargo build --release --locked --target "$TARGET" -p draftcraft-cli --example man-and-completions
+          cargo build --release --locked --target "$TARGET" -p draftcraft-cli --features solids --example man-and-completions
       - name: Package
         run: |
           set -euo pipefail
@@ -114,15 +114,15 @@ jobs:
           sudo apt-get install -y "./$deb"
           # The menu entry, its icon, and the file manager's DXF/DWG handler list.
           test -x /usr/bin/draftcraft
-          desktop-file-validate /usr/share/applications/dev.skryx.draftcraft.desktop
-          test -f /usr/share/icons/hicolor/256x256/apps/dev.skryx.draftcraft.png
-          test -f /usr/share/mime/packages/dev.skryx.draftcraft.xml
-          grep -E '^image/vnd\.dxf=.*dev\.skryx\.draftcraft\.desktop' /usr/share/applications/mimeinfo.cache
-          grep -E '^image/vnd\.dwg=.*dev\.skryx\.draftcraft\.desktop' /usr/share/applications/mimeinfo.cache
+          desktop-file-validate /usr/share/applications/dev.draftcraft.draftcraft.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/dev.draftcraft.draftcraft.png
+          test -f /usr/share/mime/packages/dev.draftcraft.draftcraft.xml
+          grep -E '^image/vnd\.dxf=.*dev\.draftcraft\.draftcraft\.desktop' /usr/share/applications/mimeinfo.cache
+          grep -E '^image/vnd\.dwg=.*dev\.draftcraft\.draftcraft\.desktop' /usr/share/applications/mimeinfo.cache
           draftcraft-cli --version
           sudo apt-get remove -y draftcraft
           test ! -e /usr/bin/draftcraft
-          if grep -q dev.skryx.draftcraft.desktop /usr/share/applications/mimeinfo.cache; then
+          if grep -q dev.draftcraft.draftcraft.desktop /usr/share/applications/mimeinfo.cache; then
             echo "removing the package left DraftCraft as a DXF/DWG handler" >&2
             exit 1
           fi
@@ -136,9 +136,9 @@ jobs:
             dnf install -y --setopt=install_weak_deps=False "/pkg/draftcraft-linux-$ARCH.rpm"
             test "$(rpm -q --qf "%{ARCH}" draftcraft)" = "$ARCH"
             test -x /usr/bin/draftcraft
-            test -f /usr/share/applications/dev.skryx.draftcraft.desktop
-            test -f /usr/share/mime/packages/dev.skryx.draftcraft.xml
-            test -f /usr/share/icons/hicolor/256x256/apps/dev.skryx.draftcraft.png
+            test -f /usr/share/applications/dev.draftcraft.draftcraft.desktop
+            test -f /usr/share/mime/packages/dev.draftcraft.draftcraft.xml
+            test -f /usr/share/icons/hicolor/256x256/apps/dev.draftcraft.draftcraft.png
             draftcraft-cli --version
             dnf remove -y draftcraft
             test ! -e /usr/bin/draftcraft
@@ -154,14 +154,14 @@ jobs:
             pacman -U --noconfirm /pkg/draftcraft-linux-x86_64.pkg.tar.zst
             pacman -Qi draftcraft
             test -x /usr/bin/draftcraft
-            test -f /usr/share/applications/dev.skryx.draftcraft.desktop
-            test -f /usr/share/mime/packages/dev.skryx.draftcraft.xml
-            test -f /usr/share/icons/hicolor/256x256/apps/dev.skryx.draftcraft.png
+            test -f /usr/share/applications/dev.draftcraft.draftcraft.desktop
+            test -f /usr/share/mime/packages/dev.draftcraft.draftcraft.xml
+            test -f /usr/share/icons/hicolor/256x256/apps/dev.draftcraft.draftcraft.png
             draftcraft-cli --version
             pacman -R --noconfirm draftcraft
             test ! -e /usr/bin/draftcraft
           '
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: linux-${{ matrix.arch }}
           path: dist/upload/*
@@ -177,11 +177,11 @@ jobs:
           - { arch: x64, target: x86_64-pc-windows-msvc }
           - { arch: arm64, target: aarch64-pc-windows-msvc }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.ref }}
       - name: Check out craft-fonts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: storytold/craft-fonts
           ref: ${{ env.CRAFT_FONTS_REF }}
@@ -230,6 +230,35 @@ jobs:
           cp "$stage/draftcraft-cli.exe" "$dir/draftcraft-cli.exe"
           (cd dist/zip && 7z a -tzip "../upload/draftcraft-windows-${{ matrix.arch }}.zip" DraftCraft > /dev/null)
           ls -l dist/upload
+      - name: Update over DraftCraft 2.2.2
+        # 2.2.2 and earlier used the upgrade code DraftCraft shared with CADCraft (#35). The new
+        # setup must replace such a copy (as Update Now runs it), leaving one DraftCraft, not two.
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Join-Path $env:RUNNER_TEMP 'draftcraft-2.2.2-setup.exe'
+          Invoke-WebRequest 'https://github.com/DraftCraft-DEV/DraftCraft/releases/download/v2.2.2/draftcraft-windows-x64-setup.exe' -OutFile $old
+          $p = Start-Process $old -ArgumentList @('/quiet') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installing 2.2.2 failed: $($p.ExitCode)" }
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $legacy = '{119D7D76-0167-4A9E-8F37-09DA0235F68E}'
+          $current = '{' + (Get-Content packaging/windows/install-policy.json -Raw | ConvertFrom-Json).upgradeCode + '}'
+          if (@($installer.RelatedProducts($legacy)).Count -ne 1) { throw '2.2.2 did not install' }
+          $setup = (Resolve-Path 'dist/upload/draftcraft-windows-x64-setup.exe').Path
+          $log = Join-Path $env:RUNNER_TEMP 'upgrade.log'
+          $p = Start-Process $setup -ArgumentList @('/quiet', '--scope', 'user', '/log', "`"$log`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { if (Test-Path $log) { Get-Content $log -Tail 80 }; throw "update failed: $($p.ExitCode)" }
+          $left = @($installer.RelatedProducts($legacy)).Count
+          $now = @($installer.RelatedProducts($current)).Count
+          if ($left -ne 0) { Get-Content $log -Tail 80; throw "the update left DraftCraft 2.2.2 installed beside the new one" }
+          if ($now -ne 1) { throw "expected one new DraftCraft, found $now" }
+          $exe = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\draftcraft.exe').'(default)'
+          if (-not (Test-Path $exe)) { throw "App Paths names a missing exe after the update: $exe" }
+          $msi = (Resolve-Path 'dist/release/draftcraft-*-windows-x64.msi').Path
+          $p = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          Write-Output 'the new setup replaced DraftCraft 2.2.2 and left one copy'
       - name: Install, check and uninstall the installer
         # A real install on this throwaway runner, for this account (no administrator), as a
         # double-click with the default choice does, through the setup .exe people download.
@@ -280,7 +309,7 @@ jobs:
             if ($left -and ($left.PSObject.Properties.Name -contains 'DraftCraft.Drawing')) { throw "uninstall left $ext in DraftCraft's Open with list" }
           }
           Write-Output 'installed, registered for .dxf and .dwg, and uninstalled cleanly'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-${{ matrix.arch }}
           path: dist/upload/*
@@ -298,11 +327,11 @@ jobs:
           - { arch: arm64, target: aarch64-apple-darwin, package: aarch64 }
           - { arch: x86_64, target: x86_64-apple-darwin, package: x86_64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.ref }}
       - name: Check out craft-fonts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: storytold/craft-fonts
           ref: ${{ env.CRAFT_FONTS_REF }}
@@ -350,7 +379,7 @@ jobs:
             plutil -extract "CFBundleDocumentTypes.$i.LSItemContentTypes.0" raw -o - "$plist"
             plutil -extract "UTImportedTypeDeclarations.$i.UTTypeIdentifier" raw -o - "$plist"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: macos-${{ matrix.arch }}
           path: dist/upload/*

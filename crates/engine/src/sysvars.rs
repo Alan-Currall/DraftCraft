@@ -12,6 +12,7 @@ const SESSION_VARS: &[&str] = &[
     "AUDITCTL",
     "ATTREQ",
     "OSMODE",
+    "3DOSMODE",
     "OSNAPHATCH",
     "ANNOAUTOSCALE",
     "ORTHOMODE",
@@ -45,6 +46,7 @@ const SESSION_VARS: &[&str] = &[
     "QPMODE",
     "HIGHLIGHT",
     "SELECTIONEFFECT",
+    "DEFAULTGIZMO",
     "SELECTIONPREVIEW",
     "PREVIEWEFFECT",
     "PREVIEWFILTER",
@@ -62,12 +64,15 @@ const SESSION_VARS: &[&str] = &[
     "FILEDIA",
     "PICKADD",
     "PICKDRAG",
+    "PICKAUTO",
+    "LAYERDLGMODE",
     "PICKSTYLE",
     "GRIPSIZE",
     "CURSORSIZE",
     "MAXARRAY",
     "ZOOMFACTOR",
     "MEASUREINIT",
+    "MEASUREINITUNITS",
     "LASTPOINT",
     "AREA",
     "PERIMETER",
@@ -79,11 +84,71 @@ const SESSION_VARS: &[&str] = &[
     "ISAVEBAK",
 ];
 
+/// Names `get` answers even when they are absent from the header (CETRANSPARENCY is
+/// omitted from the header while it is ByLayer) or are session/read-only status values.
+const ALWAYS_NAMED: &[&str] = &[
+    "ACADVER",
+    "ANGBASE",
+    "ANGDIR",
+    "ANNOALLVISIBLE",
+    "ATTMODE",
+    "AUNITS",
+    "AUPREC",
+    "BLOCKEDITOR",
+    "CANNOSCALE",
+    "CANNOSCALEVALUE",
+    "CECOLOR",
+    "CELTSCALE",
+    "CELTYPE",
+    "CELWEIGHT",
+    "CETRANSPARENCY",
+    "CLAYER",
+    "CMDACTIVE",
+    "CMDNAMES",
+    "CMLEADERSTYLE",
+    "CONSTRAINTINFER",
+    "CTAB",
+    "CTABLESTYLE",
+    "DBMOD",
+    "DIMSCALE",
+    "DIMSTYLE",
+    "DWGNAME",
+    "DWGPREFIX",
+    "DWGTITLED",
+    "ELEVATION",
+    "EXTMAX",
+    "EXTMIN",
+    "FILLETRAD",
+    "FILLMODE",
+    "INSBASE",
+    "INSUNITS",
+    "LTSCALE",
+    "LUNITS",
+    "LUPREC",
+    "LWDISPLAY",
+    "MEASUREMENT",
+    "MIRRTEXT",
+    "PDMODE",
+    "PDSIZE",
+    "PLATFORM",
+    "PSLTSCALE",
+    "SNAPANG",
+    "SNAPBASE",
+    "TEXTSIZE",
+    "TEXTSTYLE",
+    "THICKNESS",
+    "TILEMODE",
+    "VIEWCTR",
+    "VIEWSIZE",
+    "VIEWTWIST",
+];
+
 pub fn get(s: &Session, name: &str) -> Option<Value> {
     let n = name.trim().to_ascii_uppercase();
     let st = &s.settings;
     let v = match n.as_str() {
         "OSMODE" => json!(st.osmode),
+        "3DOSMODE" => json!(st.osmode3d),
         "OSNAPHATCH" => json!(i32::from(st.osnaphatch)),
         // AutoCAD's values: positive on, negative off (4 = every annotative object).
         "ANNOAUTOSCALE" => json!(if st.annoautoscale { 4 } else { -4 }),
@@ -110,6 +175,7 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         "DYNDIGRIP" => json!(st.dyndigrip),
         "DYNDIVIS" => json!(st.dyndivis),
         "DYNMODE" => json!(i32::from(st.dynmode)),
+        "UCSDETECT" => json!(i32::from(st.ducs)),
         "DYNPIFORMAT" => json!(i32::from(st.dynpi_cartesian)),
         "DYNPICOORDS" => json!(i32::from(st.dynpi_absolute)),
         "DYNPROMPT" => json!(i32::from(st.dynprompt)),
@@ -126,6 +192,7 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         "QPMODE" => json!(i32::from(st.qpmode)),
         "HIGHLIGHT" => json!(i32::from(st.highlight)),
         "SELECTIONEFFECT" => json!(st.selectioneffect),
+        "DEFAULTGIZMO" => json!(st.defaultgizmo),
         "SELECTIONPREVIEW" => json!(st.selectionpreview),
         "PREVIEWEFFECT" => json!(st.previeweffect),
         "PREVIEWFILTER" => json!(st.previewfilter),
@@ -143,12 +210,15 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         "FILEDIA" => json!(i32::from(st.filedia)),
         "PICKADD" => json!(i32::from(st.pickadd)),
         "PICKDRAG" => json!(i32::from(st.pickdrag) * 2),
+        "PICKAUTO" => json!(st.pickauto),
+        "LAYERDLGMODE" => json!(i32::from(st.layerdlgmode)),
         "PICKSTYLE" => json!(st.pickstyle),
         "GRIPSIZE" => json!(st.gripsize),
         "CURSORSIZE" => json!(st.cursorsize),
         "MAXARRAY" => json!(st.maxarray),
         "ZOOMFACTOR" => json!(st.zoomfactor),
         "MEASUREINIT" => json!(i32::from(st.measureinit)),
+        "MEASUREINITUNITS" => json!(st.measureinit_units),
         "LASTPOINT" => json!([s.last_point.x, s.last_point.y, 0.0]),
         "AREA" => json!(s.area),
         "PERIMETER" => json!(s.perimeter),
@@ -158,6 +228,34 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
         "CONSTRAINTINFER" => json!(i32::from(s.doc().ok()?.parametric.settings.infer)),
         // Text, as AutoCAD reads it back; the header keeps the index (and CECOLOR_RGB) for DXF.
         "CECOLOR" => json!(crate::cmd::current_color_value(s.doc().ok()?)),
+        // CETRANSPARENCY as text: BYLAYER, BYBLOCK, or a percentage 0..90.
+        "CETRANSPARENCY" => {
+            let h = &s.doc().ok()?.header;
+            if let Some(v) = h.get("CETRANSPARENCY").and_then(|v| v.as_i64()) {
+                match (v >> 24) & 0xff {
+                    1 => json!("BYBLOCK"),
+                    2 => {
+                        let alpha = u32::try_from(v & 0xff).unwrap_or(255);
+                        let opaque = (alpha * 100 + 127) / 255;
+                        json!(u32::saturating_sub(100, opaque).min(90))
+                    }
+                    _ => json!("BYLAYER"),
+                }
+            } else {
+                let t = h.str("CETRANSPARENCY", "ByLayer");
+                if t.eq_ignore_ascii_case("ByBlock") {
+                    json!("BYBLOCK")
+                } else if t.eq_ignore_ascii_case("ByLayer") {
+                    json!("BYLAYER")
+                } else {
+                    // A number string like "50" or "50%".
+                    match t.trim_end_matches('%').trim().parse::<i64>() {
+                        Ok(p) if (0..=90).contains(&p) => json!(p),
+                        _ => json!("BYLAYER"),
+                    }
+                }
+            }
+        }
         // Process-wide font substitution (profile settings, not saved in the drawing).
         "FONTALT" => json!(draftcraft_fonts::ttf::font_alt()),
         "FONTFALLBACK" => json!(draftcraft_fonts::ttf::fallback_fonts()),
@@ -186,6 +284,19 @@ pub fn get(s: &Session, name: &str) -> Option<Value> {
             json!([v.center.x, v.center.y, 0.0])
         }
         "VIEWSIZE" => json!(s.state().ok()?.view().height),
+        // The current UCS of the space commands act on (paper space has its own per layout),
+        // set by the UCS command.
+        "UCSNAME" | "UCSORG" | "UCSXDIR" | "UCSYDIR" | "WORLDUCS" => {
+            let (u, name) = s.ucs_named();
+            let p = |v: draftcraft_geom::Vec3| json!([v.x, v.y, v.z]);
+            match n.as_str() {
+                "UCSNAME" => json!(name),
+                "UCSORG" => p(u.origin),
+                "UCSXDIR" => p(u.x),
+                "UCSYDIR" => p(u.y),
+                _ => json!(i32::from(u.is_world())),
+            }
+        }
         // The view twist (DVIEW TWist), in degrees counterclockwise.
         "VIEWTWIST" => json!(s.state().ok()?.view().twist.to_degrees()),
         "EXTMIN" | "EXTMAX" => {
@@ -264,6 +375,12 @@ const READ_ONLY: &[&str] = &[
     "DISTANCE",
     "VIEWCTR",
     "VIEWSIZE",
+    "UCSDETECT",
+    "UCSNAME",
+    "UCSORG",
+    "UCSXDIR",
+    "UCSYDIR",
+    "WORLDUCS",
     "VIEWTWIST",
     "EXTMIN",
     "EXTMAX",
@@ -296,11 +413,72 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
     let bad = || EngineError::BadParams { cmd: "setvar".into(), msg: format!("invalid value for {n}") };
     let st = &mut s.settings;
     match n.as_str() {
+        "3DOSMODE" => {
+            st.osmode3d = v
+                .as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                .filter(|x| *x <= u64::from(crate::snap::mode3d::MASK))
+                .ok_or_else(bad)? as u32
+        }
         "OSMODE" => {
             st.osmode = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|x| *x <= 0x7fff).ok_or_else(bad)? as u32
         }
         // The `color` command's input: ByLayer, ByBlock, a name, an index or a true colour.
         "CECOLOR" => crate::cmd::set_current_color_value(s, v).ok_or_else(bad)?,
+        // CETRANSPARENCY: "ByLayer", "ByBlock" or 0..90 (number or "50"/"50%").
+        "CETRANSPARENCY" => {
+            let set_i = |d: &mut draftcraft_doc::Drawing, raw: i64| {
+                d.header.set_i64("CETRANSPARENCY", raw);
+                // Keep any legacy string out so DXF/DWG writes the integer code only.
+                d.header.vars.remove("CETRANSPARENCY_STR");
+            };
+            let set_text = |d: &mut draftcraft_doc::Drawing, txt: &str| {
+                // Store as integer for writing; remove any stray text form.
+                match txt {
+                    t if t.eq_ignore_ascii_case("ByLayer") => {
+                        d.header.vars.remove("CETRANSPARENCY");
+                    }
+                    t if t.eq_ignore_ascii_case("ByBlock") => set_i(d, 0x0100_0000),
+                    _ => return false,
+                }
+                true
+            };
+            let d = s.doc_mut()?;
+            match v {
+                Value::String(t) => {
+                    let t = t.trim();
+                    // Numeric text like "50" or "50%".
+                    if let Ok(p) = t.trim_end_matches('%').trim().parse::<i64>()
+                        && (0..=90).contains(&p)
+                    {
+                        let alpha = ((100 - p) * 255 / 100).clamp(0, 255);
+                        set_i(d, 0x0200_0000 | alpha);
+                        return Ok(());
+                    }
+                    if set_text(d, t) {
+                        return Ok(());
+                    }
+                    return Err(bad());
+                }
+                Value::Number(n) if n.is_i64() => {
+                    let p = n.as_i64().unwrap_or(-1);
+                    if !(0..=90).contains(&p) {
+                        return Err(bad());
+                    }
+                    let alpha = ((100 - p) * 255 / 100).clamp(0, 255);
+                    set_i(d, 0x0200_0000 | alpha);
+                }
+                Value::Number(n) => {
+                    let p = n.as_f64().unwrap_or(f64::NAN).round() as i64;
+                    if !(0..=90).contains(&p) {
+                        return Err(bad());
+                    }
+                    let alpha = ((100 - p) * 255 / 100).clamp(0, 255);
+                    set_i(d, 0x0200_0000 | alpha);
+                }
+                _ => return Err(bad()),
+            }
+        }
         "OSNAPHATCH" => st.osnaphatch = as_bool(v).ok_or_else(bad)?,
         "ANNOAUTOSCALE" => st.annoautoscale = as_i(v).filter(|i| (-4..=4).contains(i)).ok_or_else(bad)? > 0,
         // A scale of the drawing's list; ANNOAUTOSCALE adds it to the annotative objects.
@@ -335,6 +513,7 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
         "DYNDIGRIP" => st.dyndigrip = as_i(v).filter(|i| (0..=31).contains(i)).and_then(|i| u32::try_from(i).ok()).ok_or_else(bad)?,
         "DYNDIVIS" => st.dyndivis = as_i(v).filter(|i| (0..=2).contains(i)).and_then(|i| u8::try_from(i).ok()).ok_or_else(bad)?,
         "DYNMODE" => st.dynmode = as_bool(v).ok_or_else(bad)?,
+        "UCSDETECT" => st.ducs = as_bool(v).ok_or_else(bad)?,
         "DYNPIFORMAT" => st.dynpi_cartesian = as_bool(v).ok_or_else(bad)?,
         "DYNPICOORDS" => st.dynpi_absolute = as_bool(v).ok_or_else(bad)?,
         "DYNPROMPT" => st.dynprompt = as_bool(v).ok_or_else(bad)?,
@@ -356,6 +535,7 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
         "QPMODE" => st.qpmode = as_i(v).ok_or_else(bad)? > 0,
         "HIGHLIGHT" => st.highlight = as_bool(v).ok_or_else(bad)?,
         "SELECTIONEFFECT" => st.selectioneffect = small(v, 1).ok_or_else(bad)?,
+        "DEFAULTGIZMO" => st.defaultgizmo = small(v, 3).ok_or_else(bad)?,
         "SELECTIONPREVIEW" => st.selectionpreview = small(v, 3).ok_or_else(bad)?,
         "PREVIEWEFFECT" => st.previeweffect = small(v, 2).ok_or_else(bad)?,
         "PREVIEWFILTER" => st.previewfilter = small(v, 63).ok_or_else(bad)?,
@@ -373,12 +553,15 @@ pub fn set(s: &mut Session, name: &str, v: &Value) -> Result<()> {
         "FILEDIA" => st.filedia = small(v, 1).ok_or_else(bad)? == 1,
         "PICKADD" => st.pickadd = as_bool(v).ok_or_else(bad)?,
         "PICKDRAG" => st.pickdrag = as_i(v).filter(|b| matches!(b, 0 | 2)).map(|b| b == 2).ok_or_else(bad)?,
+        "PICKAUTO" => st.pickauto = small(v, 7).ok_or_else(bad)?,
+        "LAYERDLGMODE" => st.layerdlgmode = small(v, 1).ok_or_else(bad)? == 1,
         "PICKSTYLE" => st.pickstyle = as_i(v).filter(|b| (0..=3).contains(b)).and_then(|b| u8::try_from(b).ok()).ok_or_else(bad)?,
         "GRIPSIZE" => st.gripsize = as_f64(v).ok_or_else(bad)?.clamp(1.0, 255.0),
         "CURSORSIZE" => st.cursorsize = as_f64(v).ok_or_else(bad)?.clamp(1.0, 100.0),
         "MAXARRAY" => st.maxarray = as_f64(v).ok_or_else(bad)?.clamp(100.0, 10_000_000.0) as u64,
         "ZOOMFACTOR" => st.zoomfactor = as_i(v).filter(|z| (3..=100).contains(z)).ok_or_else(bad)? as u32,
         "MEASUREINIT" => st.measureinit = small(v, 1).ok_or_else(bad)? == 1,
+        "MEASUREINITUNITS" => st.measureinit_units = small(v, 6).filter(|u| matches!(u, 1 | 2 | 4..=6)).ok_or_else(bad)?,
         "FONTALT" => draftcraft_fonts::ttf::set_font_alt(v.as_str().ok_or_else(bad)?),
         "FONTFALLBACK" => draftcraft_fonts::ttf::set_fallback_fonts(v.as_str().ok_or_else(bad)?),
         "SAVETIME" => crate::autosave::set_savetime(
@@ -480,7 +663,7 @@ pub fn list(s: &Session) -> Value {
     let mut m = serde_json::Map::new();
     if let Ok(d) = s.doc() {
         for (k, v) in &d.header.vars {
-            if matches!(k.as_str(), "ANGBASE" | "SNAPUNIT" | "GRIDUNIT" | "CECOLOR") {
+            if matches!(k.as_str(), "ANGBASE" | "SNAPUNIT" | "GRIDUNIT" | "CECOLOR" | "CETRANSPARENCY") {
                 m.insert(k.clone(), get(s, k).unwrap_or(Value::Null));
             } else if !k.starts_with("DRAFTCRAFT_") {
                 m.insert(k.clone(), serde_json::to_value(v).unwrap_or(Value::Null));
@@ -496,4 +679,17 @@ pub fn list(s: &Session) -> Value {
     }
     table::list(s, &mut m);
     Value::Object(m)
+}
+
+/// Names GETVAR, SETVAR and a typed bare variable know, including those absent from the
+/// header until they are set. Used by the command-line AutoComplete list.
+pub fn known_names() -> Vec<String> {
+    let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for n in SESSION_VARS.iter().copied().chain(ALWAYS_NAMED.iter().copied()).chain(table::names()) {
+        out.insert(n.to_string());
+    }
+    for (n, _) in draftcraft_doc::DIMVARS {
+        out.insert((*n).to_string());
+    }
+    out.into_iter().collect()
 }

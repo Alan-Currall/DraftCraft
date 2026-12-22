@@ -9,7 +9,7 @@ use draftcraft_color::Color;
 use draftcraft_doc::{
     AssocSnap, Attrib, Block, Common, DimAssoc, DimKind, DimStyle, Dimension, Drawing, Entity, EntityKind, EntityStore, Gradient, Group, HAlign,
     HVal, Handle, Hatch, Insert, Layout, Leader, Line, Lineweight, LwPolyline, MLeader, MLeaderStyle, MText, PageSetup, Point, Solid, Space, Table,
-    TableStyle, Text, Transparency, VAlign, VportConfig, VportTile,
+    TableStyle, Text, Transparency, Ucs, VAlign, VportConfig, VportTile,
 };
 use draftcraft_dxf::{Tag, Version};
 use draftcraft_geom::{Bounds2, Vec2, Vec3};
@@ -43,12 +43,37 @@ struct W {
     pstyles: HashMap<String, String>,
     /// Upper-case layer name → its LAYER table record handle (group 331/341 of viewports).
     layers: HashMap<String, String>,
+    /// Upper-case UCS name → its UCS table record handle (group 345 of layouts and viewports).
+    ucss: HashMap<String, String>,
+    /// Active VPORT group-345 tags (their index in `t`) waiting for the handle of the named UCS
+    /// (upper case) they refer to, filled in after the UCS table is written.
+    vport_ucs: Vec<(usize, String)>,
     /// Persistent reactors of source geometry: the associative hatches and DIMASSOC objects
     /// that follow it (groups `{ACAD_REACTORS 330 …}`).
     reactors: HashMap<Handle, Vec<String>>,
     /// Handles at or above `next` that entities of the drawing already hold (the geometry of a
     /// dimension block kept from the file read), which new records must not get.
     taken: std::collections::HashSet<u64>,
+}
+
+/// An entity's `AcDbEntity` marker and property groups as this writer writes them (layer,
+/// linetype, colour, lineweight, linetype scale, visibility, transparency), for an entity saved as
+/// groups of its own: a 3D solid or region saved as AutoCAD's 3DSOLID or REGION (`solid_acis`).
+/// A named plot style is left out (its placeholder's handle is the writer's).
+#[cfg(feature = "solids")]
+pub(crate) fn property_groups(c: &Common) -> Vec<draftcraft_doc::RawTag> {
+    let mut w = W {
+        t: vec![Tag::s(100, "AcDbEntity")],
+        next: 0,
+        pstyles: HashMap::new(),
+        layers: HashMap::new(),
+        ucss: HashMap::new(),
+        vport_ucs: Vec::new(),
+        reactors: HashMap::new(),
+        taken: std::collections::HashSet::new(),
+    };
+    common::entity_props(&mut w, c);
+    w.t.iter().map(|t| draftcraft_doc::RawTag { code: t.code, value: t.str() }).collect()
 }
 
 impl W {
@@ -74,12 +99,20 @@ impl W {
         format!("{:X}", self.next_handle())
     }
     /// A new handle for a record the drawing doesn't hold (as [`W::h`]).
+    ///
+    /// Skips every handle an entity holds, and off the top of the range goes on at the bottom of
+    /// the reserved band above [`draftcraft_doc::HANDLE_LIMIT`] instead of repeating the last
+    /// handle: a file whose own handles sit near the top would otherwise be written with
+    /// structural records sharing one handle (#913).
     fn next_handle(&mut self) -> u64 {
-        while self.taken.remove(&self.next) {
-            self.next = self.next.saturating_add(1);
+        let step = |h: u64| h.checked_add(1).unwrap_or(draftcraft_doc::HANDLE_LIMIT);
+        let mut left = self.taken.len();
+        while left > 0 && self.taken.contains(&self.next) {
+            self.next = step(self.next);
+            left -= 1;
         }
         let h = self.next;
-        self.next = self.next.saturating_add(1);
+        self.next = step(self.next);
         h
     }
     /// A `102 {NAME` … `102 }` group of handles.
@@ -122,12 +155,23 @@ pub fn write(d: &Drawing) -> String {
 
 /// The drawing's DXF tags, declaring `version` in `$ACADVER`.
 pub fn tags(d: &Drawing, version: Version) -> Vec<Tag> {
+    #[cfg(feature = "solids")]
+    let d = &*crate::solid_acis::for_saving(d, version);
     tags_for(d, version, version, version < Version::R2004)
+}
+
+/// The drawing as R2000 ASCII DXF with every solid in its interim file form (the meshes and the
+/// record), as a solid the ACIS writer can't write is saved.
+#[cfg(all(test, feature = "solids"))]
+pub(crate) fn write_interim(d: &Drawing) -> String {
+    draftcraft_dxf::write_ascii(&tags_for(d, Version::R2000, Version::R2000, true))
 }
 
 /// The drawing's records for DraftCraft's own DWG writer ([`crate::dwg::write`]), which encodes
 /// each as the DWG object of the same meaning: the entity types are the DWG version's.
 pub(crate) fn dwg_records(d: &Drawing, dwg: Version) -> Vec<Tag> {
+    #[cfg(feature = "solids")]
+    let d = &*crate::solid_acis::for_saving(d, dwg);
     tags_for(d, Version::R2000, dwg, false)
 }
 
@@ -141,6 +185,8 @@ pub fn entity_groups(d: &Drawing, e: &Entity) -> (String, Vec<Tag>) {
         next: d.handseed.max(0x100).saturating_add(0x1000),
         pstyles: HashMap::new(),
         layers: HashMap::new(),
+        ucss: HashMap::new(),
+        vport_ucs: Vec::new(),
         reactors: HashMap::new(),
         taken: Default::default(),
     };

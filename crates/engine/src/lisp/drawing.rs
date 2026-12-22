@@ -114,10 +114,14 @@ pub fn command(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
             Value::PickSet(p) => feed(ctx.s, Input::Pick(items(p))),
             Value::Cons(_) => {
                 if let Some(p) = arg.as_point() {
-                    feed(ctx.s, Input::Point(Vec2::new(p[0], p[1])));
+                    // A routine's points are in the current UCS, as typed ones are.
+                    let w = ctx.s.input_ucs().to_wcs(Vec2::new(p[0], p[1]));
+                    feed(ctx.s, Input::Point(w));
                 } else if let Value::Ename(h) = arg.car() {
-                    // An `entsel` result: (ename point).
-                    named(ctx.s, h, arg.cdr().car().as_point().map(|p| Vec2::new(p[0], p[1])));
+                    // An `entsel` result: (ename point). The pick point is what `entsel` gave:
+                    // a UCS point, like the ones above.
+                    let frame = ctx.s.input_ucs();
+                    named(ctx.s, h, arg.cdr().car().as_point().map(|p| frame.to_wcs(Vec2::new(p[0], p[1]))));
                 } else {
                     return Err(LispError::bad_arg("command argument", arg));
                 }
@@ -179,7 +183,12 @@ fn to_json_bounded(v: &Value, depth: usize, budget: &mut u64) -> Option<serde_js
         Value::Nil => serde_json::Value::Null,
         Value::Int(i) => serde_json::json!(i),
         Value::Real(r) => serde_json::json!(r),
-        Value::Str(s) => serde_json::json!(&**s),
+        Value::Str(s) => {
+            // A string is copied whole each time it occurs: it spends the allowance by its length
+            // (one unit per 16 bytes, so about 32 MB in all), shared or not.
+            *budget = budget.checked_sub(s.len() as u64 / 16)?;
+            serde_json::json!(&**s)
+        }
         Value::Cons(_) => {
             let mut arr = Vec::new();
             for x in v.iter() {
@@ -296,12 +305,16 @@ fn groups_to_list(tags: &[Tag]) -> Vec<Value> {
     out
 }
 
+/// The most string bytes an entity list may hold (counted per occurrence, shared or not).
+const MAX_GROUP_TEXT: usize = 32 << 20;
+
 /// An association list back to DXF groups (points split into x, y, z groups). The type
 /// (`0`), the entity name (`-1`), the handle (`5`), the owner (`330`) and the layout (`410`) are
 /// left out: they aren't the entity's to set.
 fn list_to_groups(list: &Value) -> Result<(String, Vec<Tag>), LispError> {
     let mut kind = None;
     let mut tags = Vec::new();
+    let mut text_left = MAX_GROUP_TEXT;
     for item in list.iter() {
         let Value::Cons(c) = &item else { return Err(LispError::bad_arg("listp", &item)) };
         let Value::Int(code) = c.car else { return Err(LispError::bad_arg("fixnump", &c.car)) };
@@ -323,7 +336,11 @@ fn list_to_groups(list: &Value) -> Result<(String, Vec<Tag>), LispError> {
             _ => tags.push(match &v {
                 Value::Int(i) => Tag::i(code, i64::from(*i)),
                 Value::Real(r) => Tag::f(code, *r),
-                Value::Str(s) => Tag::s(code, &**s),
+                Value::Str(s) => {
+                    // Each occurrence of a shared string becomes its own copy in the tag.
+                    text_left = text_left.checked_sub(s.len()).ok_or_else(|| LispError::new("out of memory: the entity list holds too much text"))?;
+                    Tag::s(code, &**s)
+                }
                 Value::Ename(h) => Tag::s(code, h.hex()),
                 other => return Err(LispError::bad_arg("DXF group value", other)),
             }),
@@ -505,7 +522,10 @@ pub fn entmod(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     d.ensure_layer(&common.layer);
     let ok = d
         .modify_entity(h, |e| {
+            // As in AutoCAD, the xdata of an application the list doesn't give stays.
+            let kept = xdata_not_in(&e.common.xdata, &common.xdata);
             e.common = common;
+            e.common.xdata.extend(kept);
             e.kind = kind;
         })
         .is_ok();
@@ -513,6 +533,22 @@ pub fn entmod(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
         ctx.s.touch();
     }
     Ok(Flow::Value(if ok { list.clone() } else { Value::Nil }))
+}
+
+/// The applications' xdata in `old` (each whole, from its `1001` group) that `new` has none of.
+fn xdata_not_in(old: &[draftcraft_doc::RawTag], new: &[draftcraft_doc::RawTag]) -> Vec<draftcraft_doc::RawTag> {
+    let given = |app: &str| new.iter().any(|t| t.code == 1001 && t.value.trim().eq_ignore_ascii_case(app.trim()));
+    let mut keep = false;
+    let mut out = Vec::new();
+    for t in old {
+        if t.code == 1001 {
+            keep = !given(&t.value);
+        }
+        if keep {
+            out.push(t.clone());
+        }
+    }
+    out
 }
 
 /// `(entupd ename)`: redraw an entity (the canvas redraws on its own).
@@ -617,10 +653,13 @@ pub fn ssget(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
         }
         _ => (rest, None),
     };
+    // The points are UCS points, as `getpoint` and `getcorner` give them: the selection runs in
+    // the world.
+    let frame = ctx.s.input_ucs();
     let point = |i: usize| -> Result<Vec2, LispError> {
         let v = pts.get(i).ok_or_else(|| args_err(true))?;
         let p = v.as_point().ok_or_else(|| LispError::bad_arg("2D/3D point", v))?;
-        Ok(Vec2::new(p[0], p[1]))
+        Ok(frame.to_wcs(Vec2::new(p[0], p[1])))
     };
     let s = &mut *ctx.s;
     let all = |s: &Session, all_spaces: bool| -> Vec<Handle> {
@@ -1097,7 +1136,8 @@ pub fn distof(_ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
 pub fn angtof(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     arity(&a, 1, 2)?;
     let s = string(&a[0])?;
-    let mut settings = ctx.s.angle_settings();
+    // A pure string-to-angle conversion: ANGBASE and ANGDIR apply, the UCS does not.
+    let mut settings = ctx.s.angle_settings().world();
     // AUNITS 0..=4; any other units argument is an error in AutoCAD, nil here.
     match a.get(1) {
         None | Some(Value::Nil) => {}
@@ -1107,11 +1147,104 @@ pub fn angtof(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     Ok(Flow::Value(settings.direction(&s).map(Value::Real).unwrap_or_default()))
 }
 
-/// `(trans pt from to [disp])`: points are in the world system throughout (no UCS yet).
-pub fn trans(_ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
+/// A coordinate system `trans` converts from or to: its origin and axes in world coordinates.
+fn trans_system(ctx: &mut Ctx<'_>, v: &Value) -> Result<crate::ucs::UcsFrame, LispError> {
+    use crate::ucs::UcsFrame;
+    match v {
+        // 0 the WCS; 3 paper space's display system, which lines up with paper space's WCS (from
+        // or to the active layout viewport's display system, `viewport_to_paper` applies).
+        Value::Int(0 | 3) => Ok(UcsFrame::WORLD),
+        // 2 the display system: in a plan view, the WCS turned back by the view's twist (X runs
+        // right across the screen).
+        Value::Int(2) => {
+            let twist = draftcraft_geom::norm_angle(ctx.s.state().map_or(0.0, |st| st.view().twist));
+            Ok(UcsFrame::WORLD.rotated_z(-twist))
+        }
+        Value::Int(1) => Ok(ctx.s.input_ucs()),
+        // An object: its OCS. An entity of a block definition is found as `entget` finds it.
+        // LINE and POINT keep their points in world coordinates whatever their extrusion (the
+        // DXF Reference), so their system is the WCS.
+        Value::Ename(h) => {
+            let frame = |e: &Entity| match e.kind {
+                draftcraft_doc::EntityKind::Line(_) | draftcraft_doc::EntityKind::Point(_) => Some(UcsFrame::WORLD),
+                _ => ocs(e.common.extrusion),
+            };
+            let found = match ctx.s.doc().map_err(|e| LispError::new(e.to_string()))?.entity(*h) {
+                Some(e) => frame(e),
+                None => None,
+            };
+            found.ok_or_else(|| LispError::bad_arg("lentityp", v))
+        }
+        // An extrusion direction: the OCS of objects with it.
+        Value::Cons(_) => {
+            let n = v.as_point().ok_or_else(|| LispError::bad_arg("coordinate system", v))?;
+            ocs(draftcraft_geom::Vec3::new(n[0], n[1], n[2])).ok_or_else(|| LispError::bad_arg("coordinate system", v))
+        }
+        other => Err(LispError::bad_arg("coordinate system", other)),
+    }
+}
+
+/// The object coordinate system of extrusion direction `n` (the arbitrary axis algorithm of the
+/// DXF Reference): `None` for a direction with no length.
+fn ocs(n: draftcraft_geom::Vec3) -> Option<crate::ucs::UcsFrame> {
+    use draftcraft_geom::Vec3;
+    let l = n.len();
+    if !(l > 1e-12 && l.is_finite()) {
+        return None;
+    }
+    let n = n * (1.0 / l);
+    let w = if n.x.abs() < 1.0 / 64.0 && n.y.abs() < 1.0 / 64.0 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::Z };
+    let ax = w.cross(n);
+    crate::ucs::UcsFrame::new(Vec3::ZERO, ax, n.cross(ax))
+}
+
+/// `trans` between the display system (2) of the active layout viewport and paper space's
+/// display system (3): the viewport's scale, and where its view sits on the sheet. `None` for any
+/// other pair of systems, or with no active viewport (on the Model tab, or on the sheet itself,
+/// the two line up).
+fn viewport_to_paper(ctx: &Ctx<'_>, from: &Value, to: &Value, p: draftcraft_geom::Vec3, disp: bool) -> Option<draftcraft_geom::Vec3> {
+    let to_paper = match (from, to) {
+        (Value::Int(2), Value::Int(3)) => true,
+        (Value::Int(3), Value::Int(2)) => false,
+        _ => return None,
+    };
+    let (_, vp) = ctx.s.state().ok()?.active_viewport()?;
+    // Paper units per model unit; display coordinates are the world turned by the view twist, so
+    // the view centre in them is turned too.
+    let k = vp.scale();
+    let (view, sheet) = (vp.view_center.rotate(vp.view_twist()), vp.center.xy());
+    let q = if to_paper {
+        let xy = if disp { p.xy() * k } else { sheet + (p.xy() - view) * k };
+        xy.to3(p.z * k)
+    } else {
+        let xy = if disp { p.xy() / k } else { view + (p.xy() - sheet) / k };
+        xy.to3(p.z / k)
+    };
+    Some(q)
+}
+
+/// `(trans pt from to [disp])`: `pt` from coordinate system `from` to `to` (0 WCS, 1 UCS, 2 and 3
+/// display, an entity name for its OCS, or an extrusion direction); with `disp` non-nil `pt` is a
+/// displacement, which the systems' origins don't move.
+pub fn trans(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
     arity(&a, 3, 4)?;
     let p = a[0].as_point().ok_or_else(|| LispError::bad_arg("2D/3D point", &a[0]))?;
-    Ok(Flow::Value(Value::point(&p)))
+    let from = trans_system(ctx, &a[1])?;
+    let to = trans_system(ctx, &a[2])?;
+    let disp = a.get(3).is_some_and(|v| !v.is_nil());
+    let p = draftcraft_geom::Vec3::new(p[0], p[1], p[2]);
+    let q = if let Some(q) = viewport_to_paper(ctx, &a[1], &a[2], p, disp) {
+        q
+    } else if disp {
+        let w = from.x * p.x + from.y * p.y + from.z() * p.z;
+        draftcraft_geom::Vec3::new(w.dot(to.x), w.dot(to.y), w.dot(to.z()))
+    } else {
+        to.to_ucs3(from.to_wcs3(p))
+    };
+    if !q.is_finite() {
+        return Err(LispError::bad_arg("2D/3D point", &a[0]));
+    }
+    Ok(Flow::Value(Value::point(&[q.x, q.y, q.z])))
 }
 
 /// What `(load name)` reads: a file loaded through APPLOAD (the web), or one on disk, with
@@ -1126,4 +1259,28 @@ pub fn load_source(s: &Session, name: &str) -> Option<String> {
     let support =
         s.lisp_support_dir().map(|d| candidates.iter().map(|c| d.join(c).to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default();
     candidates.iter().chain(&support).find_map(super::builtins::read_text_file)
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    /// One 64 KB string occurring many times is charged by its length each time.
+    #[test]
+    fn shared_strings_spend_the_conversion_budgets() {
+        let big = Value::str(&"x".repeat(64 << 10));
+        // 600 x 64 KB is over the 32 MiB an entity list may hold; 100 x 64 KB is not.
+        let list = |n: usize| {
+            let mut items = vec![Value::cons(Value::Int(0), Value::str("TEXT"))];
+            items.extend(std::iter::repeat_n(Value::cons(Value::Int(1), big.clone()), n));
+            Value::list(items)
+        };
+        assert!(list_to_groups(&list(600)).is_err());
+        assert!(list_to_groups(&list(100)).is_ok());
+        // 1,000 x 64 KB is 4,096,000 units of the 2,000,000 SETVAR allows; 100 x 64 KB is not.
+        let mut budget = TO_JSON_BUDGET;
+        assert!(to_json_bounded(&Value::list(vec![big.clone(); 1_000]), 0, &mut budget).is_none());
+        let mut budget = TO_JSON_BUDGET;
+        assert!(to_json_bounded(&Value::list(vec![big; 100]), 0, &mut budget).is_some());
+    }
 }

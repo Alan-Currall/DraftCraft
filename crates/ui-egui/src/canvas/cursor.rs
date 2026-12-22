@@ -4,58 +4,7 @@ pub(super) fn draw_snap_marker(p: &egui::Painter, at: Pos2, hit: &SnapHit) {
     let t = Tokens::get();
     let s = crate::theme::snap_marker_half();
     let st = Stroke::new(2.0, t.snap);
-    use snap::mode;
-    match hit.mode {
-        mode::END => {
-            p.rect_stroke(Rect::from_center_size(at, vec2(2.0 * s, 2.0 * s)), 0.0, st, egui::StrokeKind::Middle);
-        }
-        mode::MID => {
-            p.add(Shape::closed_line(vec![at + vec2(0.0, -s), at + vec2(s, s * 0.8), at + vec2(-s, s * 0.8)], st));
-        }
-        mode::CEN | mode::GCEN => {
-            p.circle_stroke(at, s, st);
-        }
-        mode::QUA => {
-            p.add(Shape::closed_line(vec![at + vec2(0.0, -s), at + vec2(s, 0.0), at + vec2(0.0, s), at + vec2(-s, 0.0)], st));
-        }
-        mode::INT | mode::APP => {
-            p.line_segment([at + vec2(-s, -s), at + vec2(s, s)], st);
-            p.line_segment([at + vec2(s, -s), at + vec2(-s, s)], st);
-            if hit.mode == mode::APP {
-                p.rect_stroke(Rect::from_center_size(at, vec2(2.0 * s, 2.0 * s)), 0.0, st, egui::StrokeKind::Middle);
-            }
-        }
-        mode::PER => {
-            p.line(vec![at + vec2(-s, -s), at + vec2(-s, s), at + vec2(s, s)], st);
-            p.line(vec![at + vec2(-s, 0.0), at + vec2(0.0, 0.0), at + vec2(0.0, s)], st);
-        }
-        mode::TAN => {
-            p.circle_stroke(at, s * 0.8, st);
-            p.line_segment([at + vec2(-s, -s), at + vec2(s, -s)], st);
-        }
-        mode::NOD => {
-            p.circle_stroke(at, s, st);
-            p.line_segment([at + vec2(-s, -s), at + vec2(s, s)], st);
-            p.line_segment([at + vec2(s, -s), at + vec2(-s, s)], st);
-        }
-        mode::INS => {
-            p.line(
-                vec![
-                    at + vec2(-s, -s),
-                    at + vec2(0.0, -s),
-                    at + vec2(0.0, 0.0),
-                    at + vec2(s, 0.0),
-                    at + vec2(s, s),
-                    at + vec2(-s, s),
-                    at + vec2(-s, -s),
-                ],
-                st,
-            );
-        }
-        _ => {
-            p.line(vec![at + vec2(-s, -s), at + vec2(s, -s), at + vec2(-s, s), at + vec2(s, s), at + vec2(-s, -s)], st);
-        }
-    }
+    crate::ui_kit::snap_symbol(p, at, hit.mode, s, st);
     p.text(at + vec2(12.0, 12.0), egui::Align2::LEFT_TOP, crate::i18n::t(hit.name), crate::theme::small(), Color32::BLACK);
     let galley = p.layout_no_wrap(crate::i18n::t(hit.name).to_string(), crate::theme::small(), Color32::BLACK);
     let r = Rect::from_min_size(at + vec2(10.0, 10.0), galley.size() + vec2(6.0, 2.0));
@@ -65,7 +14,21 @@ pub(super) fn draw_snap_marker(p: &egui::Painter, at: Pos2, hit: &SnapHit) {
 
 /// Acquired tracking points (small `+`, `//` for a Parallel line), the dotted paths the cursor
 /// is on and the tooltip naming them ("Endpoint: 5.0000 < 90°").
-pub(super) fn draw_tracking(p: &egui::Painter, xf: &Xf, acquired: &[snap::tracking::Acquired], track: Option<&snap::tracking::Track>, far: f64) {
+/// The whole degrees (0–359) a tracking tooltip shows for the path `from` → `to`, measured from
+/// the current UCS's X axis at `ucs` radians.
+pub(super) fn tooltip_angle(from: Vec2, to: Vec2, ucs: f64) -> i64 {
+    ((from.angle_to(to) - ucs).to_degrees().round() as i64).rem_euclid(360)
+}
+
+/// `ucs`: the current UCS's X axis (radians), which the tooltips measure angles from.
+pub(super) fn draw_tracking(
+    p: &egui::Painter,
+    xf: &Xf,
+    acquired: &[snap::tracking::Acquired],
+    track: Option<&snap::tracking::Track>,
+    far: f64,
+    ucs: f64,
+) {
     use snap::tracking::{Acquired, PathShape};
     let t = Tokens::get();
     let st = Stroke::new(1.0, t.snap);
@@ -100,10 +63,7 @@ pub(super) fn draw_tracking(p: &egui::Painter, xf: &Xf, acquired: &[snap::tracki
             }
         };
         p.extend(Shape::dotted_line(&pts, t.snap, 6.0, 1.0));
-        let (distance, angle) = (
-            draftcraft_engine::units::format_distance(path.from.dist(tr.point), 2, 4),
-            (path.from.angle_to(tr.point).to_degrees().round() as i64).rem_euclid(360),
-        );
+        let (distance, angle) = (draftcraft_engine::units::format_distance(path.from.dist(tr.point), 2, 4), tooltip_angle(path.from, tr.point, ucs));
         tips.push(if path.name == "Polar" {
             crate::tf!("Polar: {distance} < {angle}°", distance = distance, angle = angle)
         } else {

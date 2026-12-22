@@ -9,6 +9,8 @@ use crate::CadApp;
 use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 
+/// Blocks palette.
+pub mod blocks;
 /// DesignCenter (ADCENTER).
 pub mod designcenter;
 #[cfg(test)]
@@ -27,16 +29,23 @@ pub mod toolpalettes;
 pub struct SidePalettes {
     pub design_center: designcenter::State,
     pub tool_palettes: toolpalettes::State,
+    pub blocks: blocks::State,
     pub sheet_set: sheetset::State,
 }
 
-/// Open or close DesignCenter, Tool Palettes and the Sheet Set Manager: typed or chosen without
-/// parameters (ADCENTER, TOOLPALETTES, SHEETSET and their CLOSE/HIDE commands); `ui.toolpalettes`
-/// manages the tool palettes.
+/// Open or close the on-demand palettes: typed or chosen without parameters (BLOCKSPALETTE,
+/// ADCENTER, TOOLPALETTES, SHEETSET, QUICKCALC is routed in menus) and their CLOSE/HIDE commands
+/// (BLOCKSPALETTECLOSE, ADCCLOSE, TOOLPALETTESCLOSE, SHEETSETHIDE, QCCLOSE). An open command
+/// brings a palette forward and does not toggle it closed. `ui.toolpalettes` manages the tool palettes.
 pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
     use crate::docking::{Panel, command};
     let close = |app: &mut CadApp, panel: Panel| command(app, false, &json!({ "operation": "close", "panel": panel.id() }));
     match id {
+        "ui.panel.blocks" | "blockspalette" | "blocks.palette" if params.is_null() || params.as_object().is_some_and(|o| o.is_empty()) => {
+            Some(blocks::open(app))
+        }
+        "blockspaletteclose" => Some(close(app, Panel::Blocks)),
+        "qcclose" => Some(close(app, Panel::QuickCalc)),
         "ui.toolpalettes" => Some(app.side_palettes.tool_palettes.command(params)),
         "toolpalettes" | "tp" if params.is_null() => Some(toolpalettes::open(app)),
         "toolpalettesclose" => Some(close(app, Panel::ToolPalettes)),
@@ -80,7 +89,7 @@ pub const DRAFTING: &[(&str, &[Tool], &[Tool])] = &[
         "Block",
         &[
             (Icon::BlockCreate, "block", "Create Block"),
-            (Icon::Insert, "insert", "Insert Block"),
+            (Icon::Insert, "blockspalette", "Insert Block"),
             (Icon::BlockEdit, "bedit", "Block Editor"),
             (Icon::AttDef, "attdef", "Define Attributes"),
         ],
@@ -331,8 +340,8 @@ pub const MODELING: &[(&str, &[Tool], &[Tool])] = &[
     ),
     (
         "Solid",
-        &[(Icon::Extend, "extrude", "Extrude"), (Icon::Rotate, "revolve", "Revolve")],
-        &[(Icon::Spline, "sweep", "Sweep"), (Icon::Offset, "loft", "Loft")],
+        &[(Icon::Extrude, "extrude", "Extrude"), (Icon::Revolve, "revolve", "Revolve")],
+        &[(Icon::Sweep, "sweep", "Sweep"), (Icon::Loft, "loft", "Loft"), (Icon::PressPull, "presspull", "Presspull")],
     ),
     ("Boolean", &[(Icon::Join, "union", "Union"), (Icon::Trim, "subtract", "Subtract"), (Icon::Region, "intersect", "Intersect")], &[]),
     ("View", &[(Icon::Orbit, "3dorbit", "Orbit"), (Icon::ZoomExtents, "zoom.extents", "Zoom Extents")], &[]),
@@ -363,7 +372,9 @@ pub fn right_palettes(app: &mut CadApp, ui: &mut egui::Ui) {
         return;
     }
     let t = Tokens::get();
-    egui::Panel::right("cc_palettes").exact_size(300.0).resizable(false).frame(egui::Frame::NONE.fill(t.panel)).show(ui, |ui| {
+    // Right to left, the palettes dock at the left edge, the side the reading starts from.
+    let panel = if ui.style().right_to_left { egui::Panel::left("cc_palettes") } else { egui::Panel::right("cc_palettes") };
+    panel.exact_size(300.0).resizable(false).frame(egui::Frame::NONE.fill(t.panel)).show(ui, |ui| {
         let r = ui.max_rect();
         // Palette icon tabs.
         let p = ui.painter().clone();
@@ -654,19 +665,31 @@ fn read_only(ui: &mut egui::Ui, text: &str) {
     value_box(ui, crate::i18n::t(text), false, false).on_hover_text(crate::tl!("Read-only"));
 }
 
+/// The All and My halves of the Properties header's segmented control, which ends at `right`:
+/// 35 px each, wider where a label needs it (a Tamil "All" does), so labels never overlap.
+fn segment_halves(right: f32, top: f32, all_width: f32, my_width: f32) -> (Rect, Rect) {
+    let fit = |text: f32| (text + 12.0).max(35.0);
+    let my = Rect::from_min_size(pos2(right - fit(my_width), top), vec2(fit(my_width), 18.0));
+    let all = Rect::from_min_size(pos2(my.left() - fit(all_width), top), vec2(fit(all_width), 18.0));
+    (all, my)
+}
+
 /// The Properties header: All/My, the selection-type filter and the PICKADD / Select Objects /
 /// Quick Select buttons.
 fn properties_header(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
-    let hr = section_header(ui, "Properties");
+    // In Classic the palette sits alone in its dock, whose tab (and the launcher strip beside
+    // it) already says "Properties": the row keeps its All / My control without repeating it.
+    let titled = crate::workspaces::mode(app) != crate::workspaces::Mode::Classic;
+    let hr = section_header(ui, if titled { "Properties" } else { "" });
     // All | My segmented control ("My" property sets don't exist yet).
-    let seg = Rect::from_min_size(pos2(hr.right() - 120.0, hr.top() + 4.0), vec2(70.0, 18.0));
-    ui.painter().rect_filled(seg, 3.0, t.chrome_dark);
-    let half = Rect::from_min_size(seg.min, vec2(35.0, 18.0));
-    let my = half.translate(vec2(35.0, 0.0));
+    let (all_label, my_label) = (crate::tl!("All"), crate::tl!("My"));
+    let width = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), crate::theme::small(), t.text).size().x;
+    let (half, my) = segment_halves(hr.right() - 50.0, hr.top() + 4.0, width(all_label), width(my_label));
+    ui.painter().rect_filled(half.union(my), 3.0, t.chrome_dark);
     ui.painter().rect_filled(if app.ui.properties_all { half } else { my }, 3.0, t.control);
-    ui.painter().text(half.center(), egui::Align2::CENTER_CENTER, crate::tl!("All"), crate::theme::small(), t.text);
-    ui.painter().text(my.center(), egui::Align2::CENTER_CENTER, crate::tl!("My"), crate::theme::small(), t.text_faint);
+    ui.painter().text(half.center(), egui::Align2::CENTER_CENTER, all_label, crate::theme::small(), t.text);
+    ui.painter().text(my.center(), egui::Align2::CENTER_CENTER, my_label, crate::theme::small(), t.text_faint);
     ui.interact(my, ui.scope_id().with("prop_my"), Sense::hover()).on_hover_text(crate::tl!("My properties: not available yet"));
     let sel = app.session.selection();
     let pickadd = app.session.settings.pickadd;
@@ -727,6 +750,73 @@ fn properties_header(app: &mut CadApp, ui: &mut egui::Ui) {
     if let Some(c) = start {
         app.start(c);
     }
+}
+
+/// What a height row edits: its label when the object is not annotative, its command key and value.
+struct HeightRow {
+    plain: &'static str,
+    key: &'static str,
+    value: f64,
+}
+
+type NumRow<'a> = dyn Fn(&mut egui::Ui, &str, &str, String, &mut Option<Value>, &mut Option<String>, &Vec<String>) + 'a;
+
+/// The text height rows of an object: one row, or for an annotative object its paper height and
+/// the model height it draws at in the current annotation scale.
+#[allow(clippy::too_many_arguments)]
+fn height_rows(
+    ui: &mut egui::Ui,
+    d: &draftcraft_doc::Drawing,
+    e: &draftcraft_doc::Entity,
+    row: HeightRow,
+    len: &dyn Fn(f64) -> String,
+    num: &NumRow<'_>,
+    set: &mut Option<Value>,
+    bad: &mut Option<String>,
+    ids: &Vec<String>,
+) {
+    if !draftcraft_doc::is_annotative(e) {
+        num(ui, row.plain, row.key, len(row.value), set, bad, ids);
+        return;
+    }
+    let f = match d.anno_draw(e) {
+        draftcraft_doc::AnnoDraw::Scaled(f) => f,
+        _ => d.current_anno_scale().factor(),
+    };
+    num(ui, "Paper text height", row.key, len(row.value), set, bad, ids);
+    prop_row(ui, "Model text height", |ui| read_only(ui, &len(row.value * f)));
+}
+
+/// The transparency menu of the Properties palette: ByLayer, ByBlock or a percentage (0 to 90).
+/// Returns the value to set, when one was chosen.
+fn transparency_menu(ui: &mut egui::Ui, current: &str) -> Option<Value> {
+    let mut chosen = None;
+    ui.menu_button(crate::i18n::t(current), |ui| {
+        for v in ["ByLayer", "ByBlock"] {
+            if ui.button(crate::i18n::t(v)).clicked() {
+                chosen = Some(json!(v));
+                ui.close();
+            }
+        }
+        ui.separator();
+        let tid = egui::Id::unique("cur_cetransparency");
+        let cur = current.parse::<u8>().ok();
+        let mut pct = ui.data_mut(|d| d.get_temp::<u8>(tid)).or(cur).unwrap_or(0);
+        ui.horizontal(|ui| {
+            ui.label(crate::tl!("Percent"));
+            let r = ui.add(egui::DragValue::new(&mut pct).range(0..=90).speed(0.5));
+            if r.dragged() || r.has_focus() {
+                ui.data_mut(|d| d.insert_temp(tid, pct));
+            }
+            if r.drag_stopped() || r.lost_focus() {
+                if cur != Some(pct) {
+                    chosen = Some(json!(pct));
+                }
+                ui.data_mut(|d| d.remove::<u8>(tid));
+            }
+        });
+    });
+    chosen
 }
 
 /// Properties palette: the selection's common properties, or the current defaults when nothing is selected; formats lengths per drawing units and dispatches setter commands.
@@ -822,7 +912,16 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 }
             });
         });
-        prop_row(ui, "Transparency", |ui| unavailable(ui, "ByLayer"));
+        let tr = match draftcraft_engine::sysvars::get(&app.session, "CETRANSPARENCY") {
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::String(s)) if s.eq_ignore_ascii_case("BYBLOCK") => "ByBlock".to_string(),
+            _ => "ByLayer".to_string(),
+        };
+        prop_row(ui, "Transparency", |ui| {
+            if let Some(v) = transparency_menu(ui, &tr) {
+                act("setvar", json!({ "name": "CETRANSPARENCY", "value": v }));
+            }
+        });
         prop_row(ui, "Thickness", |ui| {
             if let Some(f) = number(edit_field(ui, ui.scope_id().with("cur_thickness"), len(h.f64("THICKNESS", 0.0))), &mut bad) {
                 act("setvar", json!({ "name": "THICKNESS", "value": f }));
@@ -848,7 +947,13 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 act("tablestyle", json!({ "name": n, "current": true }));
             }
         });
-        prop_row(ui, "Annotation scale", |ui| unavailable(ui, "1:1"));
+        // The current annotation scale (CANNOSCALE), from the drawing's scale list.
+        let scale_names: Vec<String> = d.scales.iter().map(|s| s.name.clone()).collect();
+        prop_row(ui, "Annotation scale", |ui| {
+            if let Some(n) = pick_menu(ui, &d.current_anno_scale().name, scale_names) {
+                act("setvar", json!({ "name": "CANNOSCALE", "value": n }));
+            }
+        });
         prop_row(ui, "Text height", |ui| {
             if let Some(f) = number(edit_field(ui, ui.scope_id().with("cur_textsize"), len(h.f64("TEXTSIZE", 0.2))), &mut bad) {
                 act("setvar", json!({ "name": "TEXTSIZE", "value": f }));
@@ -929,6 +1034,66 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         ui.painter().text(pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::small(), t.text_dim);
     };
     group(ui, "General");
+    let mut open_objectscale_dialog = false;
+    // Annotative objects (text, MText, dimensions, multileaders, hatches, block references).
+    {
+        let ents: Vec<&draftcraft_doc::Entity> = sel.iter().filter_map(|h| d.entity(*h).map(|e| &**e)).collect();
+        if !ents.is_empty() && ents.iter().all(|e| draftcraft_doc::can_be_annotative(&e.kind)) {
+            let all = ents.iter().all(|e| draftcraft_doc::is_annotative(e));
+            let any = ents.iter().any(|e| draftcraft_doc::is_annotative(e));
+            prop_row(ui, "Annotative", |ui| {
+                let mut on = all;
+                let label = if all {
+                    "Yes"
+                } else if any {
+                    "*VARIES*"
+                } else {
+                    "No"
+                };
+                if ui.checkbox(&mut on, crate::i18n::t(label)).changed() {
+                    set = Some(json!({ "handles": ids, "annotative": on }));
+                }
+            });
+            if any {
+                // Current annotation scale when the object supports it, otherwise its default
+                // (group 290) context; a visible field and always-on [...] open the scale list.
+                let current = d.current_anno_scale().name;
+                let names: Vec<String> = ents.iter().map(|e| e.common.displayed_anno_scale(&current).unwrap_or("").to_string()).collect();
+                let shown = match names.first() {
+                    Some(v0) if names.iter().all(|x| x == v0) && !v0.is_empty() => v0.clone(),
+                    Some(v0) if names.iter().all(|x| x == v0) => String::new(),
+                    _ => "*VARIES*".to_string(),
+                };
+                prop_row(ui, "Annotative scale", |ui| {
+                    let t = Tokens::get();
+                    let w = (ui.available_width() - 10.0).max(0.0);
+                    let dots = 26.0_f32;
+                    let spacing = ui.spacing().item_spacing.x;
+                    let field_w = (w - dots - spacing).max(20.0);
+                    let (rect, field) = ui.allocate_exact_size(vec2(field_w, 20.0), Sense::click());
+                    ui.painter().rect_filled(rect, 2.0, t.control);
+                    ui.painter().text(
+                        pos2(rect.left() + 6.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        shown.as_str(),
+                        crate::theme::body(),
+                        t.text,
+                    );
+                    let (btn_rect, btn) = ui.allocate_exact_size(vec2(dots, 20.0), Sense::click());
+                    let bg = if btn.hovered() { t.control_hover } else { t.control };
+                    ui.painter().rect_filled(btn_rect, 2.0, bg);
+                    ui.painter().rect_stroke(btn_rect, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    ui.painter().text(btn_rect.center(), egui::Align2::CENTER_CENTER, "...", crate::theme::body(), t.text);
+                    let field = field.on_hover_text(crate::tl!("Add or delete annotation scales of the selected objects"));
+                    btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "..."));
+                    let btn = btn.on_hover_text(crate::tl!("Annotation Object Scale List"));
+                    if field.clicked() || btn.clicked() {
+                        open_objectscale_dialog = true;
+                    }
+                });
+            }
+        }
+    }
     prop_row(ui, "Color", |ui| {
         let width = (ui.available_width() - 10.0).max(0.0);
         if let Some(c) = crate::layers::color_button_resolved(
@@ -1087,9 +1252,22 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                         set = Some(json!({ "handles": ids, "text": s }));
                     }
                 });
-                num(ui, "Height", "height", len(tx.height), &mut set, &mut bad, &ids);
+                // LT-style paper/model height rows for annotative text.
+                height_rows(ui, d, &e, HeightRow { plain: "Height", key: "height", value: tx.height }, &len, &num, &mut set, &mut bad, &ids);
                 num(ui, "Rotation", "rotation", real(angles.shown(tx.rotation).to_degrees()), &mut set, &mut bad, &ids);
                 num(ui, "Width factor", "widthFactor", real(tx.width_factor), &mut set, &mut bad, &ids);
+                // The text's own effects (new text takes them from its style).
+                for (label, key, on) in [("Upside down", "upsideDown", tx.upside_down), ("Backwards", "backwards", tx.backwards)] {
+                    prop_row(ui, label, |ui| {
+                        let mut c = on;
+                        let label = crate::i18n::t(if on { "Yes" } else { "No" });
+                        if ui.checkbox(&mut c, label).changed() {
+                            let mut v = json!({ "handles": ids });
+                            v[key] = json!(c);
+                            set = Some(v);
+                        }
+                    });
+                }
             }
             EntityKind::MText(tx) => {
                 prop_row(ui, "Contents", |ui| {
@@ -1097,7 +1275,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                         set = Some(json!({ "handles": ids, "text": s }));
                     }
                 });
-                num(ui, "Text height", "height", len(tx.height), &mut set, &mut bad, &ids);
+                height_rows(ui, d, &e, HeightRow { plain: "Text height", key: "height", value: tx.height }, &len, &num, &mut set, &mut bad, &ids);
                 num(ui, "Defined width", "width", len(tx.width), &mut set, &mut bad, &ids);
             }
             EntityKind::LwPolyline(pl) => {
@@ -1147,7 +1325,17 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                 // The style's values with this dimension's own overrides; editing one overrides
                 // it for the selected dimensions, as AutoCAD's Properties palette does.
                 let st = d.dim_style(&dm.style).cloned().unwrap_or_default().with_overrides(&dm.overrides);
-                num(ui, "Text height", "textHeight", len(st.text_height), &mut set, &mut bad, &ids);
+                height_rows(
+                    ui,
+                    d,
+                    &e,
+                    HeightRow { plain: "Text height", key: "textHeight", value: st.text_height },
+                    &len,
+                    &num,
+                    &mut set,
+                    &mut bad,
+                    &ids,
+                );
                 num(ui, "Arrow size", "arrowSize", len(st.arrow_size), &mut set, &mut bad, &ids);
                 num(ui, "Dim scale overall", "dimScale", real(st.scale), &mut set, &mut bad, &ids);
                 prop_row(ui, "Precision", |ui| {
@@ -1156,6 +1344,11 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
                         set = Some(json!({ "handles": ids, "precision": n }));
                     }
                 });
+            }
+            EntityKind::MLeader(m) => {
+                if let Some(t) = &m.text {
+                    height_rows(ui, d, &e, HeightRow { plain: "Text height", key: "height", value: t.height }, &len, &num, &mut set, &mut bad, &ids);
+                }
             }
             EntityKind::Insert(i) => {
                 // A dynamic block reference shows its dynamic block's name, not its anonymous
@@ -1213,6 +1406,9 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         let _ = app.run("properties.set", p);
     }
     report_bad(app, bad);
+    if open_objectscale_dialog {
+        let _ = app.run("ui.objectscale.dialog", json!({}));
+    }
     if let Some(p) = custom_set {
         let _ = app.run("blocks.reference.set", p);
     }
@@ -1224,6 +1420,18 @@ mod tests {
     use crate::Services;
     use draftcraft_engine::Session;
     use egui::{Color32, Shape};
+
+    /// English keeps the 35 px halves where they were (right − 120 to right − 50); a longer label
+    /// widens its own half, leftwards, so All and My never overlap.
+    #[test]
+    fn all_my_halves_fit_their_labels() {
+        let (all, my) = segment_halves(200.0, 10.0, 14.0, 13.0);
+        assert_eq!(all, Rect::from_min_size(pos2(130.0, 10.0), vec2(35.0, 18.0)));
+        assert_eq!(my, Rect::from_min_size(pos2(165.0, 10.0), vec2(35.0, 18.0)));
+        let (all, my) = segment_halves(200.0, 10.0, 58.0, 30.0);
+        assert!(all.width() >= 58.0 + 12.0 && my.width() >= 30.0 + 12.0, "{all:?} {my:?}");
+        assert!(all.right() <= my.left() && my.right() == 200.0, "{all:?} {my:?}");
+    }
 
     fn contains_swatch(shape: &Shape, color: Color32) -> bool {
         match shape {

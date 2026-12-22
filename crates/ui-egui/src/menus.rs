@@ -7,6 +7,8 @@ use crate::CadApp;
 
 /// The top-level menus, in order.
 pub const MENUS: &[&str] = &["File", "Edit", "View", "Insert", "Format", "Tools", "Draw", "Dimension", "Modify", "Window", "Help"];
+/// The menu bar's order in the Classic workspace (the classic drafting order).
+pub const DRAFTING_MENUS: &[&str] = &["File", "Edit", "View", "Insert", "Format", "Draw", "Dimension", "Modify", "Tools", "Window", "Help"];
 
 /// File ▸ Open Recent: one `ui.recent.<n>` item per recent file, then Clear Recent Files.
 pub const OPEN_RECENT: &str = "Open Recent";
@@ -18,6 +20,8 @@ const RECENT_CLEAR: &str = "ui.recent.clear";
 /// UI-only commands: (id, label, menu path, shortcut).
 pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.spacemouse", "3D Mouse...", &["Tools", "3D Mouse..."], None),
+    #[cfg(not(target_arch = "wasm32"))]
+    ("ui.dialog.agents", "Connect AI (MCP)...", &["Tools", "Connect AI (MCP)..."], None),
     ("ui.spacemouse.calibrate", "Calibrate 3D Mouse", &[], None),
     ("ui.spacemouse.navigate", "3D Mouse Navigation", &[], None),
     ("ui.dock", "Arrange Panel", &[], None),
@@ -30,8 +34,13 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.toggle.toolsets", "Tool Sets", &[], Some("Cmd+3")),
     ("ui.panel.properties", "Properties Inspector", &["Window", "Properties Inspector"], Some("Cmd+1")),
     ("ui.panel.layers", "Layers Palette", &["Window", "Layers Palette"], None),
+    ("ui.panel.blocks", "Blocks Palette", &["Window", "Blocks Palette"], None),
+    // LT name
+    ("blockspalette", "Blocks Palette", &["Window", "Blocks Palette"], None),
+    ("blockspaletteclose", "Close Blocks Palette", &[], None),
     ("ui.toggle.quickcalc", "QuickCalc", &["Window", "QuickCalc"], Some("Cmd+8")),
     ("ui.panel.quickcalc", "QuickCalc", &[], None),
+    ("qcclose", "Close QuickCalc", &[], None),
     ("toolpalettes", "Tool Palettes", &["Tools", "Palettes", "Tool Palettes"], None),
     ("toolpalettesclose", "Close Tool Palettes", &[], None),
     ("adcclose", "Close DesignCenter", &[], None),
@@ -46,11 +55,19 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.toggle.filetabs", "File Tab", &["Window", "File Tab"], None),
     ("ui.toggle.statusbar", "Status Bar", &["Window", "Status Bar"], None),
     ("ui.toggle.cmdline", "Command Line", &["Window", "Command Line"], Some("Cmd+9")),
-    ("ui.toggle.viewcube", "ViewCube", &["View", "ViewCube", "On"], None),
-    ("ui.toggle.ucsicon", "UCS Icon", &["View", "UCS Icon", "On"], None),
+    // Show and hide as items of their own: an "On" item that toggled hid the cube or the icon
+    // when chosen while they showed.
+    ("ui.toggle.viewcube", "ViewCube", &[], None),
+    ("ui.viewcube.on", "Show ViewCube", &["View", "ViewCube", "On"], None),
+    ("ui.viewcube.off", "Hide ViewCube", &["View", "ViewCube", "Off"], None),
+    ("ui.toggle.ucsicon", "UCS Icon", &[], None),
+    ("ui.ucsicon.on", "Show UCS Icon", &["View", "UCS Icon", "On"], None),
+    ("ui.ucsicon.off", "Hide UCS Icon", &["View", "UCS Icon", "Off"], None),
+    ("ui.toggle.ucsicon.origin", "UCS Icon at Origin", &["View", "UCS Icon", "Origin"], None),
     ("ui.theme.system", "Use System Setting", &["View", "Interface Theme", "Use System Setting"], None),
     ("ui.theme.light", "Light", &["View", "Interface Theme", "Light"], None),
     ("ui.theme.dark", "Dark", &["View", "Interface Theme", "Dark"], None),
+    ("ui.theme.black", "Black", &["View", "Interface Theme", "Black"], None),
     ("ui.theme", "Interface Theme", &[], None),
     ("ui.saveformat.dxf", "DXF", &["File", "Default Save Format", "DXF"], None),
     ("ui.saveformat.dwg", "DWG", &["File", "Default Save Format", "DWG"], None),
@@ -76,7 +93,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.dialog.about", "About DraftCraft", &["Help", "About DraftCraft"], None),
     #[cfg(not(target_arch = "wasm32"))]
     ("ui.updates.check", "Check for Updates...", &["Help", "Check for Updates..."], None),
-    ("ui.dialog.commands", "Command Reference", &["Help", "DraftCraft Help"], Some("F1")),
+    ("ui.panel.help", "DraftCraft Help", &["Help", "DraftCraft Help"], Some("F1")),
+    ("ui.dialog.commands", "Command Reference", &["Help", "Command Reference"], None),
     ("ui.whatsnew", "What's New", &["Help", "What's New"], None),
     ("ui.toggle.history", "Command History", &["Window", "Command History"], Some("F2")),
     ("ui.cmdline.lines", "Command Line History Lines", &[], None),
@@ -89,6 +107,12 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     // The contextual ribbon tabs' buttons (crate::ribbon::context).
     ("ui.context.close", "Close", &[], None),
     ("ui.mtext.bold", "Bold", &[], None),
+    ("ui.mtext.field", "Field", &[], None),
+    ("ui.layout.lock", "Lock", &[], None),
+    ("ui.bedit.linear", "Linear Parameter", &[], None),
+    ("ui.bedit.point", "Point Parameter", &[], None),
+    ("ui.bedit.move", "Move Action", &[], None),
+    ("ui.bedit.stretch", "Stretch Action", &[], None),
     ("ui.mtext.italic", "Italic", &[], None),
     ("ui.mtext.underline", "Underline", &[], None),
     ("ui.mtext.overline", "Overline", &[], None),
@@ -104,6 +128,16 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.mtext.tab", "Insert tab", &[], None),
     ("ui.mtext.ok", "Close Text Editor", &[], None),
     ("ui.mtext.cancel", "Cancel", &[], None),
+    ("ui.hatch.pick", "Pick Points", &[], None),
+    ("ui.hatch.select", "Select", &[], None),
+    ("ui.hatch.remove", "Remove", &[], None),
+    ("ui.hatch.library", "Hatch Library", &[], None),
+    ("ui.hatch.dialog", "Hatch and Gradient dialog…", &[], None),
+    ("ui.hatch.origin", "Origin", &[], None),
+    ("ui.hatch.match", "Match Properties", &[], None),
+    ("ui.hatch.annotative", "Annotative", &[], None),
+    ("ui.hatch.close", "Close Hatch Creation", &[], None),
+    ("ui.hatch.cancel", "Cancel", &[], None),
     ("ui.quit", "Quit DraftCraft", &[], Some("Cmd+Q")),
     ("cui", "Customize User Interface", &["Tools", "Customize", "Interface..."], None),
     ("workspace", "Workspaces", &["Tools", "Workspaces", "Workspace Settings..."], None),
@@ -120,12 +154,15 @@ pub fn is_ui_command(id: &str) -> bool {
 
 /// Run a UI-only command. `None` if `id` isn't one.
 pub fn run_ui_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
-    crate::i18n::with_language(app.language(), || run_ui_command_inner(app, id, params))
+    crate::i18n::with_language_and_fallback(app.language(), app.fallback_related(), || run_ui_command_inner(app, id, params))
 }
 
 fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
     if let Some(result) = crate::spacemouse::route(app, id, params) {
         return Some(result);
+    }
+    if params.is_null() && open_drawing_dialog(app, id) {
+        return Some(Ok(Value::Null));
     }
     if let Some(r) = crate::xrefs::route(app, id, params) {
         return Some(r);
@@ -152,8 +189,7 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
         return Some(crate::docking::command(app, id == "ui.dock.reset", params));
     }
     if id == "ui.ribbon.returnpanels" {
-        crate::docking::close_ribbon_panels(app);
-        return Some(Ok(Value::Null));
+        return Some(crate::docking::close_ribbon_panels(app));
     }
     if matches!(id, "ui.panel.properties" | "ui.panel.layers") {
         let panel = if id == "ui.panel.properties" { "properties" } else { "layers" };
@@ -175,6 +211,10 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     if let Some(r) = crate::options::config_route(app, id, params) {
         return Some(r);
     }
+    // F1, Help ▸ DraftCraft Help and typed HELP or ? open the Help panel.
+    if id == "ui.panel.help" || (matches!(id, "help" | "?") && params.is_null()) {
+        return Some(crate::help::command(app, params));
+    }
     None
 }
 
@@ -193,7 +233,7 @@ fn run_recent_file_command(app: &mut CadApp, id: &str) -> Option<Result<Value, S
 
 fn run_preference_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
     let r = match id {
-        "ui.theme.system" | "ui.theme.light" | "ui.theme.dark" => {
+        "ui.theme.system" | "ui.theme.light" | "ui.theme.dark" | "ui.theme.black" => {
             let pref = crate::theme::ThemePref::parse(id.trim_start_matches("ui.theme.")).unwrap_or_default();
             set_theme(app, pref)
         }
@@ -201,7 +241,7 @@ fn run_preference_command(app: &mut CadApp, id: &str, params: &Value) -> Option<
         "ui.theme" => match params.get("theme").and_then(Value::as_str) {
             Some(name) => match crate::theme::ThemePref::parse(name) {
                 Some(pref) => set_theme(app, pref),
-                None => Err(format!("unknown theme \"{name}\" (system, light or dark)")),
+                None => Err(format!("unknown theme \"{name}\" (system, light, dark or black)")),
             },
             None => Ok(theme_json(app)),
         },
@@ -292,11 +332,28 @@ fn run_ui_toggle_command(app: &mut CadApp, id: &str, params: &Value) -> Option<R
         }
         "ui.toggle.viewcube" => {
             toggle(&mut app.ui.show_viewcube, params);
-            Ok(Value::Null)
+            Ok(json!({ "on": app.ui.show_viewcube }))
         }
-        "ui.toggle.ucsicon" => {
-            toggle(&mut app.ui.show_ucs_icon, params);
-            Ok(Value::Null)
+        "ui.viewcube.on" | "ui.viewcube.off" => {
+            app.ui.show_viewcube = id == "ui.viewcube.on";
+            Ok(json!({ "on": app.ui.show_viewcube }))
+        }
+        "ui.ucsicon.on" | "ui.ucsicon.off" => {
+            if app.session.doc().is_err() {
+                return Some(Err("No drawing open.".into()));
+            }
+            app.run("ucsicon", json!({ "on": id == "ui.ucsicon.on" }))
+        }
+        // UCSICON's bits, through its command: 1 shown, 2 at the UCS origin.
+        "ui.toggle.ucsicon" | "ui.toggle.ucsicon.origin" => {
+            // The icon is a setting of the drawing: with none open there is nothing to toggle.
+            if app.session.doc().is_err() {
+                return Some(Err("No drawing open.".into()));
+            }
+            let (key, bit) = if id == "ui.toggle.ucsicon" { ("on", 1) } else { ("origin", 2) };
+            let mut on = app.session.ucsicon_bits() & bit != 0;
+            toggle(&mut on, params);
+            app.run("ucsicon", json!({ key: on }))
         }
         "ui.toggle.menubar" => {
             toggle(&mut app.ui.in_window_menu, params);
@@ -320,9 +377,30 @@ fn run_language_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         return Some(Err(format!("language must be {}", crate::i18n::Preference::codes())));
     };
     app.ui.interface_language = preference;
+    // A close-call language's fallback, when given ("ru" or "en" for Ukrainian). Never asked here:
+    // automation does not open dialogs, and an unanswered language falls back to English.
+    let code = preference.resolve(&app.system_languages);
+    if let Some(f) = params.get("fallback").and_then(Value::as_str) {
+        match crate::i18n::close_call(code) {
+            Some(related) if f == related || f == "en" => {
+                app.ui.interface_fallback.insert(code.to_string(), f.to_string());
+            }
+            Some(related) => return Some(Err(format!("fallback for {code} must be {related} or en"))),
+            None => return Some(Err(format!("{code} has no fallback to choose"))),
+        }
+    }
     let shown = app.language();
-    if shown != preference.resolve(&app.system_languages) {
-        app.set_status(match preference.resolve(&app.system_languages) {
+    let wanted = preference.resolve(&app.system_languages);
+    if shown != wanted && crate::web_fonts::active() {
+        // The web build downloads the font instead of looking for an installed one.
+        if crate::web_fonts::listed(wanted) {
+            app.web_font_wait = Some(wanted);
+            app.set_status("Downloading this language's font; the interface switches to it when it arrives.");
+        } else {
+            app.set_status("The web version has no font for this language yet, so the interface stays in English.");
+        }
+    } else if shown != wanted {
+        app.set_status(match wanted {
             "ko" => {
                 "No font covers the Korean interface, so it stays in English. Install a Hangul font (Malgun Gothic or Nanum Gothic), or build with a Hang/Kore craft-fonts face."
             }
@@ -330,10 +408,29 @@ fn run_language_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
                 "No installed interface font has the Vietnamese letters, so the interface stays in English. Install one that does (Segoe UI, Arial, DejaVu Sans or Noto Sans) to use Vietnamese."
             }
             "ar" => "No Arabic font is installed, so the interface stays in English. Install one (Noto Sans Arabic, for example) to use Arabic.",
+            "ka" => "This build has no Georgian font, so the interface stays in English. Build with craft-fonts (its Geor face) to use Georgian.",
+            "ta" => "No Tamil font is installed, so the interface stays in English. Install one (Noto Sans Tamil or Lohit Tamil, for example) to use Tamil.",
+            "az" => "No installed interface font has the letter ə, so the interface stays in English. Install one that does (Segoe UI, Arial, DejaVu Sans or Noto Sans) to use Azerbaijani.",
+            "gn" => "No installed interface font has the letters ẽ and ỹ, so the interface stays in English. Install one that does (Segoe UI, Arial, DejaVu Sans or Noto Sans) to use Guarani.",
+            "he" => "No Hebrew font is installed, so the interface stays in English. Install one (Noto Sans Hebrew, for example) to use Hebrew.",
+            "hi" | "mr" | "ne" => "No Devanagari font is installed, so the interface stays in English. Install one (Nirmala UI, Noto Sans Devanagari or Lohit Devanagari, for example) to use it.",
+            "bn" => "No Bengali font is installed, so the interface stays in English. Install one (Nirmala UI, Noto Sans Bengali or Lohit Bengali, for example) to use Bengali.",
+            "te" => "No Telugu font is installed, so the interface stays in English. Install one (Nirmala UI, Noto Sans Telugu or Lohit Telugu, for example) to use Telugu.",
+            "th" => "No Thai font is installed, so the interface stays in English. Install one (Leelawadee UI, Noto Sans Thai or Loma, for example) to use Thai.",
+            "lo" => "No Lao font is installed, so the interface stays in English. Install one (Leelawadee UI, Noto Sans Lao or Phetsarath OT, for example) to use Lao.",
+            "am" => "No Ethiopic font is installed, so the interface stays in English. Install one (Ebrima, Nyala, Kefa or Noto Sans Ethiopic, for example) to use Amharic.",
+            "hy" => "No Armenian font is installed, so the interface stays in English. Install one (Segoe UI, Sylfaen, Mshtakan or Noto Sans Armenian, for example) to use Armenian.",
+            "my" => "No Myanmar font is installed, so the interface stays in English. Install one (Myanmar Text, Myanmar Sangam MN, Noto Sans Myanmar or Padauk, for example) to use Burmese.",
+            "dv" => "No Thaana font is installed, so the interface stays in English. Install one (MV Boli or Noto Sans Thaana, for example) to use Dhivehi.",
+            "km" => "No Khmer font is installed, so the interface stays in English. Install one (Khmer UI, Khmer Sangam MN or Noto Sans Khmer, for example) to use Khmer.",
+            "si" => "No Sinhala font is installed, so the interface stays in English. Install one (Nirmala UI, Iskoola Pota, Sinhala Sangam MN or Noto Sans Sinhala, for example) to use Sinhala.",
+            "fa" | "ur" | "ps" => "No installed Arabic-script font has every letter this language uses, so the interface stays in English. Install one (Noto Sans Arabic, for example) to use it.",
+            "ja" => "No Japanese font is installed, so the interface stays in English. Install one (Noto Sans CJK or IPAGothic, for example) to use Japanese.",
             _ => "No Chinese font is installed, so the interface stays in English. Install one (Noto Sans CJK, for example) to use Chinese.",
         });
     }
-    Some(Ok(json!({"interfaceLanguage": preference.code(), "shown": shown})))
+    let fallback = app.ui.interface_fallback.get(code).cloned();
+    Some(Ok(json!({"interfaceLanguage": preference.code(), "shown": shown, "fallback": fallback})))
 }
 
 fn run_close_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
@@ -358,7 +455,8 @@ fn should_pick_file_path(id: &str, params: &Value) -> bool {
 /// content asks first. `None` lets the engine save. JSON calls carry params and never get here;
 /// they report the loss in their result instead.
 fn user_qsave(app: &mut CadApp) -> Option<Result<Value, String>> {
-    if app.session.state().is_ok_and(|s| s.path.is_none()) {
+    // No file yet, or opened read-only: Save asks where to save, as Save As does.
+    if app.session.state().is_ok_and(|s| s.path.is_none() || s.read_only) {
         return run_ui_command(app, "ui.saveas", &Value::Null);
     }
     app.hold_lossy_save().then_some(Ok(Value::Null))
@@ -396,6 +494,23 @@ fn attribute_file(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<V
         return Some(Err(e.to_string()));
     }
     Some(Ok(Value::Null))
+}
+
+/// Typed, from the ribbon or a menu (no parameters): the dialogs that act on the drawing open
+/// instead of the command line: the Field dialog (which then asks where the text goes) and the
+/// Block Definition and Write Block dialogs. -BLOCK, -WBLOCK and JSON calls keep the command
+/// line and the JSON form. Returns whether one opened.
+fn open_drawing_dialog(app: &mut CadApp, id: &str) -> bool {
+    if app.session.state().is_err() {
+        return false;
+    }
+    match id {
+        "field" => crate::fielddlg::open(app, crate::fielddlg::Target::Insert),
+        "block" | "b" | "bmake" => crate::blockdlg::open_block(app),
+        "wblock" | "w" if !cfg!(target_arch = "wasm32") => crate::blockdlg::open_wblock(app),
+        _ => return false,
+    }
+    true
 }
 
 fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
@@ -474,14 +589,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             }
             Ok(Value::Null)
         }
-        "ui.saveas" | "saveas" if no_path => {
-            let title = app.session.state().map(|s| s.title.clone()).ok();
-            let name = app.ui.save_format.suggested_name(title.as_deref());
-            if let Some(p) = app.services.pick_save.as_ref().and_then(|f| f(&name)) {
-                return Some(app.session.execute("saveas", &saveas_params(&app.ui, &app.session, &p)).map_err(|e| e.to_string()));
-            }
-            Ok(Value::Null)
-        }
+        "ui.saveas" | "saveas" if no_path => return user_saveas(app, params),
         "qsave" if no_path => return user_qsave(app),
         // EXPORTPDF from the menu or typed: ask where to save the PDF (PLOT and PRINT open the Plot
         // dialog, `managers::route`). JSON calls (scripts, control channel, MCP) always carry
@@ -506,7 +614,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "export" | "exp" | "import" | "imp" | "publish" | "preview" | "pre" | "attach" | "imageattach" | "iat" | "pdfattach" | "pdfat"
-        | "pdfimport" | "etransmit" | "pointcloudattach" | "pcattach" | "pointcloud"
+        | "pdfimport" | "etransmit" | "pointcloudattach" | "pcattach" | "pointcloud" | "nc1out" | "acisin" | "acisout"
             if params.is_null() && app.session.state().is_ok() =>
         {
             return Some(crate::exchange::route(app, id));
@@ -517,19 +625,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "ui.resetpalettes" => {
-            let (menu, theme, interface_language, save_format) = (app.ui.in_window_menu, app.ui.theme, app.ui.interface_language, app.ui.save_format);
-            let (animations, save_version) = (app.ui.animations, std::mem::take(&mut app.ui.save_version));
-            let system_cursor = app.system_cursor_default;
-            app.ui = crate::UiState {
-                in_window_menu: menu,
-                theme,
-                animations,
-                interface_language,
-                save_format,
-                save_version,
-                system_cursor,
-                ..Default::default()
-            };
+            reset_palettes(app);
             Ok(Value::Null)
         }
         "ui.start" => {
@@ -558,11 +654,17 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         | "ui.dialog.blocks"
         | "ui.dialog.dsettings"
         | "ui.dialog.about"
+        | "ui.dialog.agents"
         | "ui.dialog.commands"
         | "ui.dialog.qselect"
         | "ui.dialog.parameters"
         | "ui.dialog.find" => {
             app.ui.dialog = Some(id.trim_start_matches("ui.dialog.").to_string());
+            Ok(Value::Null)
+        }
+        // Explicit open for Annotation Object Scale dialog.
+        "ui.objectscale.dialog" => {
+            let _ = crate::objscale::open(app);
             Ok(Value::Null)
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -590,6 +692,8 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             app.ui.dialog = Some("qselect".into());
             Ok(Value::Null)
         }
+        // OBJECTSCALE typed (no parameters): when annotative objects are selected, open the dialog.
+        "objectscale" if params.is_null() && crate::objscale::open(app) => Ok(Value::Null),
         "units" | "un" if params.is_null() => {
             app.ui.dialog = Some("units".into());
             Ok(Value::Null)
@@ -608,12 +712,11 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             app.ui.dialog = Some("dsettings".into());
             Ok(Value::Null)
         }
-        // Typed or from a menu (no parameters): the Hatch and Gradient dialog (HPDLGMODE 1) and the
-        // Hatch Edit dialog. -HATCH, -HATCHEDIT and JSON calls keep the command line and the JSON form.
-        "hatch" | "h" | "bh" | "gradient" | "gd" if params.is_null() && crate::hatchdlg::dialog_on(app) => {
-            crate::hatchdlg::open_create(app, matches!(id, "gradient" | "gd"));
-            Ok(Value::Null)
-        }
+        // Plain HATCH/GRADIENT (typed or from menu) now start interactive picking by default so the
+        // contextual Hatch Creation bar is shown immediately. The full dialog remains reachable
+        // from the bar's link. JSON calls keep the JSON form; -HATCH/-GRADIENT stay command-line.
+        // No early return here: let the engine start the interactive command.
+        "hatch" | "h" | "bh" | "gradient" | "gd" if params.is_null() => return None,
         // Typed or from the Tools menu: the Command Aliases dialog. JSON calls keep the JSON form.
         "aliasedit" if params.is_null() => {
             crate::aliasdlg::open(app);
@@ -631,8 +734,73 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
     Some(r)
 }
 
+/// Reset Palettes: the palettes and the panels go back as the current workspace starts, and only
+/// they do. The recent and pinned drawings stay, and so do the user's customizations (Quick Access
+/// Toolbar, ribbon tabs, toolbars, the tools split buttons and flyouts show and how split buttons
+/// behave, the colours, the workspaces) and preferences (language, theme, animations, save format
+/// and version, Connect AI, the system cursor, the Start page's view...).
+fn reset_palettes(app: &mut CadApp) {
+    let d = crate::UiState::default();
+    let ui = &mut app.ui;
+    ui.docking = d.docking;
+    ui.show_toolsets = d.show_toolsets;
+    ui.show_palettes = d.show_palettes;
+    ui.show_toolbar = d.show_toolbar;
+    ui.ribbon_tab = d.ribbon_tab;
+    ui.ribbon_minimized = d.ribbon_minimized;
+    ui.show_file_tabs = d.show_file_tabs;
+    ui.show_status_bar = d.show_status_bar;
+    ui.show_command_line = d.show_command_line;
+    ui.show_viewcube = d.show_viewcube;
+    ui.show_layer_list = d.show_layer_list;
+    ui.toolset_tab = d.toolset_tab;
+    ui.collapsed_groups = d.collapsed_groups;
+    ui.hidden_tools = d.hidden_tools;
+    ui.properties_all = d.properties_all;
+    ui.history_lines = d.history_lines;
+    // The current workspace mode's own layout and bars.
+    crate::workspaces::reset_layout(app);
+}
+
 /// SAVEAS parameters for a path picked in the Save dialog: a drawing that has no file yet is saved
 /// in the default save version; one opened from a file keeps that file's version.
+/// Save As from the menu or typed: the file dialog with the types this drawing can be saved as,
+/// then SAVEAS. A refusal is shown in a message box ([`crate::save_loss::refused`]) as well as on
+/// the command line. `params` may carry `format` ("dxf" or "dwg"), which the dialog suggests in
+/// place of the default save format: the save-loss warning's Save As... asks for DXF, the format
+/// it says keeps what the save would remove.
+fn user_saveas(app: &mut CadApp, params: &Value) -> Option<Result<Value, String>> {
+    let format = params.get("format").and_then(Value::as_str).and_then(crate::SaveFormat::parse).unwrap_or(app.ui.save_format);
+    let title = app.session.state().map(|s| s.title.clone()).ok();
+    let types = app.session.state().map(|st| draftcraft_engine::cmd::file::save_as_types(st.drawing())).unwrap_or_default();
+    let (name, types) = save_as_offer(format, title.as_deref(), types);
+    let picked = match (&app.services.pick_save_as, &app.services.pick_save) {
+        (Some(f), _) => f(&name, &types),
+        (None, Some(f)) => f(&name),
+        (None, None) => None,
+    };
+    let Some(p) = picked else { return Some(Ok(Value::Null)) };
+    let r = app.session.execute("saveas", &saveas_params(&app.ui, &app.session, &p)).map_err(|e| e.to_string());
+    if let Err(e) = &r {
+        app.save_refused = Some(e.strip_prefix("invalid parameters for `saveas`: ").unwrap_or(e).to_string());
+    }
+    Some(r)
+}
+
+/// What the Save As dialog offers for `format`: the suggested name and the file types, with
+/// `format`'s type moved first (the dialog's selected filter); the others keep their order.
+fn save_as_offer(
+    format: crate::SaveFormat,
+    title: Option<&str>,
+    mut types: Vec<(&'static str, &'static str)>,
+) -> (String, Vec<(&'static str, &'static str)>) {
+    if let Some(i) = types.iter().position(|(_, e)| e.eq_ignore_ascii_case(format.as_str())) {
+        let t = types.remove(i);
+        types.insert(0, t);
+    }
+    (format.suggested_name(title), types)
+}
+
 fn saveas_params(ui: &crate::UiState, session: &draftcraft_engine::Session, path: &str) -> Value {
     let untitled = session.state().is_ok_and(|s| s.path.is_none());
     match crate::SaveVersion::parse(&ui.save_version) {
@@ -659,7 +827,14 @@ fn theme_json(app: &CadApp) -> Value {
         crate::theme::ThemePref::System => app.shown_theme(),
         p => p.resolve(None),
     };
-    json!({ "theme": app.ui.theme.as_str(), "shown": if shown == egui::Theme::Light { "light" } else { "dark" } })
+    let shown = if shown == egui::Theme::Light {
+        "light"
+    } else if app.ui.theme.is_black() {
+        "black"
+    } else {
+        "dark"
+    };
+    json!({ "theme": app.ui.theme.as_str(), "shown": shown })
 }
 
 fn set_animations(app: &mut CadApp, pref: crate::animation::AnimationPref) -> Value {
@@ -722,7 +897,9 @@ pub fn tree(app: &CadApp) -> Vec<(String, Vec<Entry>)> {
     }
     for (id, label, menu, sc) in UI_COMMANDS {
         if !menu.is_empty() {
-            add(menu, label, id, *sc, true);
+            // The UCS icon is a setting of the drawing: off the menu's reach when none is open.
+            let enabled = !(id.starts_with("ui.toggle.ucsicon") || id.starts_with("ui.ucsicon")) || app.session.doc().is_ok();
+            add(menu, label, id, *sc, enabled);
         }
     }
     if let Some((_, file)) = out.iter_mut().find(|(m, _)| m == "File") {
@@ -825,21 +1002,37 @@ const WEB_TOP_ROW_H: f32 = 30.0;
 
 /// The menu titles (File, Edit … Help) and their menus, in `ui`. Returns the command chosen.
 pub fn menu_titles(app: &CadApp, ui: &mut egui::Ui) -> Option<String> {
-    let tree = tree(app);
+    let mut tree = tree(app);
+    if crate::workspaces::shows_toolbars(app) {
+        // Classic's classic menu bar: Draw, Dimension and Modify before Tools.
+        tree.sort_by_key(|(name, _)| DRAFTING_MENUS.iter().position(|m| m == name).unwrap_or(DRAFTING_MENUS.len()));
+    }
     let mut clicked = None;
     egui::MenuBar::new().ui(ui, |ui| {
+        // Right to left, the titles start at the right edge: File rightmost, Help leftmost.
+        if ui.style().right_to_left {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| add_titles(ui, &tree, &mut clicked));
+        } else {
+            add_titles(ui, &tree, &mut clicked);
+        }
+    });
+    clicked
+}
+
+/// The menu titles of `tree` in `ui`'s layout, each with its menu.
+fn add_titles(ui: &mut egui::Ui, tree: &[(String, Vec<Entry>)], clicked: &mut Option<String>) {
+    {
         // Titles first, so a hovered title can take over before any menu is drawn.
         let titles: Vec<egui::Response> = tree.iter().map(|(name, _)| ui.add(egui::Button::new(crate::i18n::menu(name)))).collect();
         switch_on_hover(ui.ctx(), &titles);
         for ((_, entries), title) in tree.iter().zip(&titles) {
             egui::Popup::menu(title).show(|ui| {
                 for e in entries {
-                    entry_ui(ui, e, &mut clicked);
+                    entry_ui(ui, e, clicked);
                 }
             });
         }
-    });
-    clicked
+    }
 }
 
 /// While one menu of the bar is open, pointing at another title opens that menu instead.
@@ -963,11 +1156,13 @@ pub(crate) fn builtin_shortcuts() -> Vec<(egui::KeyboardShortcut, &'static str)>
         (sc(cmd, Key::Num1), "ui.panel.properties"),
         (sc(cmd, Key::Num3), "ui.toggle.toolsets"),
         (sc(cmd, Key::Num9), "ui.toggle.cmdline"),
-        (sc(Modifiers::NONE, Key::F1), "ui.dialog.commands"),
+        (sc(Modifiers::NONE, Key::F1), "ui.panel.help"),
         (sc(Modifiers::NONE, Key::F2), "ui.toggle.history"),
         (sc(Modifiers::NONE, Key::F3), "osnap"),
+        (sc(Modifiers::NONE, Key::F4), "3dosnap"),
         (sc(Modifiers::NONE, Key::F5), "isoplane"),
         (sc(cmd, Key::E), "isoplane"),
+        (sc(Modifiers::NONE, Key::F6), "ducs"),
         (sc(Modifiers::NONE, Key::F7), "grid"),
         (sc(Modifiers::NONE, Key::F8), "ortho"),
         (sc(Modifiers::NONE, Key::F9), "snap"),
@@ -1012,7 +1207,7 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
             continue;
         }
         // Toggles run transparently (they don't cancel the active command).
-        let transparent = ["osnap", "grid", "ortho", "snap", "polar", "otrack", "dynmode", "pickstyle"].contains(&id);
+        let transparent = ["osnap", "3dosnap", "ducs", "grid", "ortho", "snap", "polar", "otrack", "dynmode", "pickstyle"].contains(&id);
         if transparent || id.starts_with("ui.") {
             run_transparent(app, id);
         } else {
@@ -1025,6 +1220,34 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    /// The menu's ViewCube and UCS Icon items: "On" shows and "Off" hides, whatever they showed
+    /// before. The "On" item used to toggle, so choosing it while the cube showed hid it.
+    #[test]
+    fn the_on_items_show_and_the_off_items_hide() {
+        let mut app = CadApp::new(Session::new(), Services::default());
+        assert!(app.ui.show_viewcube);
+        let find = |id: &str| super::UI_COMMANDS.iter().find(|c| c.0 == id).map(|c| c.2);
+        assert_eq!(find("ui.viewcube.on"), Some(&["View", "ViewCube", "On"][..]));
+        assert_eq!(find("ui.viewcube.off"), Some(&["View", "ViewCube", "Off"][..]));
+        assert_eq!(find("ui.toggle.viewcube"), Some(&[][..]), "the toggle is not a menu item");
+        for _ in 0..2 {
+            super::activate(&mut app, "ui.viewcube.on");
+            assert!(app.ui.show_viewcube, "On keeps the cube shown");
+        }
+        super::activate(&mut app, "ui.viewcube.off");
+        assert!(!app.ui.show_viewcube);
+        assert!(crate::ribbon::lit(&app, "ui.toggle.viewcube") == app.ui.show_viewcube);
+        super::activate(&mut app, "ui.viewcube.on");
+        assert!(app.ui.show_viewcube && crate::ribbon::lit(&app, "ui.toggle.viewcube"));
+        for _ in 0..2 {
+            super::activate(&mut app, "ui.ucsicon.on");
+            assert_eq!(app.session.ucsicon_bits() & 1, 1, "On keeps the UCS icon shown");
+        }
+        super::activate(&mut app, "ui.ucsicon.off");
+        assert_eq!(app.session.ucsicon_bits() & 1, 0);
+        assert!(!crate::ribbon::lit(&app, "ui.toggle.ucsicon"));
+    }
 
     use draftcraft_engine::Session;
     use draftcraft_engine::cmd::file::{IoHooks, io, set_io};
@@ -1064,6 +1287,22 @@ mod tests {
             }
         }
         Some(egui::KeyboardShortcut::new(m, egui::Key::from_name(key)?))
+    }
+
+    /// Save As puts the asked-for format's type first and names the file in it; the rest keep
+    /// their order.
+    #[test]
+    fn save_as_offer_puts_the_asked_for_format_first() {
+        use crate::SaveFormat;
+        let types = vec![("Drawing (DWG)", "dwg"), ("Drawing (DXF)", "dxf"), ("SVG", "svg")];
+        let (name, offered) = super::save_as_offer(SaveFormat::Dxf, Some("plan.dwg"), types.clone());
+        assert_eq!(name, "plan.dxf");
+        assert_eq!(offered, vec![("Drawing (DXF)", "dxf"), ("Drawing (DWG)", "dwg"), ("SVG", "svg")]);
+        let (name, offered) = super::save_as_offer(SaveFormat::Dwg, Some("plan.dxf"), types.clone());
+        assert_eq!(name, "plan.dwg");
+        assert_eq!(offered, types);
+        let (_, offered) = super::save_as_offer(SaveFormat::Dxf, None, vec![("PNG", "png")]);
+        assert_eq!(offered, vec![("PNG", "png")], "a format not offered changes nothing");
     }
 
     #[test]
