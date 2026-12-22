@@ -1,4 +1,4 @@
-use draftcraft_geom::Vec3;
+use draftcraft_geom::{Mat4, Vec3};
 
 use super::*;
 use crate::body::{BoolOp, boolean, box_solid, cone, cylinder, sphere, torus};
@@ -241,6 +241,38 @@ fn an_acis_file_gives_its_unit() {
     let sab = write_sab_bodies(&[&a]).expect("SAB");
     let (_, mm) = read_with_units(&sab).expect("read SAB");
     assert!((mm - 1.0).abs() < 1e-12, "{mm}");
+}
+
+#[test]
+/// A solid moved in a drawing in inches: AutoCAD keeps the move in a `transform` record, in inches
+/// like the points, under a header that says 25.4 mm a unit. It reads back where the move put it.
+fn a_moved_solid_in_inches_stays_where_it_was_put() {
+    let a = box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0)).expect("box");
+    let m = Mat4::translation(Vec3::new(1000.0, -50.0, 7.0));
+    let want = a.transformed(&m).and_then(|b| b.mass()).expect("moved").centroid;
+    let sat = retransform_sat(&write_sat(&a).expect("SAT"), &m).expect("SAT moved");
+    let sab = retransform_sab(&write_sab(&a).expect("SAB"), &m).expect("SAB moved");
+    // The scale is the first number of a text's third line, and a binary stream's first double.
+    let mut lines: Vec<String> = sat.lines().map(str::to_string).collect();
+    let rest: Vec<String> = lines[2].split_whitespace().skip(1).map(str::to_string).collect();
+    lines[2] = format!("25.4 {} ", rest.join(" "));
+    let double = |v: f64| [&[0x06u8][..], &v.to_le_bytes()[..]].concat();
+    let one = double(1.0);
+    let at = sab.windows(one.len()).position(|w| w == one).expect("the header's scale");
+    let mut inch_sab = sab.clone();
+    inch_sab[at..at + one.len()].copy_from_slice(&double(25.4));
+    let forms = [
+        ("SAT", sat.into_bytes(), 1.0),
+        ("SAB", sab, 1.0),
+        ("SAT in inches", (lines.join("\n") + "\n").into_bytes(), 25.4),
+        ("SAB in inches", inch_sab, 25.4),
+    ];
+    for (form, data, unit) in forms {
+        let (back, mm) = read_with_units(&data).unwrap_or_else(|e| panic!("read {form}: {e}"));
+        assert!((mm - unit).abs() < 1e-9, "{form}: {mm} mm a unit");
+        let got = back[0].mass().expect("mass").centroid;
+        assert!((got - want).len() < 1e-6, "{form}: at {got:?}, not {want:?}");
+    }
 }
 
 #[test]

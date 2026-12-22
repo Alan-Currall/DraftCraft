@@ -13,6 +13,7 @@ How to write it (see AGENTS.md):
 
 ### Fixed
 - 3D solids made of cylinders joined at an angle open instead of being left out.
+- 3D solids in drawings in inches open where AutoCAD shows them, not 25.4 times as far from the origin.
 
 ## 3.4.0
 

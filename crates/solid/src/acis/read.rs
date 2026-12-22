@@ -104,6 +104,24 @@ fn end_marker(data: &[u8], start: usize) -> Option<usize> {
 /// What the decoder multiplies a binary stream's lengths by.
 const BINARY_MM_PER_UNIT: f64 = 10.0;
 
+/// Each body's shift put on the scale of its points.
+///
+/// The decoder multiplies a `transform` record's shift by the header's scale (`header_scale`, as
+/// the decoder was given it) on top of what it multiplies the points by. AutoCAD writes 25.4
+/// there for a solid in a drawing in inches, with its points and its shift both in inches: left
+/// in, the solid comes out the right size but 25.4 times as far from the origin.
+fn unscale_shifts(value: &mut Value, header_scale: Option<f64>) {
+    let Some(by) = header_scale.filter(|s| s.is_finite() && *s > 0.0) else { return };
+    for body in value.get_mut("bodies").and_then(Value::as_array_mut).into_iter().flatten() {
+        let rows = body.get_mut("transform").and_then(Value::as_array_mut);
+        for shift in rows.into_iter().flatten().take(3).filter_map(|row| row.get_mut(3)) {
+            if let Some(v) = shift.as_f64() {
+                *shift = Value::from(v / by);
+            }
+        }
+    }
+}
+
 /// Decoded text: the neutral B-rep (as JSON) and the data's millimetres per unit.
 fn decode_text(data: &[u8]) -> Result<(Value, f64)> {
     let bytes = plain_text(data);
@@ -120,6 +138,7 @@ fn decode_text(data: &[u8]) -> Result<(Value, f64)> {
             .map_err(decode_error)?;
     let mut value = serde_json::to_value(&brep).map_err(decode_error)?;
     legacy::fill(&mut value, &records, scale);
+    unscale_shifts(&mut value, header.scale);
     Ok((value, scale))
 }
 
@@ -155,7 +174,9 @@ fn decode_binary(data: &[u8]) -> Result<(Value, f64)> {
         cadmpeg_asm::brep::DecodePurpose::Model,
     )
     .map_err(decode_error)?;
-    Ok((serde_json::to_value(&brep).map_err(decode_error)?, scale))
+    let mut value = serde_json::to_value(&brep).map_err(decode_error)?;
+    unscale_shifts(&mut value, header.metadata.scale);
+    Ok((value, scale))
 }
 
 /// A binary stream framed into its records, for editing it in place: the records, where the stream
@@ -246,8 +267,8 @@ impl Geometry {
     }
 
     /// The body's transform, from the decoded body's rows (row-major, applied to column points;
-    /// the shift in the decoder's millimetres of the binary centimetre convention). A mirroring
-    /// or flattening transform is refused.
+    /// the shift in the decoder's millimetres, as the points: [`unscale_shifts`]). A mirroring or
+    /// flattening transform is refused.
     pub(super) fn transformed(&self, rows: Option<&Value>) -> Result<Geometry> {
         match self.placed(rows)? {
             (g, None) => Ok(g),
@@ -274,7 +295,7 @@ impl Geometry {
         let det = linear[0][0] * (linear[1][1] * linear[2][2] - linear[1][2] * linear[2][1])
             - linear[0][1] * (linear[1][0] * linear[2][2] - linear[1][2] * linear[2][0])
             + linear[0][2] * (linear[1][0] * linear[2][1] - linear[1][1] * linear[2][0]);
-        let shift = [m[0][3] / BINARY_MM_PER_UNIT, m[1][3] / BINARY_MM_PER_UNIT, m[2][3] / BINARY_MM_PER_UNIT];
+        let shift = [m[0][3] / self.mm, m[1][3] / self.mm, m[2][3] / self.mm];
         if det.is_finite() && det < -1e-300 {
             // Rows of the kernel's matrix: the images of the axes (the columns of `linear`).
             let l = &linear;
