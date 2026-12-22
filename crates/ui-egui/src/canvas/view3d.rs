@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use draftcraft_color::Rgb;
 use draftcraft_doc::{Drawing, EntityKind, EntityStore, Handle, Insert, MAX_BLOCK_DEPTH, Solid3d, Space};
-use draftcraft_engine::view3d::{View3d, VisualStyle};
+use draftcraft_engine::view3d::{View3d, VisualStyle, tilted};
 use draftcraft_engine::{Input, SubObject};
 use draftcraft_geom::{Mat3, Mat4, Vec2, Vec3};
 use draftcraft_render::wire3d::{Placement, Wire3d};
@@ -110,13 +110,6 @@ fn insert_matrix(ins: &Insert, normal: Vec3, base: Vec3, col: u32, row: u32) -> 
     m.m[2][2] = ins.scale.z;
     m.m[2][3] = ins.insert.z - ins.scale.z * base.z;
     if tilted(normal) { Mat4::ocs(normal).mul(&m) } else { m }
-}
-
-/// Whether a plane with this normal is neither level nor upside down (the reader has turned a
-/// reference on an upside-down plane into the geometry it draws).
-fn tilted(normal: Vec3) -> bool {
-    let n = normal.normalized();
-    n.is_finite() && n.x.hypot(n.y) > 1e-9
 }
 
 /// Whether block `name` holds 3D solids, itself or in the blocks it references.
@@ -1989,6 +1982,63 @@ mod tests {
         for level in [Vec3::Z, Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 1.0)] {
             assert!(near(at(level, Vec3::ZERO), Vec3::new(80.0, 40.0, 10.0)));
         }
+    }
+
+    /// A mirrored block reference as the readers leave it: a normal a hair off -Z, (1e-5, 0, -1),
+    /// already turned into what it draws (the mirrored point, a negative X scale). The 3D view
+    /// mirrored it a second time (X and Z flipped) while the plan view had it right: its solid,
+    /// its edges and the plan stood up all go where the plan draws it.
+    #[test]
+    fn a_mirrored_reference_just_off_upside_down_is_where_the_plan_has_it() {
+        let mut s = draftcraft_engine::Session::new();
+        let cube = s.execute("box", &serde_json::json!({"corner1": [0, 0], "corner2": [10, 10], "height": 10})).unwrap();
+        let post = s.execute("line", &serde_json::json!({"points": [[0, 0, 0], [0, 0, 5]]})).unwrap();
+        s.execute(
+            "block",
+            &serde_json::json!({"name": "CUBE", "base": [0, 0], "handles": [cube["handle"].clone(), post["handles"][0].clone()], "keep": "delete"}),
+        )
+        .unwrap();
+        let r = s.execute("insert", &serde_json::json!({"name": "CUBE", "at": [100, 0]})).unwrap();
+        let h = Handle::parse_hex(r["handle"].as_str().unwrap()).unwrap();
+        s.doc_mut()
+            .unwrap()
+            .modify_entity(h, |e| {
+                e.common.extrusion = Vec3::new(1e-5, 0.0, -1.0);
+                if let EntityKind::Insert(ins) = &mut e.kind {
+                    ins.scale.x = -1.0;
+                }
+            })
+            .unwrap();
+        let st = s.state().unwrap();
+        let e = st.doc.space(&Space::Model).unwrap().get(h).unwrap();
+        assert!(!tilted(e.common.extrusion));
+        assert!(stood_up(&st.doc, e).is_none(), "its plan is not stood up on a plane of its own");
+        // The plan view draws it over x 90..100 and y 0..10.
+        let plan = draftcraft_doc::extent_bounds(&st.doc, e);
+        assert!((plan.min - Vec2::new(90.0, 0.0)).len() < 1e-6 && (plan.max - Vec2::new(100.0, 10.0)).len() < 1e-6, "{plan:?}");
+        let scene = Scene::build(&st.doc, (st.uid, st.revision));
+        assert_eq!(scene.solids.len(), 1);
+        let ours: Vec<Vec3> =
+            scene.tris.iter().flat_map(|t| t.p).chain(scene.segs.iter().filter(|g| g.handle == h).flat_map(|g| [g.a, g.b])).collect();
+        assert!(!scene.tris.is_empty() && ours.len() > scene.tris.len() * 3);
+        let inside = |p: &Vec3| {
+            (plan.min.x - 1e-6..=plan.max.x + 1e-6).contains(&p.x)
+                && (plan.min.y - 1e-6..=plan.max.y + 1e-6).contains(&p.y)
+                && (-1e-6..=10.0 + 1e-6).contains(&p.z)
+        };
+        assert!(ours.iter().all(inside), "{:?}", ours.iter().find(|p| !inside(p)));
+        assert!(scene.tris.iter().flat_map(|t| t.p).any(|p| (p.z - 10.0).abs() < 1e-6), "its top is up");
+        // The post at the block's base point stands up from (100, 0).
+        let post = |g: &&Seg| g.handle == h && g.solid.is_none();
+        assert!(
+            scene
+                .segs
+                .iter()
+                .filter(post)
+                .any(|g| (g.a - Vec3::new(100.0, 0.0, 0.0)).len() < 1e-6 && (g.b - Vec3::new(100.0, 0.0, 5.0)).len() < 1e-6),
+            "{:?}",
+            scene.segs.iter().filter(post).map(|g| (g.a, g.b)).collect::<Vec<_>>()
+        );
     }
 
     #[test]

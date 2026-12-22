@@ -429,6 +429,18 @@ impl View3d {
     }
 }
 
+/// Whether a plane with this normal stands at an angle to the XY plane, so that what is drawn on
+/// it (a block reference, a dimension) is kept in the plane's own coordinates and stands there in
+/// 3D. A level plane is not tilted, nor one that is no direction. Neither is an upside-down one:
+/// the DXF and DWG readers take a block reference whose normal is within 1e-3 of -Z (its x and y
+/// at most 1e-3 of its z) as mirrored, and turn it into the geometry it draws (the mirrored
+/// point, a negative X scale) while keeping the normal as read, so this follows the same rule.
+pub fn tilted(normal: Vec3) -> bool {
+    let n = normal.normalized();
+    let side = n.x.hypot(n.y);
+    n.is_finite() && side > 1e-9 && !(n.z < 0.0 && side <= 1e-3 * n.z.abs())
+}
+
 /// Every point that bounds the drawing's model space: a solid's mesh corners, and the corners
 /// of every other object's extents (on its plane). Hidden objects and frozen layers don't count, as
 /// in the plan view's extents.
@@ -457,10 +469,10 @@ fn each_point(d: &Drawing, e: &draftcraft_doc::Entity, f: &mut impl FnMut(Vec3))
             // A dimension or a block reference on a tilted plane has its extents in that
             // plane's coordinates, and stands there.
             let n = e.common.extrusion.normalized();
-            let tilted = n.is_finite() && n.x.hypot(n.y) > 1e-9;
+            let stands = tilted(n);
             let height = match &e.kind {
-                EntityKind::Dimension(dim) if tilted => Some(dim.defpt.dot(n)),
-                EntityKind::Insert(ins) if tilted => Some(ins.insert.z),
+                EntityKind::Dimension(dim) if stands => Some(dim.defpt.dot(n)),
+                EntityKind::Insert(ins) if stands => Some(ins.insert.z),
                 _ => None,
             };
             let b = draftcraft_doc::extent_bounds(d, e);
