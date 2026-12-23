@@ -175,7 +175,7 @@ fn spline_interpolates_fit_points() {
         assert!(d < 0.05, "fit point {f:?} missed by {d}");
     }
     assert!(s.eval(0.0).near(fit[0], 1e-9));
-    assert!(s.eval(1.0).near(fit[4], 1e-9));
+    assert!(s.eval(s.domain().1).near(fit[4], 1e-9));
 }
 
 #[test]
@@ -219,6 +219,18 @@ fn segment_offset() {
         panic!()
     }
     assert!(s.offset(6.0).is_none());
+}
+
+/// A polyline of many fine arcs samples at most the point budget, then draws chords.
+#[test]
+fn polyline_tessellation_is_bounded() {
+    let vertices: Vec<PolyVertex> = (0..3000).map(|i| PolyVertex { bulge: 1.0, ..PolyVertex::new(Vec2::new(f64::from(i) * 1e6, 0.0)) }).collect();
+    let pl = Polyline { vertices, closed: false };
+    let pts = pl.tessellate(1e-9);
+    assert!(pts.len() <= MAX_TESSELLATED_POINTS + 2 * 3000 + 4096, "{}", pts.len());
+    assert!(pts.len() > 3000);
+    let mut budget = 10;
+    assert!(pl.tessellate_within(1e-9, &mut budget).len() <= 4096 + 2 * 3000);
 }
 
 #[test]
@@ -363,4 +375,74 @@ fn open_polyline_centroid_ignores_last_bulge() {
     pl.vertices[2].bulge = 1.0;
     let after = pl.centroid().unwrap();
     assert!(before.near(after, 1e-9), "{before:?} -> {after:?}");
+}
+
+/// An end angle written as 2π to ten or twelve decimals (6.2831853072, as DXF and DWG files
+/// carry it) is a full turn, not a sliver: the ellipse and arc readers count on it. Upstream's
+/// storytold/cadcraft@fcf353c7 narrowed this tolerance to 1e-14 and was not taken for that reason
+/// (docs/upstream-sync/ledger.tsv).
+#[test]
+#[expect(clippy::approx_constant, reason = "The test is about 2π as files round it, so the rounded literals are the point.")]
+fn an_end_angle_written_as_two_pi_to_ten_decimals_is_a_full_turn() {
+    for end in [6.2831853072, 6.283185307180, std::f64::consts::TAU] {
+        assert!((crate::ccw_sweep(0.0, end) - std::f64::consts::TAU).abs() < 1e-12, "{end}");
+    }
+    assert!(crate::ccw_sweep(0.0, 1e-6) < 1e-5, "a real small arc stays small");
+}
+
+/// Ported from storytold/cadcraft@93e22557.
+#[test]
+fn periodic_means_the_same_derivative_where_it_closes() {
+    // AutoCAD 2024 sets group 70 bit 2 from the curve: its closed fit spline through (0,0)
+    // (4,0) (6,3) (1,4), made again without fit data, keeps it with clamped knots; with the
+    // second control point moved along the first leg (the same direction, twice as long), or
+    // across it by a fraction of its length, it drops it (accoreconsole, `entmake` + `entget`;
+    // AutoCAD drops it from 1e-11).
+    let control = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(0.9768273968569969, -0.9075163990404586),
+        Vec2::new(4.110440110427768, -0.7122257786209955),
+        Vec2::new(7.696509078097733, 3.854015801004462),
+        Vec2::new(0.3665121443407813, 5.739691001923484),
+        Vec2::new(-1.006890633809635, 0.9354464925559993),
+        Vec2::new(0.0, 0.0),
+    ];
+    let knots = vec![
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        4.0,
+        7.605551275463989,
+        12.70457078905677,
+        16.82767641467443,
+        16.82767641467443,
+        16.82767641467443,
+        16.82767641467443,
+    ];
+    let s = Spline { degree: 3, knots, control, closed: true, ..Spline::default() };
+    assert!(s.is_valid() && s.is_periodic() && !s.wraps());
+    let leg = s.control[1] - s.control[0];
+    let moved = |to: Vec2| {
+        let mut m = s.clone();
+        m.control[1] = to;
+        m
+    };
+    assert!(!moved(s.control[0] + leg * 2.0).is_periodic(), "the same direction is not enough");
+    let across = Vec2::new(-leg.y, leg.x) * 1e-7;
+    assert!(!moved(s.control[1] + across).is_periodic());
+    // The last two control points moved together: the same derivative, but the ends apart.
+    let mut apart = s.clone();
+    for c in &mut apart.control[5..] {
+        *c += Vec2::new(0.0, 1e-3);
+    }
+    assert!(!apart.is_periodic(), "the ends must meet");
+    assert!(!Spline { closed: false, ..s.clone() }.is_periodic(), "an open spline is not periodic");
+    // Control points that wrap round (unclamped knots) are periodic too.
+    let w = Spline::fit_with(
+        &[Vec2::ZERO, Vec2::new(4.0, 0.0), Vec2::new(2.0, 3.0)],
+        true,
+        crate::FitOptions { knots: crate::KnotParam::SqrtChord, ..Default::default() },
+    );
+    assert!(w.wraps() && w.is_periodic());
 }

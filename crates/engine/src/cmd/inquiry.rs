@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("dist", "Distance", run_dist)
             .menu(&["Tools", "Inquiry", "Distance"])
             .alias(&["di"])
-            .params("{p1, p2}")
+            .params("{p1, p2} -> {distance, angle, angleFromXY, dx, dy, dz (world), ucs: {angle, angleFromXY, dx, dy, dz} (in the frame typed points are read in: the current UCS, or the World UCS while the UCS is tilted; as the message), message}")
             .noundo()
             .transparent()
             .interactive(|_| Ok(Box::new(DistM::default()))),
@@ -77,6 +77,12 @@ pub fn specs() -> Vec<CommandSpec> {
     ];
     v.extend(regions::specs());
     v
+}
+
+/// [`fmt_d`] for the solids commands.
+#[cfg(feature = "solids")]
+pub(crate) fn fmt_distance(s: &Session, v: f64) -> String {
+    fmt_d(s, v)
 }
 
 /// Format a distance with the drawing's `LUNITS` and `LUPREC` (decimal units, four places by
@@ -197,11 +203,21 @@ fn angle_from_xy(d: Vec3) -> f64 {
     d.z.atan2(d.xy().len())
 }
 
-fn dist_text(s: &Session, a: Vec3, b: Vec3) -> String {
+/// The delta from `a` to `b` along the axes of the current UCS (the World UCS while that is
+/// tilted): what DIST's report shows.
+fn dist_delta(s: &Session, a: Vec3, b: Vec3) -> Vec3 {
+    let u = s.input_ucs();
+    // The difference turned onto the axes: converting each point first would subtract a far
+    // origin and round a short distance away.
     let d = b - a;
+    Vec3::new(d.dot(u.x), d.dot(u.y), d.dot(u.z()))
+}
+
+/// DIST's report: the distance, the angles and the deltas `d`, measured in the current UCS.
+fn dist_text(s: &Session, dist: f64, d: Vec3) -> String {
     format!(
         "Distance = {},  Angle in XY Plane = {},  Angle from XY Plane = {}\nDelta X = {},  Delta Y = {},   Delta Z = {}",
-        fmt_d(s, (b - a).len()),
+        fmt_d(s, dist),
         fmt_a(s, d.xy().angle()),
         fmt_a(s, angle_from_xy(d)),
         fmt_d(s, d.x),
@@ -227,6 +243,8 @@ fn run_dist(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.distance = d.len();
     s.last_point = a.xy();
+    // Top level: the world values, as ID's x, y, z are; `ucs` has what the message shows.
+    let du = dist_delta(s, a, b);
     Ok(json!({
         "distance": d.len(),
         "angle": d.xy().angle().to_degrees(),
@@ -234,18 +252,28 @@ fn run_dist(s: &mut Session, p: &Value) -> Result<Value> {
         "dx": d.x,
         "dy": d.y,
         "dz": d.z,
-        "message": dist_text(s, a, b),
+        "ucs": {
+            "angle": du.xy().angle().to_degrees(),
+            "angleFromXY": angle_from_xy(du).to_degrees(),
+            "dx": du.x,
+            "dy": du.y,
+            "dz": du.z,
+        },
+        "message": dist_text(s, d.len(), du),
     }))
 }
 
+/// ID's report: the point in the current UCS.
 fn id_text(s: &Session, a: Vec3) -> String {
-    format!("X = {}     Y = {}     Z = {}", fmt_d(s, a.x), fmt_d(s, a.y), fmt_d(s, a.z))
+    let u = s.input_ucs().to_ucs3(a);
+    format!("X = {}     Y = {}     Z = {}", fmt_d(s, u.x), fmt_d(s, u.y), fmt_d(s, u.z))
 }
 
 fn run_id(s: &mut Session, p: &Value) -> Result<Value> {
     let a = point3_req(s, "id", p, "at")?;
     s.last_point = a.xy();
-    Ok(json!({ "x": a.x, "y": a.y, "z": a.z, "message": id_text(s, a) }))
+    let u = s.input_ucs().to_ucs3(a);
+    Ok(json!({ "x": a.x, "y": a.y, "z": a.z, "ucs": [u.x, u.y, u.z], "message": id_text(s, a) }))
 }
 
 /// The Z of what is drawn at `p`: the object a pick finds there, at that point, or the current
@@ -315,7 +343,7 @@ fn face_z(c: &[Vec3; 4], p: Vec2) -> Option<f64> {
             return None;
         }
         let inside = draftcraft_geom::point_in_polygon(&[a.xy(), b.xy(), d.xy()], p);
-        inside.then(|| a.z - (n.x * (p.x - a.x) + n.y * (p.y - a.y)) / n.z)
+        inside.then_some(a.z - (n.x * (p.x - a.x) + n.y * (p.y - a.y)) / n.z)
     };
     tri(c[0], c[1], c[2]).or_else(|| if c[3] == c[2] { None } else { tri(c[0], c[2], c[3]) })
 }
@@ -349,6 +377,31 @@ fn list_text(s: &Session, h: Handle) -> String {
             ));
             let d = l.b - l.a;
             t.push_str(&format!("\n          Delta X = {},  Delta Y = {},  Delta Z = {}", fmt_d(s, d.x), fmt_d(s, d.y), fmt_d(s, d.z)));
+        }
+        EntityKind::Solid3d(so) => {
+            t.push_str(&format!(
+                "\n            {}\n              faces {}\n              edges {}\n             volume {}",
+                if so.body_entity { "ACIS body" } else { "3D solid" },
+                so.faces,
+                so.edges,
+                fmt_volume(s, so.volume)
+            ));
+            let (mut lo, mut hi) = (None::<draftcraft_geom::Vec3>, None::<draftcraft_geom::Vec3>);
+            for p in so.world_wires().flatten() {
+                lo = Some(lo.map_or(p, |l| draftcraft_geom::Vec3::new(l.x.min(p.x), l.y.min(p.y), l.z.min(p.z))));
+                hi = Some(hi.map_or(p, |h| draftcraft_geom::Vec3::new(h.x.max(p.x), h.y.max(p.y), h.z.max(p.z))));
+            }
+            if let (Some(lo), Some(hi)) = (lo, hi) {
+                t.push_str(&format!(
+                    "\n   bounding box, X={}  Y={}  Z={}\n                 X={}  Y={}  Z={}",
+                    fmt_d(s, lo.x),
+                    fmt_d(s, lo.y),
+                    fmt_d(s, lo.z),
+                    fmt_d(s, hi.x),
+                    fmt_d(s, hi.y),
+                    fmt_d(s, hi.z)
+                ));
+            }
         }
         EntityKind::Circle(c) => {
             t.push_str(&format!(
@@ -536,7 +589,7 @@ fn too_large(a: f64, per: f64) -> Option<&'static str> {
 }
 
 /// Area and perimeter of a closed object (AREA's Object option).
-pub(super) fn object_area(s: &Session, h: Handle) -> Result<(f64, f64)> {
+pub(crate) fn object_area(s: &Session, h: Handle) -> Result<(f64, f64)> {
     let d = s.doc()?;
     let e = d.entity(h).ok_or_else(|| bad("area", "no such object"))?;
     Ok(match &e.kind {
@@ -559,12 +612,17 @@ pub(super) fn object_area(s: &Session, h: Handle) -> Result<(f64, f64)> {
             (draftcraft_geom::PI * a * b, arc.arc_length_from(0.0, draftcraft_geom::TAU))
         }
         EntityKind::Hatch(hh) => {
-            // Odd parity, as drawn: a loop nested inside an odd number of other loops is an unfilled island.
-            let geoms: Vec<Polyline> = hh.loops.iter().map(|l| Polyline { vertices: l.vertices.clone(), closed: true }).collect();
-            let polys: Vec<Vec<Vec2>> = geoms.iter().map(|g| g.tessellate(1e-3)).collect();
+            // Odd parity, as drawn: a loop nested inside an odd number of other loops is an unfilled
+            // island. The loops the fill keeps (a repeated loop once; an outer loop and an island
+            // that are the same boundary cancel), each measured exactly with its arcs.
+            let kept = draftcraft_render::hatch_fill_loop_indices(hh, 1e-3);
+            let geoms: Vec<Polyline> =
+                kept.iter().filter_map(|(i, _)| hh.loops.get(*i)).map(|l| Polyline { vertices: l.vertices.clone(), closed: true }).collect();
+            let polys: Vec<Vec<Vec2>> = kept.into_iter().map(|(_, p)| p).collect();
             let mut total = (0.0, 0.0);
             for (i, g) in geoms.iter().enumerate() {
-                let probe = polys.get(i).and_then(|p| p.first().copied());
+                // As the fill tests nesting: an edge's middle (a vertex may touch the loop around).
+                let probe = polys.get(i).and_then(|p| draftcraft_render::hatch_loop_probe(p));
                 let depth =
                     probe.map_or(0, |pt| polys.iter().enumerate().filter(|(j, q)| *j != i && draftcraft_geom::point_in_polygon(q, pt)).count());
                 total.0 += if depth % 2 == 0 { g.area().abs() } else { -g.area().abs() };
@@ -950,7 +1008,7 @@ impl Interactive for DistM {
                     s.last_point = first;
                     return Err(bad("dist", "the distance is too large"));
                 }
-                let t = dist_text(s, a, b);
+                let t = dist_text(s, (b - a).len(), dist_delta(s, a, b));
                 for l in t.lines() {
                     s.echo(l.to_string());
                 }

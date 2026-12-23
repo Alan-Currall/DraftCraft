@@ -2,7 +2,7 @@ use super::common::T;
 use super::objects::MAX_OBJECTS;
 use super::{
     Color, DashElement, DimStyle, Drawing, HVal, HashMap, Layer, Linetype, Lineweight, NamedView, Rgb, Rx, Tag, TextStyle, Ucs, Vec2, Vec3,
-    VportConfig, VportTile, records,
+    VportConfig, VportTile, record_slices,
 };
 use draftcraft_fonts::windows::windows_font;
 
@@ -74,7 +74,7 @@ fn style_font(tags: &[Tag], file: String) -> String {
     let face = crate::dxf_ext::xdata(tags, "ACAD").iter().find(|t| t.code == 1000).map(|t| t.str().trim().to_string());
     let x = crate::dxf_ext::xdata(tags, crate::dxf_ext::APP);
     let own = x.windows(2).find_map(|w| match w {
-        [m, n] if m.code == 1000 && m.str() == "FONT" && n.code == 1000 => Some(n.str()),
+        [m, n] if m.code == 1000 && m.str_ref() == Some("FONT") && n.code == 1000 => Some(n.str()),
         _ => None,
     });
     style_font_of(file, face, own)
@@ -98,7 +98,7 @@ pub(crate) fn style_font_of(file: String, acad_face: Option<String>, own: Option
 
 /// Load symbol tables and resolve handle references, indexing layer names for case-insensitive updates.
 pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
-    let recs = records(tags);
+    let recs = record_slices(tags);
     // STYLE handle → name, or the shape file of an unnamed shape style (linetype elements).
     let ltype_styles: HashMap<String, String> = recs
         .iter()
@@ -121,9 +121,11 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
     let mut layer_index: HashMap<String, usize> = d.layers.iter().enumerate().map(|(i, l)| (l.name.to_ascii_lowercase(), i)).collect();
     // The same for linetypes (first definition wins) and text styles (last definition wins).
     let mut linetype_names: std::collections::HashSet<String> = d.linetypes.iter().map(|l| l.name.to_ascii_lowercase()).collect();
+    // The drawing's own linetypes the file names too (Continuous): they take the file's spelling.
+    let mut own_linetypes = linetype_names.clone();
     let mut style_index: HashMap<String, usize> = d.text_styles.iter().enumerate().map(|(i, s)| (s.name.to_ascii_lowercase(), i)).collect();
     for (kind, tg) in recs {
-        let t = T(&tg);
+        let t = T(tg);
         match kind.as_str() {
             "LAYER" => {
                 let name = t.s(2).unwrap_or_default();
@@ -150,11 +152,11 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                 if let Some(n) = t.s(390).and_then(|h| rx.pstyles.get(&h.trim().to_ascii_uppercase())) {
                     l.plot_style = n.clone();
                 }
-                let alpha = crate::dxf_ext::xdata(&tg, crate::dxf_ext::LAYER_TRANSPARENCY_APP).iter().find(|x| x.code == 1071);
+                let alpha = crate::dxf_ext::xdata(tg, crate::dxf_ext::LAYER_TRANSPARENCY_APP).iter().find(|x| x.code == 1071);
                 if let Some(pct) = alpha.and_then(|x| crate::dxf_ext::transparency_from_dxf(x.i64())) {
                     l.transparency = pct;
                 }
-                if let Some(desc) = crate::dxf_ext::xdata(&tg, crate::dxf_ext::LAYER_DESCRIPTION_APP).iter().filter(|x| x.code == 1000).nth(1) {
+                if let Some(desc) = crate::dxf_ext::xdata(tg, crate::dxf_ext::LAYER_DESCRIPTION_APP).iter().filter(|x| x.code == 1000).nth(1) {
                     l.description = desc.str();
                 }
                 match layer_index.get(&name.to_ascii_lowercase()) {
@@ -171,13 +173,17 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
             }
             "LTYPE" => {
                 let name = t.s(2).unwrap_or_default();
+                crate::own_linetype_spelling(d, &mut own_linetypes, &name);
+                rx.name_linetype(&name);
                 if name.is_empty() || linetype_names.contains(&name.to_ascii_lowercase()) || d.linetypes.len() >= MAX_OBJECTS {
                     continue;
                 }
                 linetype_names.insert(name.to_ascii_lowercase());
                 let degrees = !draftcraft_file
-                    || crate::dxf_ext::xdata(&tg, crate::dxf_ext::APP).iter().any(|x| x.code == 1000 && x.str() == crate::dxf_ext::LTYPE_DEGREES);
-                let pattern = ltype_pattern(&tg, &ltype_styles, degrees);
+                    || crate::dxf_ext::xdata(tg, crate::dxf_ext::APP)
+                        .iter()
+                        .any(|x| x.code == 1000 && x.str_ref() == Some(crate::dxf_ext::LTYPE_DEGREES));
+                let pattern = ltype_pattern(tg, &ltype_styles, degrees);
                 d.linetypes.push(Linetype { name, description: t.s(3).unwrap_or_default(), pattern });
             }
             "STYLE" => {
@@ -189,7 +195,7 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                 let gen_flags = t.i(71).unwrap_or(0);
                 let st = TextStyle {
                     name: name.clone(),
-                    font: style_font(&tg, t.s(3).unwrap_or_default()),
+                    font: style_font(tg, t.s(3).unwrap_or_default()),
                     big_font: t.s(4).unwrap_or_default(),
                     height: t.fd(40, 0.0),
                     width_factor: t.fd(41, 1.0),
@@ -197,7 +203,7 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                     backwards: gen_flags & 2 != 0,
                     upside_down: gen_flags & 4 != 0,
                     vertical: t.i(70).unwrap_or(0) & 4 != 0,
-                    annotative: annotative(&tg),
+                    annotative: annotative(tg),
                 };
                 match style_index.get(&name.to_ascii_lowercase()).and_then(|&i| d.text_styles.get_mut(i)) {
                     Some(x) => *x = st,
@@ -225,6 +231,7 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                 {
                     d.header.set("SNAPBASE", HVal::Point(Vec3::new(x, y, 0.0)));
                 }
+                ucsicon(d, &t);
                 if let Some(a) = t.f(50).filter(|a| a.is_finite()) {
                     d.header.set_f64("SNAPANG", a);
                 }
@@ -241,9 +248,13 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                 if !(center.x.is_finite() && center.y.is_finite()) {
                     continue;
                 }
-                let x = crate::dxf_ext::xdata(&tg, crate::dxf_ext::APP);
+                let x = crate::dxf_ext::xdata(tg, crate::dxf_ext::APP);
                 let field = |key: &str| {
-                    x.iter().position(|t| t.code == 1000 && t.str() == key).and_then(|i| x.get(i + 1)).filter(|t| t.code == 1000).map(Tag::str)
+                    x.iter()
+                        .position(|t| t.code == 1000 && t.str_ref() == Some(key))
+                        .and_then(|i| x.get(i + 1))
+                        .filter(|t| t.code == 1000)
+                        .map(Tag::str)
                 };
                 // 70 bit 1: a paper space view; its layout is DraftCraft xdata.
                 let layout = (t.i(70).unwrap_or(0) & 1 != 0).then(|| field("LAYOUT").unwrap_or_default());
@@ -285,8 +296,8 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                         fields.insert(field.to_string(), v);
                     }
                 }
-                fields.extend(crate::dxf_ext::read_newer_dimvars(&tg, &rx.styles, &rx.brs, &rx.ltypes));
-                let mut st = DimStyle { name: name.clone(), annotative: annotative(&tg), ..DimStyle::default() };
+                fields.extend(crate::dxf_ext::read_newer_dimvars(tg, &rx.styles, &rx.brs, &rx.ltypes));
+                let mut st = DimStyle { name: name.clone(), annotative: annotative(tg), ..DimStyle::default() };
                 st.apply_fields(&fields);
                 match d.dim_styles.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&name)) {
                     Some(x) => *x = st,
@@ -298,11 +309,11 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
         }
     }
     // One *Active viewport is no tiling: the view is the editor's (it zooms to the extents),
-    // kept only for its view twist (see `draftcraft_engine::DocState`).
-    d.vports.retain(|c| c.tiles.len() > usize::from(c.is_active()) || c.tiles.first().is_some_and(|t| t.twist != 0.0));
+    // kept only for its view twist (see `draftcraft_engine::DocState`) or its 3D view.
+    d.vports.retain(|c| c.tiles.len() > usize::from(c.is_active()) || c.tiles.first().is_some_and(|t| t.twist != 0.0 || t.view3d.is_some()));
 }
 
-fn index_table_handles(recs: &[(String, Vec<Tag>)], rx: &mut Rx) {
+fn index_table_handles(recs: &[(String, &[Tag])], rx: &mut Rx) {
     for (kind, tags) in recs {
         let table = T(tags);
         let (Some(handle), Some(name)) = (table.s(5), table.s(2)) else { continue };
@@ -312,7 +323,7 @@ fn index_table_handles(recs: &[(String, Vec<Tag>)], rx: &mut Rx) {
             }
             "BLOCK_RECORD" => {
                 let units = table.i(70).and_then(|units| u8::try_from(units).ok()).unwrap_or(0);
-                rx.block_props.insert(name.to_ascii_uppercase(), (units, table.i(280).unwrap_or(1) != 0));
+                rx.block_props.insert(name.to_ascii_uppercase(), (units, table.i(280).unwrap_or(1) != 0, table.i(281).unwrap_or(0) != 0));
                 if let Some(array) = crate::dxf_ext::read_array(tags) {
                     rx.block_arrays.insert(name.to_ascii_uppercase(), array);
                 }
@@ -323,6 +334,9 @@ fn index_table_handles(recs: &[(String, Vec<Tag>)], rx: &mut Rx) {
             }
             "LAYER" => {
                 rx.layers.insert(handle.trim().to_ascii_uppercase(), name);
+            }
+            "UCS" => {
+                rx.ucss.insert(handle.trim().to_ascii_uppercase(), name);
             }
             _ => {}
         }
@@ -353,7 +367,24 @@ fn vport_record(d: &mut Drawing, t: &T) {
     }
     let aspect = t.f(41).filter(|a| a.is_finite() && *a > 0.0).unwrap_or(0.0);
     let clamp = |p: Vec2| Vec2::new(p.x.clamp(0.0, 1.0), p.y.clamp(0.0, 1.0));
-    let tile = VportTile { min: clamp(min), max: clamp(max), center, height, aspect, twist };
+    // A 3D view: its direction, target, lens, perspective and visual style.
+    let strings: Vec<String> = crate::dxf_ext::xdata(t.0, crate::dxf_ext::APP).iter().filter(|g| g.code == 1000).map(Tag::str).collect();
+    let named = crate::dxf_ext::visual_style(&strings);
+    let raw = draftcraft_doc::TileView3d {
+        direction: t.p(16),
+        target: t.p(17),
+        center: t.p(12).xy(),
+        height,
+        twist,
+        lens: t.fd(42, 50.0),
+        perspective: t.i(71).is_some_and(|m| m & 1 != 0),
+        style: named.unwrap_or_else(|| draftcraft_doc::VisualStyle::from_render_mode(t.i(281).unwrap_or(0))),
+    };
+    let view3d = crate::dxf_ext::tile_view3d(raw, named.is_some());
+    // The plan view of a 3D tile looks down on its target.
+    let target = t.p(17).xy();
+    let (center, twist) = if view3d.is_some() && target.is_finite() { (target, 0.0) } else { (center, twist) };
+    let tile = VportTile { min: clamp(min), max: clamp(max), center, height, aspect, twist, view3d };
     let name = if name.eq_ignore_ascii_case(VportConfig::ACTIVE) { VportConfig::ACTIVE.to_string() } else { name };
     let room = d.vports.len() < MAX_OBJECTS;
     match d.vports.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&name)) {
@@ -400,4 +431,11 @@ fn ltype_pattern(tags: &[Tag], styles: &HashMap<String, String>, degrees: bool) 
         }
     }
     out
+}
+
+/// The `*ACTIVE` VPORT's UCSICON setting (group 74: bit 1 the icon shown, bit 2 at the UCS origin).
+fn ucsicon(d: &mut Drawing, t: &T) {
+    if let Some(v) = t.i(74) {
+        d.header.set_i64("UCSICON", v.clamp(0, 3));
+    }
 }

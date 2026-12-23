@@ -30,6 +30,10 @@ pub(super) struct Tables {
     pub layers: HashMap<u64, String>,
     pub dim_styles: HashMap<u64, String>,
     pub ucss: HashMap<u64, String>,
+    /// The views by handle, which a page setup names its plot view by.
+    pub views: HashMap<u64, String>,
+    /// The viewport records by handle.
+    pub vports: HashMap<u64, String>,
     /// The linetype table's records in its order, without ByLayer and ByBlock (the order a
     /// multiline style's linetype index counts in, before AutoCAD 2018).
     pub linetype_order: Vec<u64>,
@@ -37,6 +41,18 @@ pub(super) struct Tables {
     pub read: HashSet<u64>,
     /// Each layer's plot style placeholder, named by the plot style dictionary the objects read.
     pub layer_plot_styles: Vec<(String, u64)>,
+    /// Each layer's material (AutoCAD 2007 on), kept as its group 347 when the material is kept.
+    pub layer_materials: Vec<(String, u64)>,
+    /// The drawing's spelling of the Continuous linetype (`CONTINUOUS` in older files), which an
+    /// entity's Continuous flag stands for: empty until the linetypes are read.
+    pub continuous: String,
+}
+
+impl Tables {
+    /// The linetype an entity's Continuous flag names: the drawing's own record, as spelled.
+    pub fn continuous(&self) -> &str {
+        if self.continuous.is_empty() { "Continuous" } else { &self.continuous }
+    }
 }
 
 /// A colour of the file as the drawing's colour.
@@ -121,12 +137,14 @@ pub(super) fn read(file: &DwgFile, objects: &[ObjectRef], d: &mut Drawing, unrea
         }
     }
     let mut have: HashSet<String> = d.linetypes.iter().map(|x| x.name.to_ascii_lowercase()).collect();
+    let mut own = have.clone();
     for o in of("LTYPE") {
         match file.read_object(o).and_then(|mut r| linetype(&mut r, &t.styles)) {
             Ok(lt) => {
                 t.linetypes.insert(o.handle, lt.name.clone());
                 // A name the drawing already has (ByLayer, ByBlock, Continuous) keeps the
-                // drawing's own record, as the DXF reader does.
+                // drawing's own record, as the DXF reader does, under the file's spelling.
+                crate::own_linetype_spelling(d, &mut own, &lt.name);
                 if !lt.name.is_empty() && have.insert(lt.name.to_ascii_lowercase()) {
                     d.linetypes.push(lt);
                 }
@@ -135,10 +153,11 @@ pub(super) fn read(file: &DwgFile, objects: &[ObjectRef], d: &mut Drawing, unrea
             Err(_) => unread.count("LTYPE (not decoded)"),
         }
     }
+    t.continuous = d.linetypes.iter().find(|x| x.name.eq_ignore_ascii_case("Continuous")).map(|x| x.name.clone()).unwrap_or_default();
     let mut index = HashMap::new();
     for o in of("LAYER") {
         match file.read_object(o).and_then(|mut r| layer(&mut r, &t)) {
-            Ok((l, plot_style, book)) => {
+            Ok((l, plot_style, material, book)) => {
                 t.layers.insert(o.handle, l.name.clone());
                 let name_of_layer = l.name.clone();
                 if !l.name.is_empty() {
@@ -153,7 +172,10 @@ pub(super) fn read(file: &DwgFile, objects: &[ObjectRef], d: &mut Drawing, unrea
                 }
                 // The plot style is named by the plot style dictionary, read with the objects.
                 if plot_style != 0 {
-                    t.layer_plot_styles.push((name_of_layer, plot_style));
+                    t.layer_plot_styles.push((name_of_layer.clone(), plot_style));
+                }
+                if material != 0 && !name_of_layer.is_empty() {
+                    t.layer_materials.push((name_of_layer, material));
                 }
                 t.read.insert(o.handle);
             }
@@ -188,7 +210,9 @@ fn style(r: &mut ObjectReader, apps: &HashMap<u64, String>) -> DwgResult<(TextSt
     });
     // Annotative: the second integer of the AnnotativeData list.
     let a = xdata(&x, apps, "AcadAnnotative");
-    let start = a.iter().position(|v| matches!(v, XDataItem::Text(s) if s == "AnnotativeData"));
+    let start = a.iter().position(
+        |v| matches!(v, XDataItem::Text(s) if s.trim_matches(|c: char| c.is_whitespace() || c == '\0').eq_ignore_ascii_case("AnnotativeData")),
+    );
     let annotative = a
         .iter()
         .skip(start.map_or(a.len(), |i| i + 1))
@@ -293,7 +317,7 @@ fn linetype(r: &mut ObjectReader, styles: &HashMap<u64, String>) -> DwgResult<Li
 }
 
 /// LAYER (specification §20.4.54). Returns the layer and the handle of its plot style.
-fn layer(r: &mut ObjectReader, t: &Tables) -> DwgResult<(Layer, u64, Option<(String, String)>)> {
+fn layer(r: &mut ObjectReader, t: &Tables) -> DwgResult<(Layer, u64, u64, Option<(String, String)>)> {
     let name = record_name(r)?;
     let mut l = Layer { name, ..Layer::default() };
     let before_2000 = r.version() <= V::R14;
@@ -340,15 +364,13 @@ fn layer(r: &mut ObjectReader, t: &Tables) -> DwgResult<(Layer, u64, Option<(Str
     r.common_refs()?;
     let _xref_block = r.reference()?;
     let plot_style = if before_2000 { 0 } else { r.reference()? };
-    if r.version() >= V::R2007 {
-        let _material = r.reference()?;
-    }
+    let material = if r.version() >= V::R2007 { r.reference()? } else { 0 };
     let lt = r.reference()?;
     if let Some(n) = t.linetypes.get(&lt) {
         l.linetype.clone_from(n);
     }
     let book = color_book(l.color, named.name, named.book);
-    Ok((l, plot_style, book))
+    Ok((l, plot_style, material, book))
 }
 
 /// What a colour book colour keeps for saving, as the DXF reader keeps it
@@ -420,6 +442,7 @@ pub(super) fn read_more(file: &DwgFile, objects: &[ObjectRef], blocks: &HashMap<
         match file.read_object(o).and_then(|mut r| view(&mut r, &t.apps)) {
             Ok(v) => {
                 if let Some(v) = v {
+                    t.views.insert(o.handle, v.name.clone());
                     put(&mut d.views, &mut index, v, |x| &x.name);
                 }
                 t.read.insert(o.handle);
@@ -429,8 +452,9 @@ pub(super) fn read_more(file: &DwgFile, objects: &[ObjectRef], blocks: &HashMap<
     }
     let mut active = false;
     for o in of("VPORT") {
-        match file.read_object(o).and_then(|mut r| vport(&mut r)) {
+        match file.read_object(o).and_then(|mut r| vport(&mut r, &t.apps)) {
             Ok(v) => {
+                t.vports.insert(o.handle, v.name.clone());
                 // The first *Active viewport holds the current snap and grid settings.
                 if !active && v.name.eq_ignore_ascii_case(VportConfig::ACTIVE) {
                     active = true;
@@ -446,6 +470,8 @@ pub(super) fn read_more(file: &DwgFile, objects: &[ObjectRef], blocks: &HashMap<
                     if v.snap_rotation.is_finite() {
                         d.header.set_f64("SNAPANG", v.snap_rotation.to_degrees());
                     }
+                    // The UCS icon (bit 1 shown, bit 2 at the UCS origin), as the DXF reader reads group 74.
+                    d.header.set_i64("UCSICON", i64::from(v.ucsicon).clamp(0, 3));
                 }
                 if let Some(tile) = v.tile {
                     let name = if v.name.eq_ignore_ascii_case(VportConfig::ACTIVE) { VportConfig::ACTIVE.to_string() } else { v.name };
@@ -460,8 +486,8 @@ pub(super) fn read_more(file: &DwgFile, objects: &[ObjectRef], blocks: &HashMap<
             Err(_) => unread.count("VPORT (not decoded)"),
         }
     }
-    // One *Active viewport is no tiling: the view is the editor's, kept only for its twist.
-    d.vports.retain(|c| c.tiles.len() > usize::from(c.is_active()) || c.tiles.first().is_some_and(|t| t.twist != 0.0));
+    // One *Active viewport is no tiling: the view is the editor's, kept only for its twist or 3D view.
+    d.vports.retain(|c| c.tiles.len() > usize::from(c.is_active()) || c.tiles.first().is_some_and(|t| t.twist != 0.0 || t.view3d.is_some()));
 }
 
 /// Most tiles a viewport configuration keeps.
@@ -626,7 +652,9 @@ fn dim_style(
     let _flag = r.b();
     let x = r.xdata();
     let a = xdata(&x, apps, "AcadAnnotative");
-    let start = a.iter().position(|v| matches!(v, XDataItem::Text(s) if s == "AnnotativeData"));
+    let start = a.iter().position(
+        |v| matches!(v, XDataItem::Text(s) if s.trim_matches(|c: char| c.is_whitespace() || c == '\0').eq_ignore_ascii_case("AnnotativeData")),
+    );
     let annotative = a
         .iter()
         .skip(start.map_or(a.len(), |i| i + 1))
@@ -735,10 +763,12 @@ struct Vport {
     grid_spacing: Vec2,
     snap_base: Vec2,
     snap_rotation: f64,
+    /// UCSICON: bit 1 the icon is shown, bit 2 it sits at the UCS origin.
+    ucsicon: u8,
 }
 
 /// VPORT (specification §20.4.64): one tile of the viewport configuration it names.
-fn vport(r: &mut ObjectReader) -> DwgResult<Vport> {
+fn vport(r: &mut ObjectReader, apps: &HashMap<u64, String>) -> DwgResult<Vport> {
     let name = record_name(r)?.trim().to_string();
     let ver = r.version();
     let height = r.bd()?;
@@ -748,17 +778,17 @@ fn vport(r: &mut ObjectReader) -> DwgResult<Vport> {
     let aspect = if height.is_finite() && height > 0.0 { width / height } else { 0.0 };
     let [cx, cy] = r.rd2()?;
     let target = r.bd3()?;
-    let _direction = r.bd3()?;
+    let direction = r.bd3()?;
     let twist = r.bd()?;
-    let _lens = r.bd()?;
+    let lens = r.bd()?;
     let _front = r.bd()?;
     let _back = r.bd()?;
-    for _ in 0..4 {
+    // The view mode's bits: perspective first.
+    let perspective = r.b()?;
+    for _ in 0..3 {
         r.b()?;
     }
-    if ver >= V::R2000 {
-        r.rc()?;
-    }
+    let render_mode = if ver >= V::R2000 { r.rc()? } else { 0 };
     if ver >= V::R2007 {
         r.b()?;
         r.rc()?;
@@ -772,7 +802,7 @@ fn vport(r: &mut ObjectReader) -> DwgResult<Vport> {
     let _ucsfollow = r.b()?;
     let _circle_zoom = r.bs()?;
     let _fast_zoom = r.b()?;
-    r.bb()?;
+    let ucsicon = r.bb()?;
     let _grid_on = r.b()?;
     let grid_spacing = p(r.rd2()?);
     let _snap_on = r.b()?;
@@ -792,6 +822,26 @@ fn vport(r: &mut ObjectReader) -> DwgResult<Vport> {
         && height.is_finite()
         && height > 0.0;
     let clamp = |p: Vec2| Vec2::new(p.x.clamp(0.0, 1.0), p.y.clamp(0.0, 1.0));
+    // A 3D view: its direction, target, lens, perspective and visual style.
+    let x = r.xdata();
+    let strings: Vec<&str> =
+        xdata(&x, apps, crate::dxf_ext::APP).iter().filter_map(|v| if let XDataItem::Text(s) = v { Some(s.as_str()) } else { None }).collect();
+    let named = crate::dxf_ext::visual_style(&strings);
+    let v3 = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+    let raw = draftcraft_doc::TileView3d {
+        direction: v3(direction),
+        target: v3(target),
+        center: Vec2::new(cx, cy),
+        height,
+        twist,
+        lens,
+        perspective,
+        style: named.unwrap_or_else(|| draftcraft_doc::VisualStyle::from_render_mode(i64::from(render_mode))),
+    };
+    let view3d = crate::dxf_ext::tile_view3d(raw, named.is_some());
+    // The plan view of a 3D tile looks down on its target.
+    let plan_target = Vec2::new(target[0], target[1]);
+    let (center, twist) = if view3d.is_some() && plan_target.is_finite() { (plan_target, 0.0) } else { (center, twist) };
     let tile = ok.then(|| VportTile {
         min: clamp(min),
         max: clamp(max),
@@ -799,6 +849,7 @@ fn vport(r: &mut ObjectReader) -> DwgResult<Vport> {
         height,
         aspect: if aspect.is_finite() && aspect > 0.0 { aspect } else { 0.0 },
         twist,
+        view3d,
     });
-    Ok(Vport { name, tile, snap_spacing, grid_spacing, snap_base, snap_rotation })
+    Ok(Vport { name, tile, snap_spacing, grid_spacing, snap_base, snap_rotation, ucsicon })
 }

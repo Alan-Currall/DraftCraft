@@ -73,7 +73,8 @@ pub fn dyn_frame(app: &CadApp) -> Option<crate::dyninput::Frame> {
         return None;
     }
     let p = app.session.current_prompt().filter(draftcraft_engine::pointmod::accepts)?;
-    Some(crate::dyninput::Frame { base: p.base, cartesian: st.dynpi_cartesian, absolute: st.dynpi_absolute })
+    let ucs = app.session.input_ucs();
+    Some(crate::dyninput::Frame { base: p.base, cartesian: st.dynpi_cartesian, absolute: st.dynpi_absolute, ucs })
 }
 
 /// Take Tab away from egui before it moves keyboard focus to the next widget (which would leave
@@ -157,7 +158,33 @@ pub fn suggestions(prefix: &str, usage: &crate::cmd_usage::Usage) -> Vec<Suggest
         })
         .collect();
     let mut found: Vec<Option<Suggestion>> = found.into_iter().map(|(s, _)| Some(s)).collect();
-    crate::cmd_usage::rank(&weights).into_iter().filter_map(|i| found.get_mut(i).and_then(Option::take)).take(MAX_SUGGESTIONS).collect()
+    let mut out: Vec<Suggestion> =
+        crate::cmd_usage::rank(&weights).into_iter().filter_map(|i| found.get_mut(i).and_then(Option::take)).take(MAX_SUGGESTIONS).collect();
+    // System variables, like AutoCAD LT: after commands, while there is room in the list.
+    if out.len() < MAX_SUGGESTIONS {
+        let have: HashSet<String> = out.iter().map(|s| s.id.clone()).collect();
+        for s in sysvar_suggestions(prefix) {
+            if have.contains(&s.id) {
+                continue;
+            }
+            out.push(s);
+            if out.len() >= MAX_SUGGESTIONS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// System variable names matching `prefix`, shortest first, for AutoComplete.
+fn sysvar_suggestions(prefix: &str) -> Vec<Suggestion> {
+    if prefix.is_empty() || prefix.contains(' ') {
+        return Vec::new();
+    }
+    let p = prefix.to_ascii_uppercase();
+    let mut names: Vec<String> = draftcraft_engine::sysvars::known_names().into_iter().filter(|n| n.starts_with(&p)).collect();
+    names.sort_by_key(|n| (n.len(), n.clone()));
+    names.into_iter().map(|n| Suggestion { id: n.clone(), display: n, label: "System Variable" }).collect()
 }
 
 /// Every command matching `prefix`, in the unlearned order; `true` marks the exact match.
@@ -423,7 +450,11 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
             egui::Event::Text(t) => {
                 if t == "\t" {
                     tab(app);
-                } else if t == " " && !text_prompt {
+                } else if t == " " && app.session.pending_lasso.is_some() {
+                    // Space while a lasso is dragged steps through Window, Crossing and Fence.
+                    app.session.cycle_lasso_mode();
+                } else if t == " " && !text_prompt && !(app.session.running.is_none() && crate::help::starts_question(&app.cmd.buffer)) {
+                    // A space ends the entry, except in a question for Help ("how do I ...").
                     submit(app);
                 } else {
                     app.cmd.preedit.clear();
@@ -530,6 +561,11 @@ pub fn submit(app: &mut CadApp) {
         }
         return;
     }
+    // A plain-English question opens Help instead of trying to run a command.
+    if !app.session.prompting() && crate::help::is_question(&text) {
+        crate::help::ask(app, &text);
+        return;
+    }
     if app.session.prompting() {
         app.cmdline(&text);
         return;
@@ -562,15 +598,33 @@ pub fn submit(app: &mut CadApp) {
     }
 }
 
+/// The command window docked across the bottom of the drawing (Classic): full width, at
+/// least [`DOCKED_LINES`] history lines high and always showing them, rather than the floating bar.
+pub fn docked(app: &CadApp) -> bool {
+    crate::workspaces::mode(app) == crate::workspaces::Mode::Classic
+}
+
+/// The history lines the docked command window shows at least (with the input line, 3-4 lines).
+const DOCKED_LINES: usize = 3;
+
 fn visible_lines(app: &CadApp, canvas: Rect, bar: Rect) -> usize {
     let available = ((bar.top() - canvas.top() - 8.0).max(0.0) / LINE_H) as usize;
-    app.ui.history_lines.min(MAX_LINES).min(available)
+    let n = if docked(app) { app.ui.history_lines.max(DOCKED_LINES) } else { app.ui.history_lines };
+    n.min(MAX_LINES).min(available)
 }
 
 /// The inline history lines on screen now: none while the history window is open or once they
-/// have faded.
+/// have faded; docked, always the window's height (empty rows until the log fills them).
 fn shown_lines(app: &CadApp, canvas: Rect, bar: Rect) -> usize {
-    if app.cmd.expanded || app.cmd.lines_alpha <= 0.0 { 0 } else { visible_lines(app, canvas, bar).min(app.session.log.len()) }
+    if app.cmd.expanded {
+        0
+    } else if docked(app) {
+        visible_lines(app, canvas, bar)
+    } else if app.cmd.lines_alpha <= 0.0 {
+        0
+    } else {
+        visible_lines(app, canvas, bar).min(app.session.log.len())
+    }
 }
 
 /// Keep the inline history while the command line is in use (new output, a command running,
@@ -579,6 +633,11 @@ fn shown_lines(app: &CadApp, canvas: Rect, bar: Rect) -> usize {
 /// drawing can be picked and edited; they come back when it leaves (if still in use). Their top
 /// edge stays the resize grip.
 fn wake_lines(app: &mut CadApp, ui: &egui::Ui, canvas: Rect, bar: Rect) {
+    if docked(app) {
+        // Docked, the lines stay: the window is the command line's own strip.
+        app.cmd.lines_alpha = 1.0;
+        return;
+    }
     let now = ui.input(|i| i.time);
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let n = if app.cmd.expanded { 0 } else { visible_lines(app, canvas, bar).min(app.session.log.len()) };
@@ -604,36 +663,62 @@ fn wake_lines(app: &mut CadApp, ui: &egui::Ui, canvas: Rect, bar: Rect) {
     };
 }
 
+/// The command bar over `canvas` (see [`show`]): floating at the bottom-centre, or docked across
+/// the whole bottom edge in Classic.
+fn bar_rect(canvas: Rect, docked: bool) -> Rect {
+    let h = 24.0;
+    if docked {
+        let w = canvas.width().max(0.0);
+        return Rect::from_min_size(pos2(canvas.left(), canvas.bottom() - h), vec2(w, h));
+    }
+    let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
+    Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h))
+}
+
+/// Whether `p` is on the command line shown over `canvas` (its bar, history and AutoComplete
+/// list), so that a view drawn underneath leaves it alone.
+pub fn covers(app: &CadApp, canvas: Rect, p: Pos2) -> bool {
+    crate::workspaces::shows_command_line(app) && zones(app, canvas, bar_rect(canvas, docked(app))).all.contains(p)
+}
+
 /// Draw the floating command bar and its history over the bottom-centre of `canvas`; the bar is 48 % of the canvas width, clamped to 360–760 points and never wider than the canvas minus 8 points.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     let t = Tokens::get();
-    let w = (canvas.width() * 0.48).clamp(360.0, 760.0).min((canvas.width() - 8.0).max(0.0));
-    let h = 24.0;
-    let bar = Rect::from_min_size(pos2(canvas.center().x - w / 2.0, canvas.bottom() - h - 10.0), vec2(w, h));
+    let docked = docked(app);
+    let bar = bar_rect(canvas, docked);
+    let w = bar.width();
+    let h = bar.height();
+    let round = if docked { 0.0 } else { 3.0 };
     let p = ui.painter_at(canvas);
     wake_lines(app, ui, canvas, bar);
     history(app, ui, canvas, bar);
     // History lines above the bar (the expanded window replaces them; they fade when idle).
     let n = shown_lines(app, canvas, bar);
     let lines: Vec<String> = app.session.log.iter().rev().take(n).rev().cloned().collect();
-    if !lines.is_empty() {
+    if docked && n > 0 {
+        // The docked window's rows, the newest line at the bottom, opaque like a panel.
+        let hr = Rect::from_min_max(pos2(bar.left(), bar.top() - LINE_H * n as f32 - 4.0), pos2(bar.right(), bar.top()));
+        p.rect_filled(hr, 0.0, t.panel);
+        p.line_segment([hr.left_top(), hr.right_top()], Stroke::new(1.0, t.border));
+        let (hx, align) = history_anchor(ui.style().right_to_left, hr.x_range(), 8.0, egui::Align2::LEFT_TOP);
+        let first = n.saturating_sub(lines.len());
+        for (i, l) in lines.iter().enumerate() {
+            p.text(pos2(hx, hr.top() + 3.0 + LINE_H * (first + i) as f32), align, l, crate::theme::small(), t.text_dim);
+        }
+    } else if !lines.is_empty() {
         let a = app.cmd.lines_alpha;
         let hr = Rect::from_min_size(pos2(bar.left(), bar.top() - LINE_H * lines.len() as f32 - 4.0), vec2(w, LINE_H * lines.len() as f32 + 2.0));
         p.rect_filled(hr, 3.0, t.cmd_history.gamma_multiply(a));
+        // Right to left, the history lines sit against the right edge, as the dialogs' text does.
+        let (hx, align) = history_anchor(ui.style().right_to_left, hr.x_range(), 8.0, egui::Align2::LEFT_TOP);
         for (i, l) in lines.iter().enumerate() {
-            p.text(
-                pos2(hr.left() + 8.0, hr.top() + 1.0 + LINE_H * i as f32),
-                egui::Align2::LEFT_TOP,
-                l,
-                crate::theme::small(),
-                t.text_dim.gamma_multiply(a),
-            );
+            p.text(pos2(hx, hr.top() + 1.0 + LINE_H * i as f32), align, l, crate::theme::small(), t.text_dim.gamma_multiply(a));
         }
     }
     // What sits above the bar (history lines or window): the AutoComplete list goes above it.
     let above = zones(app, canvas, bar).above;
-    p.rect_filled(bar, 3.0, t.cmd_bg);
-    p.rect_stroke(bar, 3.0, Stroke::new(1.0, t.cmd_border), egui::StrokeKind::Inside);
+    p.rect_filled(bar, round, t.cmd_bg);
+    p.rect_stroke(bar, round, Stroke::new(1.0, t.cmd_border), egui::StrokeKind::Inside);
     // Prompt glyph.
     p.text(pos2(bar.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, ">_", crate::theme::mono(), t.text_dim);
     let mut x = bar.left() + 30.0;
@@ -885,14 +970,29 @@ fn history_window(app: &CadApp, ui: &mut egui::Ui, r: Rect) {
             for l in log.get(rows).into_iter().flatten() {
                 let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE_H), Sense::hover());
                 let p = ui.painter().with_clip_rect(row.intersect(ui.clip_rect()));
-                p.text(pos2(row.left(), row.center().y), egui::Align2::LEFT_CENTER, l, crate::theme::small(), t.text_dim);
+                let (x, align) = history_anchor(ui.style().right_to_left, row.x_range(), 0.0, egui::Align2::LEFT_CENTER);
+                p.text(pos2(x, row.center().y), align, l, crate::theme::small(), t.text_dim);
             }
         },
     );
 }
 
+/// Where a history line starts in a row spanning `x` with `inset` on each side: left aligned, or
+/// against the right edge in a right-to-left interface (the line's own text still reads in its
+/// own direction).
+fn history_anchor(rtl: bool, x: egui::Rangef, inset: f32, ltr: egui::Align2) -> (f32, egui::Align2) {
+    if rtl { (x.max - inset, egui::Align2([egui::Align::Max, ltr.y()])) } else { (x.min + inset, ltr) }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_lines_sit_right_in_right_to_left() {
+        let x = egui::Rangef::new(10.0, 110.0);
+        assert_eq!(super::history_anchor(false, x, 8.0, egui::Align2::LEFT_TOP), (18.0, egui::Align2::LEFT_TOP));
+        assert_eq!(super::history_anchor(true, x, 8.0, egui::Align2::LEFT_TOP), (102.0, egui::Align2::RIGHT_TOP));
+    }
+
     use super::*;
     use draftcraft_engine::Session;
     use egui::{Event, PointerButton};
@@ -934,10 +1034,12 @@ mod tests {
     fn ime_preedit_is_shown_and_its_commit_is_inserted_once() {
         use draftcraft_engine::geom::Vec2;
         let mut app = CadApp::new(Session::new(), crate::Services::default());
-        app.run("text", serde_json::json!({"at": [0, 0], "text": "HELLO", "height": 2.5})).unwrap();
-        app.start("textedit");
-        app.session.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
-        assert_eq!(app.session.current_prompt().map(|p| p.message.clone()).as_deref(), Some("Enter new text"));
+        // TEXT collects its lines at the command line (TEXTEDIT edits text in place).
+        app.start("text");
+        app.session.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        app.session.input(Input::Text("2.5".into())).unwrap();
+        app.session.input(Input::Text("0".into())).unwrap();
+        assert_eq!(app.session.current_prompt().map(|p| p.message.clone()).as_deref(), Some("Enter text"));
         let ctx = egui::Context::default();
         let out = frame(&mut app, &ctx, Vec::new());
         // The IME is enabled for the command line while it is collecting text.
@@ -957,9 +1059,43 @@ mod tests {
             _ => String::new(),
         });
         assert_eq!(text.as_deref(), Some("中文"));
-        // Back to selecting objects: the next frame lets the IME go, so it can't swallow ASCII typing.
+        // An empty line ends TEXT: the next frame lets the IME go, so it can't swallow ASCII typing.
+        frame(&mut app, &ctx, vec![enter(true), enter(false)]);
+        assert!(app.session.running.is_none());
         let out = frame(&mut app, &ctx, Vec::new());
         assert!(out.platform_output.ime.is_none());
+    }
+
+    /// Shift + middle button panned the plan view; in AutoCAD it orbits from there.
+    #[cfg(feature = "solids")]
+    #[test]
+    fn shift_and_the_middle_button_orbit_out_of_the_plan_view() {
+        let mut app = CadApp::new(Session::empty(), crate::Services::default());
+        app.start("ui.sample");
+        app.session.execute("box", &serde_json::json!({"corner1": [0, 0], "corner2": [10, 10], "height": 10})).unwrap();
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx, Vec::new());
+        frame(&mut app, &ctx, Vec::new());
+        let at = app.canvas.rect.unwrap_or(Rect::NOTHING).center() + vec2(0.0, -100.0);
+        let drag = |app: &mut CadApp, shift: bool| {
+            let modifiers = egui::Modifiers { shift, ..Default::default() };
+            let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Middle, pressed, modifiers };
+            frame(app, &ctx, vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(at)]);
+            frame(app, &ctx, vec![button(at, true)]);
+            for i in 1..=5 {
+                frame(app, &ctx, vec![Event::PointerMoved(at + vec2(10.0, -8.0) * i as f32)]);
+            }
+            frame(app, &ctx, vec![button(at + vec2(50.0, -40.0), false), Event::ModifiersChanged(egui::Modifiers::NONE)]);
+        };
+        // Without Shift it pans, and the view stays flat.
+        let before = app.session.state().unwrap().view().center;
+        drag(&mut app, false);
+        assert!(app.session.view3d().is_none());
+        assert!((app.session.state().unwrap().view().center - before).len() > 1e-6, "it pans");
+        // With it the view is a 3D one, tilted off straight down by the drag up.
+        drag(&mut app, true);
+        let v = app.session.view3d().expect("a 3D view");
+        assert!(v.dir.x.hypot(v.dir.y) > 0.05, "{:?}", v.dir);
     }
 
     #[test]
@@ -1341,5 +1477,25 @@ mod autocomplete_tests {
         assert_eq!(r, Some(Ok(serde_json::json!({ "forgotten": 1 }))));
         assert_eq!(suggestions("li", &restarted.cmd.usage)[0].id, "LIST");
         assert!(!restarted.prefs_json().contains("cmdlineUsage"));
+    }
+
+    #[test]
+    fn system_variables_are_suggested_like_commands() {
+        let sug = suggestions("cetrans", &Default::default());
+        assert!(sug.iter().any(|s| s.id == "CETRANSPARENCY"), "{:?}", ids(&sug));
+        assert_eq!(sug.iter().find(|s| s.id == "CETRANSPARENCY").unwrap().label, "System Variable");
+        // CET matches no command; the first row is the variable, and Enter runs SETVAR.
+        let cet = suggestions("cet", &Default::default());
+        assert_eq!(cet[0].id, "CETRANSPARENCY", "{:?}", ids(&cet));
+        let mut app = app();
+        app.cmd.buffer = "CETRANSPARENCY".to_string();
+        submit(&mut app);
+        assert_eq!(running(&app), Some("setvar"));
+        assert!(app.session.prompt_text().contains("Enter new value for CETRANSPARENCY"), "{}", app.session.prompt_text());
+        app.session.cancel();
+        // Tab completes the prefix to the variable name.
+        app.cmd.buffer = "cetrans".to_string();
+        tab(&mut app);
+        assert_eq!(app.cmd.buffer, "CETRANSPARENCY");
     }
 }

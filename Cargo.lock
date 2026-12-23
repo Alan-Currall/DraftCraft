@@ -529,6 +529,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "block-buffer"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+dependencies = [
+ "hybrid-array",
+]
+
+[[package]]
 name = "block2"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -625,6 +634,57 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
+name = "cad-values"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "cadmpeg-asm"
+version = "0.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "838e21bde14586e0220789357b14c5ba03acb30933bef330e2a9622a54051088"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
+ "serde-value",
+]
+
+[[package]]
+name = "cadmpeg-core"
+version = "0.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f5b7d2834b48bd9929f8428bd511ca5e03d331d36e5f4fbcf20e93fde8e3498"
+dependencies = [
+ "flate2",
+ "memchr",
+ "roxmltree",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cadmpeg-ir"
+version = "0.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f7ea9d8e4e61ef5a2d607d76eafd58f51813170090f89049d9ce0eedb733691"
+dependencies = [
+ "base64 0.23.1",
+ "cadmpeg-core",
+ "libm",
+ "serde",
+ "serde-value",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "calloop"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -713,7 +773,11 @@ version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
+ "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "wasm-bindgen",
+ "windows-link",
 ]
 
 [[package]]
@@ -855,6 +919,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -924,6 +994,15 @@ name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
 ]
@@ -1011,7 +1090,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "tar",
  "tempfile",
  "ureq",
@@ -1101,6 +1180,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto-common"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
+dependencies = [
+ "hybrid-array",
+]
+
+[[package]]
 name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1131,8 +1219,19 @@ version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
- "block-buffer",
- "crypto-common",
+ "block-buffer 0.10.4",
+ "crypto-common 0.1.7",
+]
+
+[[package]]
+name = "digest"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
+dependencies = [
+ "block-buffer 0.12.1",
+ "const-oid",
+ "crypto-common 0.2.2",
 ]
 
 [[package]]
@@ -1196,7 +1295,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "draftcraft"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "chrono",
  "clap",
@@ -1213,6 +1312,7 @@ dependencies = [
  "log",
  "muda",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "rfd",
  "ron",
  "serde_json",
@@ -1226,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-cli"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1242,14 +1342,14 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-color"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "draftcraft-constraints"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "draftcraft-doc",
  "draftcraft-geom",
@@ -1259,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-doc"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "draftcraft-color",
  "draftcraft-geom",
@@ -1269,15 +1369,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "draftcraft-dstv"
+version = "3.4.1"
+
+[[package]]
 name = "draftcraft-dwg"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "draftcraft-dxf"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "encoding_rs",
  "log",
@@ -1286,17 +1390,20 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-engine"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
+ "chrono",
  "craft-docpath",
  "draftcraft-color",
  "draftcraft-constraints",
  "draftcraft-doc",
+ "draftcraft-dstv",
  "draftcraft-dxf",
  "draftcraft-fonts",
  "draftcraft-geom",
  "draftcraft-io",
  "draftcraft-render",
+ "draftcraft-solid",
  "encoding_rs",
  "libc",
  "log",
@@ -1305,12 +1412,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "web-time",
  "zip",
 ]
 
 [[package]]
 name = "draftcraft-fonts"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "draftcraft-geom",
  "encoding_rs",
@@ -1322,24 +1430,26 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-geom"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "draftcraft-io"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "chrono",
  "craft-pdf",
  "draftcraft-color",
  "draftcraft-doc",
+ "draftcraft-dstv",
  "draftcraft-dwg",
  "draftcraft-dxf",
  "draftcraft-fonts",
  "draftcraft-geom",
  "draftcraft-render",
+ "draftcraft-solid",
  "image",
  "kurbo",
  "miniz_oxide 0.9.1",
@@ -1352,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-mcp"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "clap",
  "draftcraft-engine",
@@ -1366,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-render"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "draftcraft-color",
  "draftcraft-doc",
@@ -1380,15 +1490,29 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-setup"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "rfd",
  "winresource",
 ]
 
 [[package]]
+name = "draftcraft-solid"
+version = "3.4.1"
+dependencies = [
+ "cadmpeg-asm",
+ "cadmpeg-core",
+ "draftcraft-geom",
+ "serde_json",
+ "solidcore-ops",
+ "solidcore-record",
+ "solidcore-step",
+ "solidcore-tess",
+]
+
+[[package]]
 name = "draftcraft-ui-egui"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "chrono",
  "craft-ui",
@@ -1399,6 +1523,7 @@ dependencies = [
  "draftcraft-engine",
  "draftcraft-fonts",
  "draftcraft-geom",
+ "draftcraft-io",
  "draftcraft-render",
  "egui",
  "egui-wgpu",
@@ -1409,6 +1534,7 @@ dependencies = [
  "naga",
  "serde",
  "serde_json",
+ "toml",
  "web-time",
  "winreg",
  "zip",
@@ -1416,7 +1542,7 @@ dependencies = [
 
 [[package]]
 name = "draftcraft-web"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "craft-web-host",
  "draftcraft-engine",
@@ -2414,6 +2540,39 @@ name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+
+[[package]]
+name = "hybrid-array"
+version = "0.4.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
+dependencies = [
+ "typenum",
+]
+
+[[package]]
+name = "iana-time-zone"
+version = "0.1.65"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
+dependencies = [
+ "android_system_properties",
+ "core-foundation-sys",
+ "iana-time-zone-haiku",
+ "js-sys",
+ "log",
+ "wasm-bindgen",
+ "windows-core",
+]
+
+[[package]]
+name = "iana-time-zone-haiku"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "icu_collections"
@@ -3566,6 +3725,15 @@ dependencies = [
 
 [[package]]
 name = "ordered-float"
+version = "2.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "ordered-float"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
@@ -4156,6 +4324,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "robust"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
+
+[[package]]
 name = "roff"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4173,6 +4347,15 @@ dependencies = [
  "serde_derive",
  "typeid",
  "unicode-ident",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -4314,6 +4497,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4405,6 +4597,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde-value"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
+dependencies = [
+ "ordered-float 2.10.1",
+ "serde",
+]
+
+[[package]]
 name = "serde_core"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4464,8 +4666,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
 dependencies = [
  "cfg-if",
- "cpufeatures",
- "digest",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -4646,6 +4859,122 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "solidcore"
+version = "1.0.1"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "solidcore-blend",
+ "solidcore-kernel",
+ "solidcore-offset",
+ "solidcore-sweep",
+]
+
+[[package]]
+name = "solidcore-blend"
+version = "1.0.1"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "solidcore-kernel",
+ "solidcore-sweep",
+]
+
+[[package]]
+name = "solidcore-convert"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "solidcore",
+ "solidcore-record",
+]
+
+[[package]]
+name = "solidcore-kernel"
+version = "1.0.1"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "serde",
+ "spade",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "solidcore-offset"
+version = "1.0.1"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "solidcore-blend",
+ "solidcore-kernel",
+ "solidcore-sweep",
+]
+
+[[package]]
+name = "solidcore-ops"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "serde",
+ "solidcore",
+ "solidcore-convert",
+ "solidcore-record",
+]
+
+[[package]]
+name = "solidcore-record"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "cad-values",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "solidcore-step"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "solidcore",
+ "solidcore-convert",
+ "solidcore-ops",
+ "solidcore-record",
+]
+
+[[package]]
+name = "solidcore-sweep"
+version = "1.0.1"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "solidcore-kernel",
+]
+
+[[package]]
+name = "solidcore-tess"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcore?rev=ffcd96e252d7a3a52d5943d5f9a126aaab300e63#ffcd96e252d7a3a52d5943d5f9a126aaab300e63"
+dependencies = [
+ "rayon",
+ "serde",
+ "solidcore",
+ "solidcore-convert",
+ "solidcore-record",
+ "spade",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "spade"
+version = "2.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9699399fd9349b00b184f5635b074f9ec93afffef30c853f8c875b32c0f8c7fa"
+dependencies = [
+ "hashbrown 0.16.1",
+ "num-traits",
+ "robust",
+ "smallvec",
 ]
 
 [[package]]
@@ -5016,6 +5345,12 @@ dependencies = [
  "nom",
  "petgraph",
 ]
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "type-map"
@@ -5674,7 +6009,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "once_cell",
- "ordered-float",
+ "ordered-float 5.5.1",
  "parking_lot",
  "portable-atomic",
  "portable-atomic-util",
@@ -6151,7 +6486,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "2.2.2"
+version = "3.4.1"
 dependencies = [
  "chrono",
  "serde_json",

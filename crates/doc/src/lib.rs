@@ -14,12 +14,14 @@ mod format;
 mod gdt;
 mod header;
 pub mod library;
+mod names;
 mod plotstyle;
 mod plotter;
 mod raster;
 mod refedit;
 mod store;
 mod tables;
+mod visual_style;
 mod xclip;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,12 +38,19 @@ pub use extents::{
 pub use format::Format;
 pub use gdt::*;
 pub use header::{HVal, Header};
+pub use names::{Named, NamedList, NamedMap};
 pub use plotstyle::*;
 pub use plotter::*;
 pub use raster::{ImportedShape, Raster, Rasters, ShapeClass};
 pub use refedit::{RefEdit, WorkItem};
 pub use store::EntityStore;
 pub use tables::*;
+pub use visual_style::{TileView3d, VisualStyle};
+
+/// Handles at or above this are not followed: a file may name one (an object's handle, or its
+/// `$HANDSEED`), and the four billion handles above the limit stay free for the drawing's own
+/// growth. A file's handles keep their identity, however high they are (#913, #939).
+pub const HANDLE_LIMIT: u64 = u64::MAX - 0xFFFF_FFFF;
 pub use xclip::{ClipBoundary, MAX_CLIP_VERTICES};
 
 /// File data DraftCraft doesn't model, kept for saving (#528).
@@ -96,7 +105,8 @@ pub struct Drawing {
     pub header: Header,
     /// File data DraftCraft does not model, written back on save.
     pub foreign: std::sync::Arc<foreign::Foreign>,
-    pub layers: Vec<Layer>,
+    /// Layers in table order; [`Drawing::layer`] looks them up by name.
+    pub layers: NamedList<Layer>,
     pub linetypes: Vec<Linetype>,
     pub text_styles: Vec<TextStyle>,
     pub dim_styles: Vec<DimStyle>,
@@ -104,7 +114,8 @@ pub struct Drawing {
     pub table_styles: Vec<TableStyle>,
     /// Multiline styles (MLSTYLE); STANDARD is always there.
     pub mline_styles: Vec<MLineStyle>,
-    pub blocks: BTreeMap<String, std::sync::Arc<Block>>,
+    /// Block definitions by name; [`Drawing::block`] looks them up.
+    pub blocks: NamedMap<std::sync::Arc<Block>>,
     pub model: EntityStore,
     pub layouts: Vec<Layout>,
     /// The layout a file marks active (its block is `*Paper_Space`, the others `*Paper_SpaceN`),
@@ -131,9 +142,18 @@ pub struct Drawing {
     pub variables: Vec<(String, String)>,
     /// Next free handle.
     pub handseed: u64,
+    /// Handles a file's records hold that the reader has not placed yet (those in the reserved
+    /// band, and every entity record of a file DraftCraft wrote): [`Drawing::new_handle`] skips
+    /// them meanwhile. [`Drawing::bump_handseed`] does not follow them (#913). Emptied once the
+    /// file is read; never written to a file.
+    pub reserved_handles: BTreeSet<u64>,
     /// Objects hidden for this session by ISOLATEOBJECTS / HIDEOBJECTS. Never written to a file:
     /// a drawing opens with everything shown again.
     pub hidden_objects: BTreeSet<Handle>,
+    /// Model space's earlier UCSs for UCS Previous, oldest first (each layout keeps its own,
+    /// [`Layout::ucs_previous`]). Part of the drawing so undo restores them with the UCS. Never
+    /// written to a file.
+    pub ucs_previous: Vec<Ucs>,
     /// What reading the file left out (a DWG's object records the reader couldn't decode), told
     /// to the user when the drawing opens. Never written to a file.
     pub read_notes: Vec<String>,
@@ -175,11 +195,64 @@ impl Drawing {
         d.header.set_str("DIMSTYLE", "ISO-25");
         d
     }
+    /// An empty metric drawing in centimetres (#34): the millimetre drawing with its default
+    /// sizes a tenth as large in drawing units (ISO-25 at DIMSCALE 0.1, multileaders, tables), so
+    /// annotation prints at the same size.
+    pub fn new_centimetres() -> Self {
+        Drawing::metric_scaled(Header::centimetres(), 1.0, 10.0)
+    }
+
+    /// An empty metric drawing in metres, set up for plotting at 1:100: the millimetre drawing's
+    /// annotation sizes, a tenth as large in metres (ISO-25 at DIMSCALE 0.1, multileaders,
+    /// tables), so annotation prints as it does there.
+    pub fn new_metres() -> Self {
+        Drawing::metric_scaled(Header::metres(), 100.0, 1000.0)
+    }
+
+    /// An empty imperial drawing in decimal feet, set up for plotting at 1" = 20': the inch
+    /// drawing's annotation sizes, 20 times as large in feet (Standard at DIMSCALE 20,
+    /// multileaders, tables), so annotation prints as it does there.
+    pub fn new_feet() -> Self {
+        let (num, den) = crate::header::FEET_AT_20;
+        let mut d = Drawing::new_imperial();
+        d.header = Header::feet();
+        d.scale_annotation_styles("Standard", num, den);
+        d
+    }
+
+    /// The millimetre drawing with `header`, its annotation styles' sizes `num / den` times as
+    /// large.
+    fn metric_scaled(header: Header, num: f64, den: f64) -> Self {
+        let mut d = Drawing::new_metric();
+        d.header = header;
+        d.header.set_str("DIMSTYLE", "ISO-25");
+        d.scale_annotation_styles("ISO-25", num, den);
+        d
+    }
+
+    /// Dimension style `dim_style` drawn at scale `num / den`, and the multileader and table
+    /// styles' sizes `num / den` times as large, so they print the same.
+    fn scale_annotation_styles(&mut self, dim_style: &str, num: f64, den: f64) {
+        for style in self.dim_styles.iter_mut().filter(|s| s.name == dim_style) {
+            style.scale = num / den;
+        }
+        for style in &mut self.mleader_styles {
+            style.arrow_size = style.arrow_size * num / den;
+            style.text_height = style.text_height * num / den;
+            style.landing_gap = style.landing_gap * num / den;
+            style.dogleg = style.dogleg * num / den;
+        }
+        for style in &mut self.table_styles {
+            style.text_height = style.text_height * num / den;
+            style.margin = style.margin * num / den;
+        }
+    }
+
     fn bare() -> Self {
         Drawing {
             header: Header::default(),
             foreign: std::sync::Arc::default(),
-            layers: vec![Layer::default(), Layer { name: "Defpoints".into(), plot: false, ..Layer::default() }],
+            layers: vec![Layer::default(), Layer { name: "Defpoints".into(), plot: false, ..Layer::default() }].into(),
             linetypes: vec![
                 Linetype { name: "ByBlock".into(), description: String::new(), pattern: Vec::new() },
                 Linetype { name: "ByLayer".into(), description: String::new(), pattern: Vec::new() },
@@ -190,7 +263,7 @@ impl Drawing {
             mleader_styles: vec![MLeaderStyle::default()],
             table_styles: vec![TableStyle::default()],
             mline_styles: vec![MLineStyle::default()],
-            blocks: BTreeMap::new(),
+            blocks: NamedMap::default(),
             model: EntityStore::new(),
             layouts: vec![Layout::new("Layout1", 1), Layout::new("Layout2", 2)],
             active_layout: None,
@@ -205,7 +278,9 @@ impl Drawing {
             scales: imperial_scales(),
             variables: Vec::new(),
             handseed: 0x100,
+            reserved_handles: BTreeSet::new(),
             hidden_objects: BTreeSet::new(),
+            ucs_previous: Vec::new(),
             read_notes: Vec::new(),
             refedit: None,
             skipped_records: BTreeMap::new(),
@@ -214,24 +289,80 @@ impl Drawing {
         }
     }
 
-    /// Allocate a fresh handle.
+    /// Allocate a fresh handle: [`Drawing::next_handle`], with the seed moved past it. Past the
+    /// top of the range the drawing goes on growing in the reserved band (#913).
     pub fn new_handle(&mut self) -> Handle {
-        let h = Handle(self.handseed);
-        self.handseed = self.handseed.saturating_add(1);
+        let h = self.next_handle();
+        self.handseed = h.0.checked_add(1).unwrap_or(HANDLE_LIMIT);
         h
     }
-    /// Make sure future handles don't collide with `h` (after loading a file).
-    pub fn bump_handseed(&mut self, h: Handle) {
-        if h.0 >= self.handseed {
-            self.handseed = h.0.saturating_add(1);
+    /// The handle [`Drawing::new_handle`] gives out next, without taking it: the first one at or
+    /// above the seed that nothing holds. It skips handles an object or a file record being read
+    /// holds in the reserved band above [`HANDLE_LIMIT`] (a hostile or damaged file may name a
+    /// `$HANDSEED` there, and a file object may hold that same handle; the seed does not follow a
+    /// file's handles in the band, so taking it as-is would hand the file's object's handle to a
+    /// new object and `EntityStore` would replace it, #913, #1921), and handle 0, which a file
+    /// reads as "no handle". Off the top of the range it goes on at the bottom of the band.
+    ///
+    /// Cost: below the band the reader and [`Drawing::bump_handseed`] keep the seed above every
+    /// handle an object holds (AUDIT repairs a drawing where that fails), and reserved handles are
+    /// all in the band, so the scan of every space and block definition runs only for a candidate
+    /// in the band. Every handle skipped is a distinct one something holds, so the walk ends
+    /// within one step more than the count of held handles.
+    pub fn next_handle(&self) -> Handle {
+        let held = |h: u64| h == 0 || self.reserved_handles.contains(&h) || (h >= HANDLE_LIMIT && self.handle_in_use(Handle(h)));
+        let mut h = self.handseed;
+        // Counted only once a handle is skipped, so the usual first-try answer costs nothing.
+        let mut steps_left: Option<usize> = None;
+        while held(h) {
+            let left = steps_left.get_or_insert_with(|| self.held_handle_count());
+            let Some(rest) = left.checked_sub(1) else { break };
+            *left = rest;
+            h = h.checked_add(1).unwrap_or(HANDLE_LIMIT);
+        }
+        Handle(h)
+    }
+
+    /// Whether an object in any space or block definition already holds `h`.
+    fn handle_in_use(&self, h: Handle) -> bool {
+        self.model.contains(h) || self.layouts.iter().any(|l| l.entities.contains(h)) || self.blocks.values().any(|b| b.entities.contains(h))
+    }
+    /// An upper bound on how many handles [`Drawing::next_handle`] can find held, plus handle 0.
+    fn held_handle_count(&self) -> usize {
+        let spaces = self.layouts.iter().map(|l| l.entities.len()).chain(self.blocks.values().map(|b| b.entities.len()));
+        spaces.fold(self.model.len(), usize::saturating_add).saturating_add(self.reserved_handles.len()).saturating_add(1)
+    }
+    /// Record a handle a file's record holds in the reserved band, before the record is placed in
+    /// the drawing, so [`Drawing::new_handle`] does not hand it to an object read earlier (#1276).
+    ///
+    /// Only handles at or above [`HANDLE_LIMIT`] are recorded: below it [`Drawing::bump_handseed`]
+    /// already moves the seed past them. The reservation stays separate from the seed because the
+    /// writer's growth lives above the limit and a file's handles there are not followed (#913).
+    pub fn reserve_handle(&mut self, h: Handle) {
+        if h.0 >= HANDLE_LIMIT {
+            self.reserved_handles.insert(h.0);
         }
     }
 
-    pub fn layer(&self, name: &str) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+    /// Make sure future handles don't collide with `h` (after loading a file).
+    ///
+    /// A handle at or above [`HANDLE_LIMIT`] is the file's own and stays as it is: it is not
+    /// followed, so a new object is never given the top handle and the file's object is never
+    /// replaced (#913). The handles above the limit are the drawing's room to grow.
+    pub fn bump_handseed(&mut self, h: Handle) {
+        if h.0 >= self.handseed && h.0 < HANDLE_LIMIT {
+            self.handseed = h.0 + 1;
+        }
     }
+
+    /// The first layer named `name`, without case.
+    pub fn layer(&self, name: &str) -> Option<&Layer> {
+        self.layers.by_name(name)
+    }
+    /// The first layer named `name`, without case, to change.
     pub fn layer_mut(&mut self, name: &str) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name))
+        let i = self.layers.position_by_name(name)?;
+        self.layers.get_mut(i)
     }
     pub fn linetype(&self, name: &str) -> Option<&Linetype> {
         self.linetypes.iter().find(|l| l.name.eq_ignore_ascii_case(name))
@@ -308,8 +439,45 @@ impl Drawing {
             }
         }
     }
+    /// Redraw from their style the dimensions that use one of `styles`. A dimension keeps the
+    /// geometry it was drawn or read with (`block`, a DWG or DXF `*D` block) until something
+    /// regenerates it, so without this a dimension from a file keeps its old text and units
+    /// after its style changes. AutoCAD redraws a style's dimensions when the style is modified.
+    /// Dimensions inside xrefs stay as their own drawing has them. Returns how many changed.
+    pub fn regenerate_dims(&mut self, styles: &[String]) -> usize {
+        if styles.is_empty() {
+            return 0;
+        }
+        let stale = |e: &Entity| matches!(&e.kind, EntityKind::Dimension(dm) if dm.block.is_some() && styles.iter().any(|n| n.eq_ignore_ascii_case(&dm.style)));
+        let clear = |e: &mut Entity| {
+            if let EntityKind::Dimension(dm) = &mut e.kind {
+                dm.block = None;
+            }
+        };
+        let handles = |store: &EntityStore| store.iter().filter(|e| stale(e)).map(|e| e.handle).collect::<Vec<_>>();
+        let mut n = 0;
+        let spaces: Vec<Space> = std::iter::once(Space::Model).chain(self.layouts.iter().map(|l| Space::Paper(l.name.clone()))).collect();
+        for space in &spaces {
+            let hs = self.space(space).map(handles).unwrap_or_default();
+            if let Some(store) = self.space_mut(space) {
+                n += hs.into_iter().filter(|h| store.modify(*h, clear)).count();
+            }
+        }
+        let blocks: Vec<String> =
+            self.blocks.iter().filter(|(_, b)| b.xref_path.is_none() && b.entities.iter().any(|e| stale(e))).map(|(k, _)| k.clone()).collect();
+        for name in blocks {
+            if let Some(b) = self.blocks.get_mut(&name) {
+                let b = std::sync::Arc::make_mut(b);
+                let hs = handles(&b.entities);
+                n += hs.into_iter().filter(|h| b.entities.modify(*h, clear)).count();
+            }
+        }
+        n
+    }
+
+    /// The block named exactly `name`, else the first by name order named `name` without case.
     pub fn block(&self, name: &str) -> Option<&std::sync::Arc<Block>> {
-        self.blocks.get(name).or_else(|| self.blocks.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
+        self.blocks.by_name(name)
     }
     pub fn layout(&self, name: &str) -> Option<&Layout> {
         self.layouts.iter().find(|l| l.name.eq_ignore_ascii_case(name))

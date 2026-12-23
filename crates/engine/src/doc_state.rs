@@ -32,6 +32,12 @@ pub struct DocState {
     pub uid: u64,
     /// The drawing is saved as binary DXF (it was opened from one, or last saved as one).
     pub binary_dxf: bool,
+    /// Opened read-only (OPEN `readOnly`, or Open Read-Only on the Start page): saving never
+    /// writes over its file, only to another one with SAVEAS, which then makes it an ordinary
+    /// drawing.
+    pub read_only: bool,
+    /// A tilted UCS has been noted at the command line this session (once, not on every use).
+    pub(crate) ucs_tilted_noted: bool,
     /// The Block Editor (BEDIT), when it is open: `doc` is then the editor's drawing, and the
     /// drawing itself waits in it ([`DocState::drawing`]).
     pub block_edit: Option<blockedit::BlockEdit>,
@@ -40,6 +46,12 @@ pub struct DocState {
     /// The fonts missing on Windows that a save last named: the next save names them again only
     /// when they change.
     pub(crate) fonts_noted: String,
+    /// The files its images and PDF underlays were attached from this session, and the PDF
+    /// files' contents; never written to the drawing's file.
+    pub(crate) attached: crate::cmd::AttachedFiles,
+    /// The 3D view of model space (VPOINT, 3DORBIT, VSCURRENT); `None` is the plan view.
+    #[cfg(feature = "solids")]
+    pub view3d: Option<crate::view3d::View3d>,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -65,9 +77,14 @@ impl DocState {
             view_history: Vec::new(),
             uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             binary_dxf: false,
+            read_only: false,
+            ucs_tilted_noted: false,
             block_edit: None,
             erased: Default::default(),
             fonts_noted: String::new(),
+            attached: Default::default(),
+            #[cfg(feature = "solids")]
+            view3d: None,
         }
     }
     /// The drawing has changes not saved to its file, or the Block Editor has changes not yet
@@ -214,7 +231,7 @@ impl DocState {
         let d = Arc::make_mut(&mut self.doc);
         d.vports.retain(|c| !c.is_active());
         if twist != 0.0 {
-            let tile = VportTile { min: Vec2::ZERO, max: Vec2::new(1.0, 1.0), center: v.center, height: v.height, aspect: 1.0, twist };
+            let tile = VportTile { min: Vec2::ZERO, max: Vec2::new(1.0, 1.0), center: v.center, height: v.height, aspect: 1.0, twist, view3d: None };
             d.vports.insert(0, VportConfig { name: VportConfig::ACTIVE.into(), tiles: vec![tile] });
         }
     }

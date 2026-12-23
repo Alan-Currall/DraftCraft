@@ -3,17 +3,24 @@
   <?ifndef HasCraftFontLicences ?>
   <?define HasCraftFontLicences=0 ?>
   <?endif?>
-  <Package Name="DraftCraft" Manufacturer="Skryx Dev" Version="$(var.Version)" UpgradeCode="119D7D76-0167-4A9E-8F37-09DA0235F68E" Scope="perUserOrMachine" Compressed="yes" Language="1033">
-    <SummaryInformation Description="DraftCraft computer-aided design" Manufacturer="Skryx Dev" />
+  <Package Name="DraftCraft" Manufacturer="DraftCraft Engineering Ventures" Version="$(var.Version)" UpgradeCode="858EACB4-C563-429E-B90A-2E021E448E54" Scope="perUserOrMachine" Compressed="yes" Language="1033">
+    <SummaryInformation Description="DraftCraft computer-aided design" Manufacturer="DraftCraft Engineering Ventures" />
     <?include $(sys.SOURCEFILEDIR)install-policy.wxi?>
     <!-- Same-version upgrades let successive pre-releases of one X.Y.Z replace each other
          (MSI versions are numeric, so 1.2.3-rc.1 and 1.2.3-rc.2 are both 1.2.3). -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of DraftCraft is already installed." />
+    <!-- DraftCraft 1.0.0 to 2.2.2 shipped with CADCraft's upgrade code (and component GUIDs), so
+         each installer took the other for an older or newer copy of itself and removed it or
+         refused to install (#35). This package has its own identity; it still replaces those
+         DraftCraft versions by their version range, which no CADCraft release (0.x) falls in. -->
+    <Upgrade Id="119D7D76-0167-4A9E-8F37-09DA0235F68E">
+      <UpgradeVersion Minimum="1.0.0" IncludeMinimum="yes" Maximum="2.2.2" IncludeMaximum="yes" MigrateFeatures="yes" Property="DRAFTCRAFTSHAREDCODE" />
+    </Upgrade>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="DraftcraftIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="DraftcraftIcon.ico" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/DraftCraft-DEV/DraftCraft" />
+    <Property Id="ARPURLINFOABOUT" Value="https://draftcraft.dev" />
     <Property Id="ARPURLUPDATEINFO" Value="https://github.com/DraftCraft-DEV/DraftCraft" />
     <Property Id="ARPHELPLINK" Value="https://github.com/DraftCraft-DEV/DraftCraft/issues" />
 
@@ -30,12 +37,14 @@
          silent installs pass DESKTOPSHORTCUT=1. Secure, so the elevated install sees the UI choice. -->
     <Property Id="DESKTOPSHORTCUT" Secure="yes" />
     <!-- The previous install's choice (the shortcut component's HKCU key path, so the installing
-         user's), so upgrades keep the desktop shortcut without asking again. -->
+         user's), so upgrades keep the desktop shortcut without asking again. Read from
+         Software\DraftCraft Engineering Ventures\DraftCraft, else from Software\Skryx Dev\DraftCraft,
+         where versions before DraftCraft Engineering Ventures kept it (CraftLoadOldOption1*). -->
     <Property Id="PREVIOUSDESKTOPSHORTCUT" Secure="yes">
       </Property>
     <!-- Only when DESKTOPSHORTCUT wasn't given; "first" runs it once (in the UI sequence when there
          is one), so unticking the box isn't undone by the execute sequence. -->
-    <SetProperty Id="DESKTOPSHORTCUT" Value="1" After="CraftLoadLegacyOption1" Sequence="first" Condition="NOT DESKTOPSHORTCUT AND PREVIOUSDESKTOPSHORTCUT = &quot;1&quot;" />
+    <SetProperty Id="DESKTOPSHORTCUT" Value="1" After="CraftLoadOldLegacyOption1" Sequence="first" Condition="NOT DESKTOPSHORTCUT AND PREVIOUSDESKTOPSHORTCUT = &quot;1&quot;" />
 
     <UIRef Id="DraftcraftUI" />
 
@@ -45,9 +54,14 @@
       <?endif?>
       <ComponentGroupRef Id="DraftcraftFiles" />
     </Feature>
-  <Property Id="CRAFT_OPTION_1_M" Secure="yes"><RegistrySearch Id="CRAFT_OPTION_1_MSearch" Root="HKLM" Key="Software\Skryx Dev\DraftCraft" Name="DesktopShortcut" Type="raw" />
-    </Property><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOption1M" Value="[CRAFT_OPTION_1_M]" After="LaunchConditions" Sequence="both" Condition="ALLUSERS = 1" /><Property Id="CRAFT_OPTION_1_U" Secure="yes"><RegistrySearch Id="CRAFT_OPTION_1_USearch" Root="HKCU" Key="Software\Skryx Dev\DraftCraft" Name="DesktopShortcut" Type="raw" />
-    </Property><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOption1U" Value="[CRAFT_OPTION_1_U]" After="CraftLoadOption1M" Sequence="both" Condition="ALLUSERS &lt;&gt; 1" /><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadLegacyOption1" Value="[CRAFT_OPTION_1_U]" After="CraftLoadOption1U" Sequence="both" Condition="ALLUSERS = 1 AND NOT PREVIOUSDESKTOPSHORTCUT AND CRAFT_OPTION_1_U" /></Package>
+  <Property Id="CRAFT_OPTION_1_M" Secure="yes"><RegistrySearch Id="CRAFT_OPTION_1_MSearch" Root="HKLM" Key="Software\DraftCraft Engineering Ventures\DraftCraft" Name="DesktopShortcut" Type="raw" />
+    </Property><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOption1M" Value="[CRAFT_OPTION_1_M]" After="LaunchConditions" Sequence="both" Condition="ALLUSERS = 1" /><Property Id="CRAFT_OPTION_1_U" Secure="yes"><RegistrySearch Id="CRAFT_OPTION_1_USearch" Root="HKCU" Key="Software\DraftCraft Engineering Ventures\DraftCraft" Name="DesktopShortcut" Type="raw" />
+    </Property><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOption1U" Value="[CRAFT_OPTION_1_U]" After="CraftLoadOption1M" Sequence="both" Condition="ALLUSERS &lt;&gt; 1" /><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadLegacyOption1" Value="[CRAFT_OPTION_1_U]" After="CraftLoadOption1U" Sequence="both" Condition="ALLUSERS = 1 AND NOT PREVIOUSDESKTOPSHORTCUT AND CRAFT_OPTION_1_U" />
+  <!-- The same choice where versions before DraftCraft Engineering Ventures kept it, read only when
+       the key above has none, in the same order (this context, then this user's for everyone). -->
+  <Property Id="CRAFT_OLD_OPTION_1_M" Secure="yes"><RegistrySearch Id="CRAFT_OLD_OPTION_1_MSearch" Root="HKLM" Key="Software\Skryx Dev\DraftCraft" Name="DesktopShortcut" Type="raw" />
+    </Property><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOldOption1M" Value="[CRAFT_OLD_OPTION_1_M]" After="CraftLoadLegacyOption1" Sequence="both" Condition="ALLUSERS = 1 AND NOT PREVIOUSDESKTOPSHORTCUT AND CRAFT_OLD_OPTION_1_M" /><Property Id="CRAFT_OLD_OPTION_1_U" Secure="yes"><RegistrySearch Id="CRAFT_OLD_OPTION_1_USearch" Root="HKCU" Key="Software\Skryx Dev\DraftCraft" Name="DesktopShortcut" Type="raw" />
+    </Property><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOldOption1U" Value="[CRAFT_OLD_OPTION_1_U]" After="CraftLoadOldOption1M" Sequence="both" Condition="ALLUSERS &lt;&gt; 1 AND NOT PREVIOUSDESKTOPSHORTCUT AND CRAFT_OLD_OPTION_1_U" /><SetProperty Id="PREVIOUSDESKTOPSHORTCUT" Action="CraftLoadOldLegacyOption1" Value="[CRAFT_OLD_OPTION_1_U]" After="CraftLoadOldOption1U" Sequence="both" Condition="ALLUSERS = 1 AND NOT PREVIOUSDESKTOPSHORTCUT AND CRAFT_OLD_OPTION_1_U" /></Package>
 
   <Fragment>
     <?if $(var.HasCraftFontLicences) = 1 ?>
@@ -56,7 +70,7 @@
     </ComponentGroup>
     <?endif?>
     <ComponentGroup Id="DraftcraftFiles" Directory="INSTALLFOLDER">
-      <Component Id="DraftcraftApp" Guid="2AC18056-48DE-4079-AB79-4FDEF4FBB075">
+      <Component Id="DraftcraftApp" Guid="DCAD88F2-B8DE-4F1A-A1A5-5CC2F3854C68">
         <File Id="DraftcraftExe" Source="$(var.BinDir)\draftcraft.exe" KeyPath="yes">
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="DraftCraft" Description="DraftCraft computer-aided design" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="DraftcraftIcon.ico" IconIndex="0" />
         </File>
@@ -91,9 +105,9 @@
       <!-- Optional desktop shortcut, removed on uninstall. A non-advertised shortcut needs a registry
            key path, and one in a profile folder (DesktopFolder, even though ALLUSERS=1 makes it the
            Public desktop) must be under HKCU (ICE38, ICE43, ICE57). -->
-      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="76029CD7-EBDB-420F-AC34-FF0E82A99E32" Condition="DESKTOPSHORTCUT = &quot;1&quot;">
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="75DCDD09-131E-42A5-AE8D-30F93B9A8531" Condition="DESKTOPSHORTCUT = &quot;1&quot;">
         <Shortcut Id="DesktopShortcut" Name="DraftCraft" Description="DraftCraft computer-aided design" Target="[INSTALLFOLDER]draftcraft.exe" WorkingDirectory="INSTALLFOLDER" Icon="DraftcraftIcon.ico" IconIndex="0" />
-        <RegistryValue Root="HKMU" Key="Software\Skryx Dev\DraftCraft" Name="DesktopShortcut" Value="1" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKMU" Key="Software\DraftCraft Engineering Ventures\DraftCraft" Name="DesktopShortcut" Value="1" Type="string" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

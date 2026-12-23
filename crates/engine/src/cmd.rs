@@ -14,6 +14,7 @@ mod draw2;
 mod draworder;
 mod edit;
 mod exchange;
+pub mod fieldcmd;
 pub mod file;
 mod geo;
 mod gripcmds;
@@ -21,8 +22,11 @@ mod griphot;
 pub(crate) mod groups;
 pub(crate) mod hatch;
 mod image;
+pub(crate) use image::AttachedFiles;
+/// The Attach Image dialog's preview, and its check before "Specify on screen".
+pub use image::{image_attach_check, image_file_bytes};
 mod imageops;
-mod inquiry;
+pub(crate) mod inquiry;
 mod layer;
 mod layout;
 mod lisp;
@@ -30,8 +34,13 @@ mod merge;
 mod mleader_content;
 mod mleader_edit;
 mod modify;
+pub(crate) mod modify3d;
+mod nc1out;
 mod pointcloud;
+mod ucs;
 pub mod underlay;
+/// Area and perimeter of a closed object (AREA's Object option), for fields.
+pub(crate) use inquiry::object_area as object_area_of;
 pub(crate) use modify::Erased;
 mod modify2;
 mod mtext_opts;
@@ -47,14 +56,19 @@ mod qselect;
 mod selecttools;
 mod settings;
 pub mod sheetset;
+#[cfg(feature = "solids")]
+pub(crate) mod solids;
 mod spline_opts;
 mod table;
 mod tolerance;
 mod trimextend;
 mod txt2mtxt;
 pub use txt2mtxt::Txt2MtxtOptions;
+mod txtexp;
 mod utility;
 mod view;
+#[cfg(feature = "solids")]
+pub(crate) use view::restore_views;
 
 pub mod curves;
 pub mod helpers;
@@ -185,6 +199,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(file::specs());
         v.extend(file::alias_specs());
         v.extend(audit::specs());
+        v.extend(ucs::specs());
         v.extend(edit::specs());
         v.extend(qselect::specs());
         v.extend(selecttools::specs());
@@ -198,6 +213,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(overkill::specs());
         v.extend(blocks::specs());
         v.extend(modify::specs());
+        v.extend(modify3d::specs());
         v.extend(draworder::specs());
         v.extend(array::specs());
         v.extend(modify2::specs());
@@ -207,6 +223,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(layer::specs());
         v.extend(layout::specs());
         v.extend(exchange::specs());
+        v.extend(nc1out::specs());
         v.extend(image::specs());
         v.extend(underlay::specs());
         v.extend(imageops::specs());
@@ -216,6 +233,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(pointcloud::specs());
         v.extend(props::specs());
         v.extend(inquiry::specs());
+        v.extend(fieldcmd::specs());
         v.extend(settings::specs());
         v.extend(options::specs());
         v.extend(config::specs());
@@ -223,8 +241,11 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(table::specs());
         v.extend(tolerance::specs());
         v.extend(txt2mtxt::specs());
+        v.extend(txtexp::specs());
         v.extend(constraints::specs());
         v.extend(lisp::specs());
+        #[cfg(feature = "solids")]
+        v.extend(solids::specs());
         v
     })
 }
@@ -233,6 +254,21 @@ pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
     let l = id.to_ascii_lowercase();
     command_specs().iter().find(|c| c.id == l)
 }
+
+/// The drawing commands that work in the UCS's own coordinates while the UCS is tilted in a 3D
+/// view, or on the face under the cursor with Dynamic UCS ([`Session::ucs_run`](crate::Session)):
+/// what each adds is moved onto the UCS plane, and PLINE's polyline is kept there as it grows.
+pub const DRAW_ON_UCS: &[&str] = &["line", "pline", "circle", "arc", "ellipse", "point", "rectang", "polygon"];
+
+/// The modify commands that work in the UCS's own coordinates while the UCS is tilted in a 3D
+/// view: their points are picked on the UCS plane, and the move, rotation, scale or mirror they
+/// work out there is applied to the objects in world coordinates ([`Session::in_run_ucs`]).
+pub const EDIT_IN_UCS: &[&str] = &["move", "copy", "rotate", "scale", "mirror"];
+
+/// The modify commands that work on objects in the plane, which in a tilted UCS in a 3D view
+/// work in the UCS's own coordinates step by step: the objects parallel to the UCS are taken
+/// into it while a step runs and put back after it (`flat.rs`).
+pub const FLAT_IN_UCS: &[&str] = &["offset", "trim", "extend", "fillet", "chamfer", "stretch", "break", "lengthen", "join"];
 
 /// Resolve a typed name or alias (AutoCAD-style short names such as `L`, `C`, `PL`) to an id.
 /// Command names win; the user's aliases (ALIASEDIT, REINIT) come before the built-in ones.

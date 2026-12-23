@@ -11,7 +11,7 @@
 
 mod blocks;
 mod carry;
-mod data_store;
+pub(crate) mod data_store;
 mod dynblock;
 mod entities;
 mod header;
@@ -20,7 +20,7 @@ mod table;
 mod tables;
 pub mod write;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use draftcraft_doc::Drawing;
 use draftcraft_dwg::file::DwgFile;
@@ -33,6 +33,9 @@ pub struct Unread {
     pub by_type: BTreeMap<String, usize>,
     /// How many objects the file has.
     pub objects: usize,
+    /// Entities no space of the file holds, left over from a deleted block or polyline (AutoCAD
+    /// shows them nowhere and its AUDIT removes them): not read, and not counted as left out.
+    pub orphans: usize,
 }
 
 impl Unread {
@@ -77,6 +80,33 @@ impl Unread {
     fn count(&mut self, type_name: &str) {
         *self.by_type.entry(type_name.to_string()).or_default() += 1;
     }
+}
+
+/// Most owners followed up from an entity left out to find whether it is drawn anywhere.
+const MAX_OWNER_CHAIN: usize = 16;
+
+/// The entities among `left` that no space of the file holds: their owner (a block, a polyline)
+/// names an object the file does not have, or is such an entity itself. They are what a deleted
+/// block or polyline leaves behind, which AutoCAD shows nowhere and its AUDIT removes.
+fn orphans(file: &DwgFile, objects: &[draftcraft_dwg::file::ObjectRef], left: &[&draftcraft_dwg::file::ObjectRef]) -> HashSet<u64> {
+    let all: HashSet<u64> = objects.iter().map(|o| o.handle).collect();
+    let owner: HashMap<u64, u64> =
+        left.iter().filter(|o| o.is_entity).filter_map(|o| Some((o.handle, file.read_object(o).ok()?.entity_refs().ok()?.owner))).collect();
+    let mut found = HashSet::new();
+    for (&h, &first) in &owner {
+        let mut up = first;
+        for _ in 0..MAX_OWNER_CHAIN {
+            if up != 0 && !all.contains(&up) {
+                found.insert(h);
+                break;
+            }
+            match owner.get(&up) {
+                Some(&next) => up = next,
+                None => break,
+            }
+        }
+    }
+    found
 }
 
 /// Read a DWG file into a drawing, with what the reader does not read yet.
@@ -145,6 +175,9 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Unread)> {
             None => unread.count(&format!("header ${name}")),
         }
     }
+    // Each layout's UCS, by the rule the DXF reader applies.
+    blocks::apply_layout_ucss(&mut d, &block_table.layout_ucss, &tables.ucss);
+    crate::dxf_ext::apply_header_paper_ucs(&mut d);
     // What entities need from the objects: multileader style names, image and underlay
     // definitions, by the named-object dictionary.
     let root = refs.as_ref().and_then(|r| r.roots.get("DICTIONARY_NAMED_OBJECTS")).copied().unwrap_or(0);
@@ -170,7 +203,15 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Unread)> {
     }
     let (entities, links) = entities::read(&file, &objects, &tables, &block_table, &named, &mut d, &mut unread);
     let others = objects::read(&file, &objects, &tables, &named, &mut d, &mut unread);
-    let done: std::collections::HashSet<u64> = tables.read.iter().chain(&block_table.read).chain(&entities).chain(&others).copied().collect();
+    let ordered = blocks::draw_order(&file, &objects, &block_table, &mut d, &mut unread);
+    let mut done: std::collections::HashSet<u64> =
+        tables.read.iter().chain(&block_table.read).chain(&entities).chain(&others).chain(&ordered).copied().collect();
+    // Image definitions no image uses, which the model keeps beside its images'.
+    let (unused, kept) = objects::unused_images(&named, &done);
+    if !unused.is_empty() {
+        std::sync::Arc::make_mut(&mut d.foreign).unused_images = unused;
+        done.extend(kept);
+    }
     let carried = carry::read(
         &carry::Source { file: &file, objects: &objects, tables: &tables, blocks: &block_table, named: &named, links: &links, root, done: &done },
         &mut d,
@@ -190,8 +231,16 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Unread)> {
     }
     // A block reference's clip, from the kept filter objects, as the DXF reader takes it.
     crate::dxf_clip::read(&mut d);
-    for o in &objects {
-        if !done.contains(&o.handle) && !carried.contains(&o.handle) {
+    #[cfg(feature = "solids")]
+    crate::solid_file::recover(&mut d);
+    let left: Vec<&draftcraft_dwg::file::ObjectRef> = objects.iter().filter(|o| !done.contains(&o.handle) && !carried.contains(&o.handle)).collect();
+    crate::read_finish::finish(&mut d, None);
+    crate::text_marks::record(&mut d);
+    let orphans = orphans(&file, &objects, &left);
+    for o in left {
+        if orphans.contains(&o.handle) {
+            unread.orphans += 1;
+        } else {
             unread.count(&o.type_name);
         }
     }
